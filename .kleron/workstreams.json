@@ -309,6 +309,14 @@
         "W8",
         "W16"
       ]
+    },
+    {
+      "tag": "W26",
+      "name": "Site 1.2",
+      "description": "The oscine.app refresh for app 1.2. Work lands in the **oscine-web** repo, not this one. Design authority is the wiki page `oscine-site-1-2`.\n\nScope: a home page with a scripted video hero and pillars rebuilt as full-width rows; a Tools strip and an Explore section replacing \"New in 1.1\"; the Features page split into five tab routes; an accuracy pass on the Learn guides against the 1.2 code, plus new Stage, ReplayGain and Agent access articles; clearing up the \"no AI\" language; the 1.2 release notes.\n\nPrinciple: features, not versions. Release improvements go in the changelog. Site claims wait on app verification: W25's write path (Windows), W23-15 (visualizers) and W24-11 (agent access).",
+      "color": "teal",
+      "order": 24,
+      "cardCounter": 11
     }
   ]
 }

@@ -3,7 +3,7 @@ taskId: 01M69F1R8NFQVNDC97DV447SN5
 title: >-
   Viewing verification — both platforms, GPU fallback, strobe and wash-match
   checks
-status: todo
+status: in-review
 priority: medium
 labels:
   - R16
@@ -19,9 +19,9 @@ dependsOn:
   - 01M69F0HM0HP1DMKGV4VJNZPXE
   - 01M69F0QS2ANXPMR8WZ028R0JR
   - 01M69F0Y0KZRQX19954Y9V72F7
-order: 14
+order: 0
 created: '2026-10-31T17:10:22.228Z'
-updated: '2026-10-31T17:37:35.250Z'
+updated: '2026-11-17T20:03:05.573Z'
 ---
 Spec: wiki `oscine-visualizers` → R16, R17, D35.6, D35.8, D35.12.
 
