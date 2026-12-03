@@ -1,5 +1,6 @@
 import type {
   GetTracksByIdsQuery,
+  LibraryOverview,
   LibraryRoot,
   ListAlbumsResult,
   ListArtistsResult,
@@ -15,6 +16,9 @@ import type {
   ListTracksResult,
   OrderTrackIdsQuery,
   ReplayGainJobProgress,
+  ReplayGainStageResult,
+  ReplayGainStartRequest,
+  ReplayGainSummary,
   ScanSummary,
   TagFacet,
   Track,
@@ -30,6 +34,19 @@ import type { OverrideEditState, OverrideField, OverridePatch } from '@shared/ov
 import type { TagFieldEditState, TagFieldKey, TagFieldPatch } from '@shared/tagFields'
 import type { WritebackField } from '@shared/tagWriteback'
 import type { ArtworkRef } from '@shared/artwork'
+import type {
+  AgentAlbum,
+  AgentAlbumQuery,
+  AgentArtist,
+  AgentArtistQuery,
+  AgentTrack,
+  AgentTrackField,
+  AgentTrackQuery,
+  IssueCheck,
+  IssueGroups,
+  IssueSummary,
+  Page
+} from './agentReads'
 
 /**
  * Everything the IPC layer needs from the library, and nothing more.
@@ -42,6 +59,23 @@ import type { ArtworkRef } from '@shared/artwork'
 export interface LibraryService {
   addRoot(): Promise<LibraryRoot | null>
   listRoots(): Promise<LibraryRoot[]>
+  /**
+   * Counts, formats, roots by name and per-field coverage (W24-1). Read by the
+   * agent surface (`src/main/mcp/`), not by IPC: roots come back by label, so
+   * the result is safe to hand across D36.3's no-absolute-path boundary.
+   */
+  overview(): Promise<LibraryOverview>
+  /**
+   * The agent's structured reads — **W24-4** (D36.4). Effective values, a
+   * caller-chosen field list, roots by name and paths relative to them. Like
+   * `overview`, read by `src/main/mcp/` and not by IPC.
+   */
+  findTracks(query: AgentTrackQuery): Promise<Page<AgentTrack>>
+  getAgentTracks(ids: readonly number[], fields: readonly AgentTrackField[]): Promise<AgentTrack[]>
+  findAlbums(query: AgentAlbumQuery): Promise<Page<AgentAlbum>>
+  findArtists(query: AgentArtistQuery): Promise<Page<AgentArtist>>
+  issueSummary(): Promise<IssueSummary>
+  findIssues<C extends IssueCheck>(check: C): Promise<IssueGroups[C][]>
   scanRoot(rootId: number): Promise<ScanSummary>
   /**
    * Forgets a library folder and returns the roots that are left.
@@ -204,8 +238,19 @@ export interface LibraryService {
    * return value never crosses IPC.
    */
   resolveTrackPath(trackId: number): Promise<string | null>
-  startReplayGain(): Promise<ReplayGainJobProgress>
+  /**
+   * Queues a ReplayGain job — the whole library, or (W25-7) the named tracks
+   * and whole albums, optionally forced over existing values.
+   */
+  startReplayGain(request?: ReplayGainStartRequest): Promise<ReplayGainJobProgress>
   getReplayGainJob(): Promise<ReplayGainJobProgress | null>
+  getReplayGainSummary(): Promise<ReplayGainSummary>
   cancelReplayGain(jobId: number): Promise<ReplayGainJobProgress>
   resumeReplayGain(jobId: number): Promise<ReplayGainJobProgress>
+  /**
+   * Stages computed ReplayGain into `track_tag_overrides` for the write-back
+   * review — **W25-4**, `oscine-replaygain` Decisions C, D, F. No `albumIds`
+   * means every eligible album plus every computed single.
+   */
+  stageComputedReplayGain(request: { albumIds?: readonly number[] }): Promise<ReplayGainStageResult>
 }

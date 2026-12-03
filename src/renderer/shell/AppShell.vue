@@ -13,6 +13,7 @@ import { shellTabs } from '@renderer/shell/routes'
 import { useGlobalShortcuts } from '@renderer/shell/useGlobalShortcuts'
 import { useIdleAutoShow } from '@renderer/shell/useIdleAutoShow'
 import { useStageTransport } from '@renderer/shell/useStageTransport'
+import { useReplayGainNudge } from '@renderer/shell/useReplayGainNudge'
 import { useContainerHeight, useContainerWidth } from '@renderer/shell/useContainerWidth'
 import { useZenMode } from '@renderer/shell/useZenMode'
 import { SHELL_BAND_PANE, SIDEBAR_PANE, SIDEBAR_REFLOW_BELOW } from '@renderer/shell/shellLayout'
@@ -21,10 +22,12 @@ import ShellTabs from '@renderer/shell/ShellTabs.vue'
 import Tunedeck from '@renderer/panels/Tunedeck.vue'
 import { TUNEDECK_PANE } from '@renderer/panels/tunedeck/tunedeckPanes'
 import { useBrowseStore } from '@renderer/stores/browse'
+import { useLibraryChangesStore } from '@renderer/stores/libraryChanges'
 import { useLibraryRootsStore } from '@renderer/stores/libraryRoots'
 import { useOnboardingStore } from '@renderer/stores/onboarding'
 import { usePlaybackStore } from '@renderer/stores/playback'
 import { usePlaylistsStore } from '@renderer/stores/playlists'
+import { useReplayGainStore } from '@renderer/stores/replayGain'
 import { useShellStore } from '@renderer/stores/shell'
 import { useTunedeckStore } from '@renderer/stores/tunedeck'
 import { useZenStore } from '@renderer/stores/zen'
@@ -56,6 +59,11 @@ import { TAB_NAV_BAR_KEY } from '@shared/settings'
 const route = useRoute()
 const router = useRouter()
 const roots = useLibraryRootsStore()
+const libraryChanges = useLibraryChangesStore()
+// W25-1: the ReplayGain job reports while Settings is closed, and a finished
+// scan may owe the operator a nudge — both outlive any one tab.
+const replayGain = useReplayGainStore()
+useReplayGainNudge()
 const playback = usePlaybackStore()
 const playlists = usePlaylistsStore()
 const shell = useShellStore()
@@ -282,6 +290,9 @@ watch(
  */
 onMounted(() => {
   roots.start()
+  // Writes made outside this window — an agent, a dev command (D36.9).
+  libraryChanges.start()
+  replayGain.start()
   void playlists.refresh()
   // After hydration, not before: until `settings.getAll` lands the surface
   // holds the done-key's default (`false`) and would open the wizard on every
@@ -295,6 +306,8 @@ onMounted(() => {
 
 onUnmounted(() => {
   roots.stop()
+  libraryChanges.stop()
+  replayGain.stop()
   playback.dispose()
 })
 </script>
@@ -467,7 +480,10 @@ onUnmounted(() => {
       and with the merge off, the bar is here as it always was.
     -->
     <Transition name="player-rise">
-      <div v-if="!stageOwnsTransport" class="min-h-0 border-t border-default bg-default">
+      <div
+        v-if="!stageOwnsTransport"
+        class="flex min-h-0 flex-col border-t border-default bg-default"
+      >
         <NowPlaying />
       </div>
     </Transition>

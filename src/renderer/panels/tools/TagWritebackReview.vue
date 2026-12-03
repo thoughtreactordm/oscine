@@ -7,20 +7,25 @@ import type {
   WritebackOutcome
 } from '@shared/tagWriteback'
 import { isGroupedWritebackField } from '@shared/tagWriteback'
-import { tagField, type TagFieldKind } from '@shared/tagFields'
+import { isFlushableTagField, tagField, type TagFieldKind } from '@shared/tagFields'
+import { REPLAYGAIN_MIXED_ALBUM_DESELECT_DB } from '@shared/library'
 import type { ArtworkRef } from '@shared/artwork'
 import { artworkUrl } from '@shared/ipc'
 import { visibleRange } from '@renderer/panels/listViewport'
 import TriCheck from '@renderer/panels/tools/TriCheck.vue'
 import {
+  agentBadgeTitle,
   fieldChanged,
   fieldLabel,
   fieldText,
   formatArtwork,
+  isAgentRow,
+  isMixedAlbumOverwrite,
   reviewColumns,
   rowLabel,
   rowState,
-  type CheckState
+  type CheckState,
+  type SplitAlbum
 } from '@renderer/panels/tools/tagWritebackModel'
 import { useTagWritebackStore } from '@renderer/stores/tagWriteback'
 
@@ -34,6 +39,16 @@ import { useTagWritebackStore } from '@renderer/stores/tagWriteback'
  * The generic fields (W16-18) join as columns after the grouped ones, one per
  * registry field some track in the batch changes — the columns come from the
  * model, so a new registry entry needs no edit here.
+ *
+ * Rows whose standing correction an agent changeset left (W24-8, `oscine-mcp`
+ * → D36.6) carry an "Agent" badge, and a filter narrows the grid to them. The
+ * badge is resolved in main when the review loads; nothing here infers it.
+ *
+ * **W25-6** adds the ReplayGain half (`oscine-replaygain` D37): a "Stage
+ * measured ReplayGain" action that puts finished measurements into the same
+ * review, Decision D rows that start unchecked, and the R21 warnings. The
+ * selection warns when it would split an album's gain, and the report lists
+ * albums a flush left partial.
  */
 const store = useTagWritebackStore()
 
@@ -82,7 +97,7 @@ const viewport = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
 const viewportPx = ref(0)
 
-const rows = computed(() => store.pendingWrites)
+const rows = computed(() => store.visibleWrites)
 const visible = computed(() =>
   visibleRange({
     total: rows.value.length,
@@ -172,6 +187,28 @@ function statusMeta(outcome: WritebackOutcome): { icon: string; text: string; cl
   return { icon: 'i-tabler-alert-triangle', text: failLabel(outcome.code), cls: 'text-error' }
 }
 
+// --- ReplayGain (W25-6) --------------------------------------------------------
+/**
+ * Whether ReplayGain writes are still held (W25-5: the Windows corpus run is
+ * owed). Staged rows are kept but stay out of the review until the hold lifts.
+ */
+const replayGainHeld = computed(() => {
+  const def = tagField('replayGainAlbumGain')
+  return def === undefined || !isFlushableTagField(def)
+})
+
+const mixedAlbumHint = `This file already has an album gain that differs from the measured one by more than ${REPLAYGAIN_MIXED_ALBUM_DESELECT_DB} dB. Check it to overwrite.`
+
+function albumList(albums: readonly SplitAlbum[]): string {
+  return albums.map((album) => `${album.title} (${album.landing}/${album.total})`).join(', ')
+}
+
+const splitDescription = computed(() => {
+  const albums = store.splitWarnings
+  const noun = albums.length === 1 ? 'album' : 'albums'
+  return `Only some of its tracks would get the new album gain, so the ${noun} would play at mixed levels in album mode: ${albumList(albums)}.`
+})
+
 // --- Header / footer text ------------------------------------------------------
 function plural(n: number, one: string): string {
   return `${n} ${one}${n === 1 ? '' : 's'}`
@@ -183,7 +220,7 @@ const subtitle = computed(() => {
   }
   if (!store.hasChanges) return 'No unwritten changes'
   const s = store.summary
-  return `${s.tracks}/${rows.value.length} tracks, ${plural(s.fields, 'field')} selected`
+  return `${s.tracks}/${store.pendingWrites.length} tracks, ${plural(s.fields, 'field')} selected`
 })
 
 const applyLabel = computed(() => `Write ${plural(store.summary.tracks, 'track')}`)
@@ -226,7 +263,9 @@ function discard(): void {
       <div class="ml-auto flex items-center gap-2">
         <template v-if="store.status === 'reviewing' || store.status === 'done'">
           <template v-if="confirmingDiscard">
-            <span class="text-xs text-muted">Discard {{ plural(rows.length, 'edit') }}?</span>
+            <span class="text-xs text-muted">
+              Discard {{ plural(store.pendingWrites.length, 'edit') }}?
+            </span>
             <UButton
               size="xs"
               color="neutral"
@@ -244,6 +283,32 @@ function discard(): void {
             />
           </template>
           <template v-else>
+            <UButton
+              size="xs"
+              color="neutral"
+              variant="ghost"
+              icon="i-tabler-wave-sine"
+              label="Stage measured ReplayGain"
+              :loading="store.staging"
+              @click="store.stageReplayGain()"
+            />
+            <UFieldGroup v-if="store.agentCount > 0" size="xs">
+              <UButton
+                color="neutral"
+                :variant="store.provenanceFilter === 'all' ? 'soft' : 'ghost'"
+                label="All"
+                :aria-pressed="store.provenanceFilter === 'all'"
+                @click="store.provenanceFilter = 'all'"
+              />
+              <UButton
+                color="neutral"
+                :variant="store.provenanceFilter === 'agent' ? 'soft' : 'ghost'"
+                icon="i-tabler-robot"
+                :label="`Agent (${store.agentCount})`"
+                :aria-pressed="store.provenanceFilter === 'agent'"
+                @click="store.provenanceFilter = 'agent'"
+              />
+            </UFieldGroup>
             <UButton
               size="xs"
               color="error"
@@ -313,6 +378,42 @@ function discard(): void {
       <span v-if="store.report.cancelled" class="text-warning">· stopped early</span>
     </div>
 
+    <UAlert
+      v-if="store.status === 'done' && store.partialAlbums.length > 0"
+      class="shrink-0 rounded-none"
+      color="warning"
+      variant="subtle"
+      icon="i-tabler-alert-triangle"
+      :title="`${store.partialAlbums.length === 1 ? 'An album was' : 'Albums were'} left partial`"
+      :description="`Some tracks did not get the new album gain: ${albumList(store.partialAlbums)}. Stage and write them again to even the album out.`"
+    />
+
+    <UAlert
+      v-if="store.stageMessage !== null"
+      class="shrink-0 rounded-none"
+      color="neutral"
+      variant="subtle"
+      icon="i-tabler-wave-sine"
+      :title="store.stageMessage"
+      :description="
+        replayGainHeld
+          ? 'ReplayGain writes are on hold for now. Staged values are kept and join this review once the hold lifts.'
+          : undefined
+      "
+      :close="true"
+      @update:open="store.stageMessage = null"
+    />
+
+    <UAlert
+      v-if="showTable && store.status !== 'applying' && store.splitWarnings.length > 0"
+      class="shrink-0 rounded-none"
+      color="warning"
+      variant="subtle"
+      icon="i-tabler-alert-triangle"
+      :title="`This selection splits ${store.splitWarnings.length === 1 ? 'an album' : `${store.splitWarnings.length} albums`}`"
+      :description="splitDescription"
+    />
+
     <!-- The diff grid -->
     <div
       v-if="showTable"
@@ -361,7 +462,31 @@ function discard(): void {
           </div>
 
           <div class="min-w-0 px-2">
-            <p class="truncate text-xs font-medium text-default">{{ rowLabel(pending).primary }}</p>
+            <div class="flex min-w-0 items-center gap-1.5">
+              <p class="truncate text-xs font-medium text-default">
+                {{ rowLabel(pending).primary }}
+              </p>
+              <UTooltip v-if="isMixedAlbumOverwrite(pending)" :text="mixedAlbumHint">
+                <UBadge
+                  color="warning"
+                  variant="subtle"
+                  size="sm"
+                  icon="i-tabler-arrows-diff"
+                  label="Differs"
+                  class="shrink-0"
+                />
+              </UTooltip>
+              <UTooltip v-if="isAgentRow(pending)" :text="agentBadgeTitle(pending)">
+                <UBadge
+                  color="primary"
+                  variant="subtle"
+                  size="sm"
+                  icon="i-tabler-robot"
+                  label="Agent"
+                  class="shrink-0"
+                />
+              </UTooltip>
+            </div>
             <p class="truncate text-[11px] text-muted">{{ rowLabel(pending).secondary }}</p>
           </div>
 
@@ -465,7 +590,8 @@ function discard(): void {
           <p class="mt-2 text-sm font-medium text-default">No unwritten changes</p>
           <p class="mt-1 text-xs text-muted">
             Edit a track’s metadata — right-click and choose “Edit metadata…” — and your changes
-            gather here to write to disk when you’re ready.
+            gather here to write to disk when you’re ready. Measured ReplayGain joins them through
+            “Stage measured ReplayGain”.
           </p>
         </template>
       </div>

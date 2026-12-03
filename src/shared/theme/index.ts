@@ -11,7 +11,10 @@
 export {
   clampToGamut,
   formatOklch,
+  gammaDecode,
+  gammaEncode,
   isOutOfGamut,
+  oklabToLinearRgbInto,
   oklch,
   parseColor,
   relativeLuminance,

@@ -11,6 +11,7 @@ import {
 } from '@renderer/panels/discoverShelves'
 import { useSettings } from '@renderer/settings'
 import { buildActionCommands } from '@renderer/shell/actionCommands'
+import { buildVisualizerCommands } from '@renderer/shell/visualizerCommands'
 import { matchCommands, type Command } from '@renderer/shell/commandRegistry'
 import {
   buildNavigationCommands,
@@ -18,6 +19,7 @@ import {
   type NavigationCommand
 } from '@renderer/shell/navigationCommands'
 import { buildOnboardingCommands } from '@renderer/shell/onboardingCommands'
+import { buildReplayGainCommands } from '@renderer/shell/replayGainCommands'
 import {
   activateHit,
   performSelection,
@@ -26,13 +28,20 @@ import {
 import { createPaletteSearch } from '@renderer/shell/paletteSearch'
 import { buildSettingsCommands } from '@renderer/shell/settingsCommands'
 import { shellTabs } from '@renderer/shell/routes'
+import { buildToolCommands } from '@renderer/shell/toolCommands'
+import { useToolsMenu } from '@renderer/shell/useToolsMenu'
+import { useEqualizerStore } from '@renderer/stores/equalizer'
+import { useToolsStore } from '@renderer/stores/tools'
 import { useOnboardingStore } from '@renderer/stores/onboarding'
 import { usePaletteStore } from '@renderer/stores/palette'
 import { usePlaybackStore } from '@renderer/stores/playback'
 import { usePlaylistsStore } from '@renderer/stores/playlists'
 import { usePodcastsStore } from '@renderer/stores/podcasts'
+import { useReplayGainStore } from '@renderer/stores/replayGain'
 import { useSettingsNavStore } from '@renderer/stores/settingsNav'
+import { useVisualizerStore } from '@renderer/stores/visualizer'
 import { useZenStore } from '@renderer/stores/zen'
+import { availableEffects } from '@renderer/visualizer/registry'
 
 /**
  * The command palette — D21's one prefixed modal, and RQ1's spike.
@@ -64,6 +73,11 @@ const podcasts = usePodcastsStore()
 const settings = useSettings()
 const settingsNav = useSettingsNavStore()
 const zen = useZenStore()
+const visualizer = useVisualizerStore()
+const replayGain = useReplayGainStore()
+const tools = useToolsStore()
+const equalizer = useEqualizerStore()
+const toolsMenu = useToolsMenu()
 const toast = useToast()
 
 const search = createPaletteSearch({ query: searchIpc.query })
@@ -136,6 +150,21 @@ const actionCommands = buildActionCommands({
 })
 
 /**
+ * W23-6's visualizer verbs, in the Actions group beside Zen. Built from the
+ * effects available when the palette mounts; until the WebGL2 tier (W23-8) can
+ * remove one mid-session that is the whole of the list.
+ */
+const visualizerCommands = buildVisualizerCommands({
+  effects: availableEffects(),
+  toggle: () => visualizer.toggle(),
+  next: () => visualizer.next(),
+  previous: () => visualizer.previous(),
+  select: (id) => visualizer.select(id),
+  notify,
+  close
+})
+
+/**
  * D-ONB-6. Lives in the Actions group as a verb, not in `/` settings — the
  * done-key is internal. Closes the palette first so the wizard is not a second
  * overlay on top of the finder.
@@ -144,6 +173,33 @@ const onboardingCommands = buildOnboardingCommands({
   openWizard: () => onboarding.openWizard(),
   close
 })
+
+/** W25-1. An Actions verb; the store decides start versus resume. */
+const replayGainCommands = buildReplayGainCommands({
+  measure: () => replayGain.measure(),
+  notify,
+  fail: (title, detail) =>
+    toast.add({ title, description: detail, icon: 'i-tabler-alert-triangle', color: 'error' }),
+  close
+})
+
+/**
+ * Each tool by name, the EQ's master switch and one entry per saved preset.
+ * Computed rather than built once: presets are settings-backed and change while
+ * the palette is mounted, and the toggle's label reads the current state.
+ */
+const toolCommands = computed(() =>
+  buildToolCommands({
+    tools: tools.tools,
+    presets: equalizer.presets,
+    equalizerEnabled: equalizer.enabled,
+    openTool: toolsMenu.openTool,
+    switchPreset: toolsMenu.switchPreset,
+    toggleEqualizer: toolsMenu.toggleEqualizer,
+    notify,
+    close
+  })
+)
 
 const settingCommands = buildSettingsCommands({
   get: (key) => settings.get(key),
@@ -219,7 +275,16 @@ const groups = computed<CommandPaletteGroup[]>(() => {
   // whole group; blended shows them only once there is text to match and caps
   // them, so a keystroke of entities is never buried under every command.
   if (mode === 'action' || (mode === 'blended' && text.length > 0)) {
-    const items = matchCommands([...actionCommands, ...onboardingCommands], text)
+    const items = matchCommands(
+      [
+        ...actionCommands,
+        ...toolCommands.value,
+        ...visualizerCommands,
+        ...replayGainCommands,
+        ...onboardingCommands
+      ],
+      text
+    )
     if (items.length > 0) {
       out.push({
         id: 'actions',

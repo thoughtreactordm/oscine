@@ -4,6 +4,7 @@ import type {
   ArtistFacet,
   GetTracksByIdsQuery,
   LibraryBrowseFilters,
+  LibraryOverview,
   ListAlbumsResult,
   ListArtistsResult,
   ListFacetIdsQuery,
@@ -25,13 +26,15 @@ import type {
   TrackSortColumn
 } from '@shared/library'
 import type { AlbumCard } from '@shared/albums'
+import { LIBRARY_COVERAGE_FIELDS } from '@shared/library'
 import { normalizeLabel, splitGenres } from '@shared/genre'
 import { artworkUrl } from '@shared/ipc'
 import type { OverrideEditState, OverrideField, OverridePatch } from '@shared/overrides'
-import { isEditableTagField, TAG_FIELDS } from '@shared/tagFields'
+import { isFlushableTagField, REPLAYGAIN_TAG_KEYS, TAG_FIELDS } from '@shared/tagFields'
 import type { GroupedWritebackField } from '@shared/tagWriteback'
 import type { FavoriteBias, RelatedAlbum } from '@shared/related'
 import { relateRoots, toAbsPath, type RootRelation } from '../db/paths'
+import { PRESENCE_SQL } from './agentReads'
 import type { TrackTags } from './metadata'
 import { buildOverrideEditState, type OverrideEditRow } from './overrides/editState'
 import { redundantOverrideColumns, type TrackOverrideRow } from './writeback/diff'
@@ -69,13 +72,22 @@ const WRITEBACK_TO_OVERRIDE_COLUMN: {
 
 /**
  * The generic keys a flush can write (W16-17), as an SQL `IN` list — the
- * registry's own identifiers, never input. A `track_tag_overrides` row under
- * any other key (held, read-only, or unknown to this build) is preserved but is
- * not a pending write, so it neither lists the track nor marks it modified.
+ * registry's own identifiers, never input. Admission decides, not read-only (D37
+ * Decision B): a staged ReplayGain row is a pending write once its field is
+ * admitted. A row under any other key (held, or unknown to this build) is
+ * preserved but is not a pending write, so it neither lists the track nor marks
+ * it modified.
  */
-const FLUSHABLE_TAG_FIELDS_SQL = TAG_FIELDS.filter(isEditableTagField)
+const FLUSHABLE_TAG_FIELDS_SQL = TAG_FIELDS.filter(isFlushableTagField)
   .map((field) => `'${field.key}'`)
   .join(', ')
+
+/**
+ * The ReplayGain registry keys as a SQL list — **W25-6**. Unlike the pending
+ * set above this is *not* filtered by flushability: a measured value staged
+ * while the fields are held is still staged, and the source label says so.
+ */
+const REPLAYGAIN_TAG_FIELDS_SQL = REPLAYGAIN_TAG_KEYS.map((key) => `'${key}'`).join(', ')
 
 /** True once no correction column on a `track_overrides` row is set. */
 const OVERRIDE_ROW_EMPTY =
@@ -472,7 +484,13 @@ export const TRACK_PROJECTION = `
   t.rg_track_peak AS rgTrackPeak,
   t.rg_album_gain AS rgAlbumGain,
   t.rg_album_peak AS rgAlbumPeak,
-  t.rg_source     AS rgSource
+  t.rg_source     AS rgSource,
+  -- W25-6: a measured value is staged for write-back. Read by the source
+  -- label ("measured — staged"), so it ignores the hold the pending set honours.
+  EXISTS (
+    SELECT 1 FROM track_tag_overrides rgo
+    WHERE rgo.track_id = t.id AND rgo.field IN (${REPLAYGAIN_TAG_FIELDS_SQL})
+  ) AS rgStaged
 `
 
 export interface TrackRow {
@@ -502,6 +520,8 @@ export interface TrackRow {
   rgAlbumGain: number | null
   rgAlbumPeak: number | null
   rgSource: 'tag' | 'computed' | null
+  /** 0 or 1 — a ReplayGain row is staged (W25-6). */
+  rgStaged: number
 }
 
 /**
@@ -706,12 +726,12 @@ function prepareStatements(db: Database.Database) {
         root_id, rel_path, mtime, size, duration_ms, codec, sample_rate, channels,
         bit_depth, title, artist_id, album_id, track_no, disc_no, genre,
         rg_track_gain, rg_track_peak, rg_album_gain, rg_album_peak, rg_source,
-        indexed_at
+        indexed_at, tag_album_artist, tag_year
       ) VALUES (
         @rootId, @relPath, @mtime, @size, @durationMs, @codec, @sampleRate, @channels,
         @bitDepth, @title, @artistId, @albumId, @trackNo, @discNo, @genre,
         @rgTrackGain, @rgTrackPeak, @rgAlbumGain, @rgAlbumPeak, @rgSource,
-        @indexedAt
+        @indexedAt, @tagAlbumArtist, @tagYear
       )
       -- D25: indexed_at is the arrival clock. It is set on INSERT and deliberately
       -- absent from this UPDATE set — a rescan is not an arrival, so an existing
@@ -723,6 +743,7 @@ function prepareStatements(db: Database.Database) {
         title = excluded.title, artist_id = excluded.artist_id,
         album_id = excluded.album_id, track_no = excluded.track_no,
         disc_no = excluded.disc_no, genre = excluded.genre,
+        tag_album_artist = excluded.tag_album_artist, tag_year = excluded.tag_year,
         rg_track_gain = CASE
           WHEN excluded.rg_source IS NULL AND tracks.rg_source = 'computed'
             THEN tracks.rg_track_gain
@@ -1149,6 +1170,72 @@ export class LibraryStore {
     return this.statements.listRoots.all() as RootRow[]
   }
 
+  /**
+   * Counts, formats, roots and per-field coverage in one read — **W24-1**.
+   *
+   * Coverage is over the *effective* value, the same one `overrideEditState`
+   * reads: title, artist, album, numbering and year are materialised into the
+   * indexed rows, while album artist, genre and artwork resolve through their
+   * override tables here. Four aggregate statements over indexed columns, which
+   * stays well inside a frame at the 100k-track scale target.
+   */
+  libraryOverview(): LibraryOverview {
+    const totals = this.db
+      .prepare(
+        `SELECT COUNT(*)                          AS tracks,
+                COUNT(DISTINCT album_id)          AS albums,
+                COALESCE(SUM(duration_ms), 0)     AS totalDurationMs,
+                COALESCE(SUM(size), 0)            AS totalBytes
+         FROM tracks`
+      )
+      .get() as { tracks: number; albums: number; totalDurationMs: number; totalBytes: number }
+    const { artists } = this.db
+      .prepare(
+        `SELECT COUNT(*) AS artists FROM artists a
+         WHERE EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = a.id)
+            OR EXISTS (SELECT 1 FROM albums al JOIN tracks t ON t.album_id = al.id
+                       WHERE al.album_artist_id = a.id)`
+      )
+      .get() as { artists: number }
+    const formats = this.db
+      .prepare(
+        `SELECT codec, COUNT(*) AS tracks FROM tracks
+         GROUP BY codec ORDER BY tracks DESC, codec`
+      )
+      .all() as LibraryOverview['formats']
+    const roots = this.db
+      .prepare(
+        `SELECT r.id, r.label AS name, COUNT(t.id) AS tracks
+         FROM roots r LEFT JOIN tracks t ON t.root_id = r.id
+         GROUP BY r.id ORDER BY r.id`
+      )
+      .all() as LibraryOverview['roots']
+    // One definition of "has a value" per field, shared with `find_tracks`'s
+    // present/missing filter (W24-4), so a count and the tracks it counts agree.
+    const coverage = this.db
+      .prepare(
+        `SELECT ${LIBRARY_COVERAGE_FIELDS.map(
+          (field) => `COALESCE(SUM(${PRESENCE_SQL[field]}), 0) AS ${field}`
+        ).join(',\n                ')}
+         FROM tracks t
+         LEFT JOIN albums  al ON al.id = t.album_id
+         LEFT JOIN artists aa ON aa.id = al.album_artist_id
+         LEFT JOIN track_overrides   o   ON o.track_id   = t.id
+         LEFT JOIN artwork_overrides awo ON awo.track_id = t.id`
+      )
+      .get() as LibraryOverview['coverage']
+    const { tracksWithCorrections } = this.db
+      .prepare(
+        `SELECT COUNT(*) AS tracksWithCorrections FROM (
+           SELECT track_id FROM track_overrides
+           UNION SELECT track_id FROM track_tag_overrides
+           UNION SELECT track_id FROM artwork_overrides
+         )`
+      )
+      .get() as { tracksWithCorrections: number }
+    return { ...totals, artists, formats, roots, coverage, tracksWithCorrections }
+  }
+
   getRoot(rootId: number): RootRow | null {
     return (this.statements.getRoot.get(rootId) as RootRow | undefined) ?? null
   }
@@ -1332,7 +1419,12 @@ export class LibraryStore {
       rgSource: gain === null ? null : 'tag',
       // D25: the arrival stamp. Ignored by the upsert's UPDATE set on a rescan,
       // so it only ever takes effect on the row's first insert.
-      indexedAt
+      indexedAt,
+      // Migration 028's scan facts, for `find_issues` (W24-4): whether the file
+      // itself named an album artist (the grouping above falls back to the
+      // performer, which hides it), and the file's own year (albums keep one).
+      tagAlbumArtist: tags.albumArtist === null ? 0 : 1,
+      tagYear: tags.year
     }) as { id: number }
 
     // Migration 013's `track_genres` is derived, and this is where it is
@@ -2701,7 +2793,8 @@ export function toTrack(row: TrackRow): Track {
     rgTrackPeak: row.rgTrackPeak,
     rgAlbumGainDb: row.rgAlbumGain,
     rgAlbumPeak: row.rgAlbumPeak,
-    rgSource: row.rgSource
+    rgSource: row.rgSource,
+    rgStaged: row.rgStaged === 1
   }
 }
 

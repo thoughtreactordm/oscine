@@ -9,6 +9,11 @@ import type { GetArtistLinksRequest } from '@shared/artistLinks'
 import type { GetArtistRelationsRequest } from '@shared/artistRelations'
 import type { GetArtistBiographyRequest } from '@shared/biography'
 import type { GetArtistImageRequest } from '@shared/artistImage'
+import {
+  MAX_CHANGESET_LIST,
+  type ListAgentChangesetsRequest,
+  type RevertAgentChangesetRequest
+} from '@shared/agentChangesets'
 import { OscineError } from '@shared/errors'
 import {
   MAX_FAVORITE_IDS_PAGE,
@@ -133,6 +138,7 @@ import {
   MAX_TRACK_PAGE,
   MIN_SEARCH_LENGTH,
   type OrderTrackIdsQuery,
+  type ReplayGainStartRequest,
   type SortDirection,
   TRACK_SORT_COLUMNS,
   type TrackSortColumn
@@ -147,11 +153,17 @@ import {
 } from '@shared/discover'
 import {
   MAX_PLAYLIST_BATCH,
+  MAX_PLAYLIST_BRIEF_LENGTH,
   MAX_PLAYLIST_ENTRY_ID_PAGE,
   MAX_PLAYLIST_ENTRY_PAGE,
   MAX_PLAYLIST_NAME_LENGTH,
+  PLAYLIST_KINDS,
   PLAYLIST_PATH_STYLES,
   type AddTracksToPlaylistRequest,
+  type ClearPlaylistExclusionsRequest,
+  type PlaylistKind,
+  type SetPlaylistBriefRequest,
+  type SetPlaylistKindRequest,
   type ExportPlaylistRequest,
   type ListPlaylistEntriesQuery,
   type ListPlaylistEntryGroupsQuery,
@@ -461,6 +473,57 @@ export function assertWritebackPreviewRequest(value: unknown): { trackIds: numbe
   for (const id of trackIds) assertPositiveInt(id, 'trackIds entry')
 
   return { trackIds: trackIds as number[] }
+}
+
+/** The most albums one ReplayGain staging request may name (W25-4). */
+const MAX_STAGE_REPLAYGAIN_ALBUMS = 50_000
+
+/**
+ * `library.stageComputedReplayGain` — an optional, capped, positive album-id
+ * list. Absent means every eligible album; an empty list stages nothing.
+ */
+export function assertStageComputedReplayGainRequest(value: unknown): { albumIds?: number[] } {
+  const raw = assertRecord(value, 'request')
+  assertOnlyKeys(raw, ['albumIds'])
+  if (raw.albumIds === undefined) return {}
+
+  const albumIds = raw.albumIds
+  if (!Array.isArray(albumIds)) invalid('albumIds must be an array.')
+  if (albumIds.length > MAX_STAGE_REPLAYGAIN_ALBUMS) {
+    invalid(`albumIds must not exceed ${MAX_STAGE_REPLAYGAIN_ALBUMS} entries.`)
+  }
+  for (const id of albumIds) assertPositiveInt(id, 'albumIds entry')
+  return { albumIds: albumIds as number[] }
+}
+
+/** The most tracks or albums one ReplayGain start may name (W25-7). */
+const MAX_START_REPLAYGAIN_IDS = 100_000
+
+/**
+ * `library.startReplayGain` — `null` or `{}` is the whole library; otherwise
+ * optional capped positive `trackIds` / `albumIds` and an optional boolean
+ * `force`. An empty list names nothing, which is a scoped job of nothing.
+ */
+export function assertStartReplayGainRequest(value: unknown): ReplayGainStartRequest {
+  if (value === null || value === undefined) return {}
+  const raw = assertRecord(value, 'request')
+  assertOnlyKeys(raw, ['trackIds', 'albumIds', 'force'])
+  const request: ReplayGainStartRequest = {}
+  for (const key of ['trackIds', 'albumIds'] as const) {
+    const ids = raw[key]
+    if (ids === undefined) continue
+    if (!Array.isArray(ids)) invalid(`${key} must be an array.`)
+    if (ids.length > MAX_START_REPLAYGAIN_IDS) {
+      invalid(`${key} must not exceed ${MAX_START_REPLAYGAIN_IDS} entries.`)
+    }
+    for (const id of ids) assertPositiveInt(id, `${key} entry`)
+    request[key] = ids as number[]
+  }
+  if (raw.force !== undefined) {
+    if (typeof raw.force !== 'boolean') invalid('force must be a boolean.')
+    request.force = raw.force
+  }
+  return request
 }
 
 /** One track's approved fields — a positive id and a non-empty, deduped field subset. */
@@ -1497,6 +1560,42 @@ export function assertRemoveEntriesRequest(value: unknown): RemovePlaylistEntrie
   }
 }
 
+export function assertSetPlaylistKindRequest(value: unknown): SetPlaylistKindRequest {
+  const raw = assertRecord(value, 'request')
+  assertOnlyKeys(raw, ['playlistId', 'kind'])
+  if (typeof raw.kind !== 'string' || !PLAYLIST_KINDS.includes(raw.kind as never)) {
+    invalid(`kind must be one of: ${PLAYLIST_KINDS.join(', ')}.`)
+  }
+  return {
+    playlistId: assertPositiveInt(raw.playlistId, 'playlistId'),
+    kind: raw.kind as PlaylistKind
+  }
+}
+
+export function assertSetPlaylistBriefRequest(value: unknown): SetPlaylistBriefRequest {
+  const raw = assertRecord(value, 'request')
+  assertOnlyKeys(raw, ['playlistId', 'brief'])
+  if (raw.brief !== null && typeof raw.brief !== 'string')
+    invalid('brief must be a string or null.')
+  if (typeof raw.brief === 'string' && [...raw.brief.trim()].length > MAX_PLAYLIST_BRIEF_LENGTH) {
+    invalid(`brief must not exceed ${MAX_PLAYLIST_BRIEF_LENGTH} characters.`)
+  }
+  return {
+    playlistId: assertPositiveInt(raw.playlistId, 'playlistId'),
+    brief: raw.brief
+  }
+}
+
+export function assertClearPlaylistExclusionsRequest(
+  value: unknown
+): ClearPlaylistExclusionsRequest {
+  const raw = assertRecord(value, 'request')
+  assertOnlyKeys(raw, ['playlistId', 'trackIds'])
+  const playlistId = assertPositiveInt(raw.playlistId, 'playlistId')
+  if (raw.trackIds === undefined) return { playlistId }
+  return { playlistId, trackIds: assertPlaylistIdBatch(raw.trackIds, 'trackIds') }
+}
+
 export function assertExportPlaylistRequest(value: unknown): ExportPlaylistRequest {
   const raw = assertRecord(value, 'request')
   assertOnlyKeys(raw, ['playlistId', 'pathStyle'])
@@ -2124,4 +2223,20 @@ function assertRipTrack(value: unknown, index: number): RipTrackSelection {
     title: assertTagText(raw.title, `tracks[${index}].title`),
     artist: assertTagText(raw.artist, `tracks[${index}].artist`)
   }
+}
+
+/** `agentChangesets.list` — a bounded page of the most recent changesets (W24-6). */
+export function assertListAgentChangesetsRequest(value: unknown): ListAgentChangesetsRequest {
+  const raw = assertRecord(value, 'request')
+  assertOnlyKeys(raw, ['limit'])
+  const limit = assertPositiveInt(raw.limit, 'limit')
+  if (limit > MAX_CHANGESET_LIST) invalid(`limit must be at most ${MAX_CHANGESET_LIST}.`)
+  return { limit }
+}
+
+/** `agentChangesets.revert` — one changeset by id, and nothing else (W24-6). */
+export function assertRevertAgentChangesetRequest(value: unknown): RevertAgentChangesetRequest {
+  const raw = assertRecord(value, 'request')
+  assertOnlyKeys(raw, ['changesetId'])
+  return { changesetId: assertPositiveInt(raw.changesetId, 'changesetId') }
 }

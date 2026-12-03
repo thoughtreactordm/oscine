@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3'
 import { OscineError } from '@shared/errors'
 import {
   isGroupedWritebackField,
+  type AgentProvenance,
   type PendingWrite,
   type WritebackField,
   type WritebackOutcome,
@@ -78,6 +79,24 @@ export interface TagWritebackServiceDeps {
    * deselected cover is left on the file even when an override stands.
    */
   readonly resolveArtwork?: (trackId: number) => Promise<ArtworkWriteIntent>
+  /**
+   * Holds the `library.changed` announcements the per-file {@link retire} calls
+   * make and sends them as one when the flush settles (D36.9) — a thousand-file
+   * apply is one event, not a thousand. Defaults to running the flush as is.
+   */
+  readonly batch?: <T>(fn: () => Promise<T>) => Promise<T>
+  /**
+   * Which loaded rows' corrections an agent made (W24-8, D36.6), joined from
+   * the agent journal as the review loads. Absent, no row carries `agent`.
+   */
+  readonly provenance?: (trackIds: readonly number[]) => ReadonlyMap<number, AgentProvenance>
+  /**
+   * The album each loaded row belongs to (W25-6, `oscine-replaygain` R21),
+   * asked only for rows whose staged ReplayGain album gain changes the file,
+   * so the review can warn when a selection splits an album. Absent, no row
+   * carries `replayGain`.
+   */
+  readonly albumOf?: (trackIds: readonly number[]) => ReadonlyMap<number, number>
   /** Clock for progress throttling. Defaults to `Date.now`. */
   readonly now?: () => number
   /** Minimum gap between progress emissions, in ms. Defaults to 50. */
@@ -108,6 +127,29 @@ export function trackPathResolver(db: Database.Database): (trackId: number) => s
   }
 }
 
+/**
+ * Builds the review's `trackId -> albumId` lookup (W25-6, R21) over a database.
+ * One statement for the whole set through `json_each`, so a large review does
+ * not bind a parameter per id. Singles have no album and are left out.
+ */
+export function trackAlbumResolver(
+  db: Database.Database
+): (trackIds: readonly number[]) => ReadonlyMap<number, number> {
+  const statement = db.prepare(`
+    SELECT t.id AS trackId, t.album_id AS albumId
+    FROM json_each(?) j
+    JOIN tracks t ON t.id = j.value
+    WHERE t.album_id IS NOT NULL
+  `)
+  return (trackIds) => {
+    const rows = statement.all(JSON.stringify(trackIds)) as Array<{
+      trackId: number
+      albumId: number
+    }>
+    return new Map(rows.map((row) => [row.trackId, row.albumId]))
+  }
+}
+
 export class TagWritebackService {
   private readonly differ: PendingWriteSource
   private readonly resolvePath: (trackId: number) => string | null
@@ -121,6 +163,11 @@ export class TagWritebackService {
   private readonly resolveArtwork?: (trackId: number) => Promise<ArtworkWriteIntent>
   private readonly now: () => number
   private readonly throttleMs: number
+  private readonly batch: <T>(fn: () => Promise<T>) => Promise<T>
+  private readonly provenance?: (
+    trackIds: readonly number[]
+  ) => ReadonlyMap<number, AgentProvenance>
+  private readonly albumOf?: (trackIds: readonly number[]) => ReadonlyMap<number, number>
 
   /** Set for the lifetime of one flush; its `aborted` flag is what cancel flips. */
   private inFlight: { aborted: boolean } | null = null
@@ -135,6 +182,9 @@ export class TagWritebackService {
     this.resolveArtwork = deps.resolveArtwork
     this.now = deps.now ?? Date.now
     this.throttleMs = deps.throttleMs ?? PROGRESS_THROTTLE_MS
+    this.batch = deps.batch ?? ((fn) => fn())
+    this.provenance = deps.provenance
+    this.albumOf = deps.albumOf
   }
 
   /**
@@ -168,7 +218,25 @@ export class TagWritebackService {
       }
       if (pending !== null && pending.hasChanges) out.push(pending)
     }
-    return out
+    if (out.length === 0) return out
+    const agent = this.provenance?.(out.map((pending) => pending.trackId))
+    const rgIds = out
+      .filter((pending) => pending.fields.replayGainAlbumGain?.changed === true)
+      .map((pending) => pending.trackId)
+    const albums = this.albumOf !== undefined && rgIds.length > 0 ? this.albumOf(rgIds) : undefined
+    if (agent === undefined && albums === undefined) return out
+    return out.map((pending) => {
+      const found = agent?.get(pending.trackId)
+      const albumId = pending.fields.replayGainAlbumGain?.changed
+        ? albums?.get(pending.trackId)
+        : undefined
+      if (found === undefined && albumId === undefined) return pending
+      return {
+        ...pending,
+        ...(found === undefined ? {} : { agent: found }),
+        ...(albumId === undefined ? {} : { replayGain: { albumId } })
+      }
+    })
   }
 
   /**
@@ -205,19 +273,21 @@ export class TagWritebackService {
     }
 
     try {
-      for (const selection of selections) {
-        if (token.aborted) break
-        const outcome = await this.flushOne(selection)
-        outcomes.push(outcome)
-        if (outcome.status === 'written') written += 1
-        else if (outcome.status === 'skipped') skipped += 1
-        else failed += 1
-        // Written or skipped means the file now holds the selected fields, so
-        // their overrides have done their job and are retired — the track leaves
-        // the pending list and loses its "modified" mark. A failure keeps them.
-        if (outcome.status !== 'failed') await this.retire(selection.trackId, selection.fields)
-        emitProgress(false)
-      }
+      await this.batch(async () => {
+        for (const selection of selections) {
+          if (token.aborted) break
+          const outcome = await this.flushOne(selection)
+          outcomes.push(outcome)
+          if (outcome.status === 'written') written += 1
+          else if (outcome.status === 'skipped') skipped += 1
+          else failed += 1
+          // Written or skipped means the file now holds the selected fields, so
+          // their overrides have done their job and are retired — the track leaves
+          // the pending list and loses its "modified" mark. A failure keeps them.
+          if (outcome.status !== 'failed') await this.retire(selection.trackId, selection.fields)
+          emitProgress(false)
+        }
+      })
     } finally {
       this.inFlight = null
     }
@@ -242,7 +312,7 @@ export class TagWritebackService {
   private async flushOne(selection: WritebackSelection): Promise<WritebackOutcome> {
     const { trackId } = selection
 
-    // A held or read-only generic key is refused for the whole file, not dropped:
+    // A held generic key is refused for the whole file, not dropped:
     // dropping it could leave the rest a no-op, and a skipped file retires its
     // selected fields — which would delete a correction that was never written.
     const refused = refusedTagField(
