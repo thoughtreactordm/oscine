@@ -1,7 +1,7 @@
 ---
 taskId: 01M7NJJ00M6DZE4YK8ZVHSCARD
 title: Scripted video capture in tools/capture — frame-pacing spike first
-status: todo
+status: done
 priority: high
 labels:
   - site
@@ -11,9 +11,9 @@ labels:
   - spike-first
 workstream: W26
 workstreamId: W26-3
-order: 28
+order: 32
 created: '2026-11-17T20:18:15.186Z'
-updated: '2026-11-17T20:18:15.186Z'
+updated: '2026-12-03T17:40:03.262Z'
 ---
 S-5 of the `oscine-site-1-2` card map. **Repo: oscine-web** (`tools/capture`). Extend the existing CDP screenshot pipeline (`shoot.mjs`, the fake library from `make-library.mjs`) to record **scripted flows** as video, so the hero and pillar clips can be re-recorded each release without screen recording, window chrome or Wayland/Hyprland quirks.
 

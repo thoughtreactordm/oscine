@@ -1,7 +1,7 @@
 ---
 taskId: 01M7NJHH2P20A425ZRD410ZX70
 title: 'Copy fixes — "no AI" wording, macOS, hard-coded versions, footer nav'
-status: in-review
+status: done
 priority: high
 labels:
   - site
@@ -9,9 +9,9 @@ labels:
   - copy
 workstream: W26
 workstreamId: W26-1
-order: 0
+order: 30
 created: '2026-11-17T20:17:59.892Z'
-updated: '2026-11-17T20:34:03.572Z'
+updated: '2026-12-03T17:40:01.476Z'
 ---
 S-1 of the `oscine-site-1-2` card map. **Repo: oscine-web.** Quick fixes to things that are wrong today, independent of the redesign.
 

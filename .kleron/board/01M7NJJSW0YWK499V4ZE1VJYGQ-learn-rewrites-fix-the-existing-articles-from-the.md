@@ -1,7 +1,7 @@
 ---
 taskId: 01M7NJJSW0YWK499V4ZE1VJYGQ
 title: Learn rewrites — fix the existing articles from the audit
-status: backlog
+status: done
 priority: high
 labels:
   - site
@@ -12,9 +12,9 @@ workstream: W26
 workstreamId: W26-7
 dependsOn:
   - 01M7NJHRK74VV7AY53CYQVX9ER
-order: 34
+order: 35
 created: '2026-11-17T20:18:41.662Z'
-updated: '2026-11-17T20:18:41.662Z'
+updated: '2026-12-03T17:40:06.138Z'
 ---
 S-3 of the `oscine-site-1-2` card map. **Repo: oscine-web**, `src/content/learn/`.
 

@@ -1,13 +1,14 @@
 ---
 title: Learn audit against the 1.2 code (W26-2)
 created: '2026-11-17T20:46:06.780Z'
-updated: '2026-11-17T20:54:09.204Z'
+updated: '2026-12-03T17:32:32.527Z'
 ---
 # Learn audit against the 1.2 code (W26-2)
 
 S-2 of [[oscine-site-1-2]]. Read-only audit; S-3 (W26-7) and S-4 (W26-8) do the rewrites from this.
 
-**Baseline.** App: `oscine` on `1.2/integration` @ `9ab6944` (`1.2.0-beta.1`). Site: `oscine-web` working tree on `copy-fixes-s1`. That tree already includes S-1's uncommitted removal of "1.1" from `equalizer.md`, `cd-ripping.md`, `stats.md` and `tools.md`, so those version strings aren't repeated below. All `file:line` citations are in `oscine/` unless prefixed `web:`.
+**Baseline (first pass, 2026-11-17).** App: `oscine` on `1.2/integration` @ `9ab6944` (`1.2.0-beta.1`). Site: `oscine-web` working tree on `copy-fixes-s1`.
+**Verification pass (2026-12-03).** App: `oscine` on `1.2/integration` @ `354bb97` (app source unchanged since `9ab6944`; only `.kleron/` metadata changed). Site: `oscine-web` on `1.2/integration` @ `a308c8e` (post W26-1, W26-4, W26-5, W26-7, W26-8, W26-9, W26-10). All `file:line` citations are in `oscine/` unless prefixed `web:`.
 
 ## Rule for the rewrite (decided 2026-11-17)
 
@@ -19,7 +20,85 @@ The existing Learn copy was a first-pass draft; the second pass only added scree
 
 ---
 
-## Known issues: resolved
+## Verification pass (2026-12-03) — current state on `1.2/integration`
+
+### What passed
+
+- **Original 12 Learn articles (W26-7):** every P1, P2, and P3 finding from the 2026-11-17 audit was fixed (`getting-started.md`, `keyboard.md`, `quick-access.md`, `library.md`, `tools.md`, `podcasts.md`, `cd-ripping.md`, `equalizer.md`, `themes.md`, `stats.md`, `curate.md`, `tunedeck.md`). One shortcut collision in `equalizer.md` remains (below).
+- **New `stage.md` (W26-8):** verified clean against code. Effect count and tiers (5 2D: Bars, Halo, Gyre, Silk, Phase; 8 WebGL2: Trace, Whorl, Updraft, Drift, Plumage, Rainfall, Groove, Murmuration — `src/renderer/visualizer/registry.ts:21-85` and `effects/*.ts`), Bars and Murmuration tuning labels (`effects/bars.ts:42-45`, `effects/murmurationModel.ts:186-193`), lyrics source labels (`StageView.vue:436-445`) and **Jump to current** (`LyricsPane.vue:487`), 3 s pause hold (`stageTransition.ts:57`), `MAX_CONTEXT_LOSSES = 2` (`glAvailability.ts:27`), reduced motion (`StageView.vue:128-132`), flash limiter (`flashGuard.ts:68-69`, never claims "photosensitivity-safe"), and Zen fading transport all match. *(Note: `oscine-site-1-2` wiki still lists the old pre-W23-16 2D/WebGL split; `stage.md` has the right 5/8 split.)*
+- **New `replaygain.md` (W26-8):** verified clean against code. Setting labels and ranges (`src/shared/settings/audio.ts:143-220`), all four measure entry points including right-click tracks/albums (`replayGainMenu.ts:46`, `LibraryView.vue:155,225`, `Sources.vue:302`), album gain finalization across tagged + measured tracks (`jobStore.ts:323-378`), whole-album staging and > 0.1 dB rule (`staging.ts:44-56,168-201`), `Read-only` group (`tagFields.ts:47`), W25 write hold (`tagFields.ts:257-288`, `TagWritebackReview.vue:400`), and Opus omitted.
+- **`learn-shots.ts`:** `:26` Zen alt text is fixed (`"Fullscreen Now Playing with the title bar and tabs gone and play controls on the stage."`). `:25` and `:41` waveform ribbon alts match the default **Waveform ribbon on the Now Playing view** (`interface.ts:414-418`, `StageView.vue:818-825`).
+
+### Remaining issues in Learn articles
+
+- **`web:src/content/learn/agent-access.md`**
+  - **P2 WRONG** `:44`: "**Recent agent changes**, under the switches, lists every batch of changes an agent has made..." `AgentAccessPanel` (which renders `<AgentChangesets />` / **Recent agent changes**) sits in the leading slot **above** the settings rows (`src/renderer/panels/settings/SettingsPane.vue:342-375`; `src/renderer/panels/settings/AgentAccessPanel.vue:172,320` — line 172 literally reads `Turn on “Allow AI agents” below to start it.`). Change to "above the switches" or "at the bottom of the server panel".
+  - **P3 WRONG** `:38`: "Only your **Write** button does that." The button is **Write N tracks** (`src/renderer/panels/tools/TagWritebackReview.vue:226`), matching `tools.md:31`.
+  - *(Everything else in `agent-access.md` verified clean: `127.0.0.1:47318/mcp`, all three capability switches default on in `src/shared/settings/mcp.ts:34-39`, two-press Regenerate confirm, safeStorage token, bridge env vars and snippets in `src/shared/agentAccess.ts:117-185`, Smart playlist labels in `SmartPlaylistHeader.vue:91-197`, `refresh_smart_playlists` prompt, and W24-11 gating.)*
+- **`web:src/content/learn/equalizer.md`**
+  - **P2 WRONG (app shortcut collision)** `:20`: "`Ctrl+Z` / `Ctrl+Shift+Z` work too." `EqualizerTool.vue:96-108,121` binds `Ctrl+Shift+Z` (and `Ctrl+Y`) for redo on `window` without stopping propagation, while `useGlobalShortcuts.ts:132-148` is already registered on `window` mapping `Ctrl+Shift+Z` to **Toggle Zen mode** (`globalShortcuts.ts:226-237`). Pressing `Ctrl+Shift+Z` in the Equalizer toggles fullscreen Zen mode **and** calls `eq.redo()`. Until the app resolves the collision, `Ctrl+Y` is the clean redo key; don't send readers into Zen mode.
+- **`web:src/content/learn/stage.md`**
+  - **P3 MISSING**: Doesn't mention the default **Waveform ribbon on the Now Playing view** (`src/shared/settings/interface.ts:414-418`, `src/renderer/views/StageView.vue:818-825`), which sits on the Stage until a visualizer takes over and is referenced in `StageSection.vue` and `learn-shots.ts`.
+
+### Remaining issues in Features sections (`web:src/components/features/*.vue`)
+
+W26-5 split `FeaturesTour.vue` into per-section components, carrying over several unfixed 2026-11-17 audit findings and adding a few new mismatches:
+
+- **`StageSection.vue`**
+  - **P1 WRONG** `:25`: "Zen mode drops the title bar, the tabs, and the transport controls and goes fullscreen." Unresolved from Nov 17 — the stage transport stays in Zen mode and fades when the pointer leaves the window (`StageView.vue:480-508,1263-1266`).
+- **`CurateDiscoverSection.vue`**
+  - **P1 WRONG** `:29`: "using nine recipes." Unresolved from Nov 17 — there are **ten** (`src/shared/discover.ts:26-37`, `src/main/library/discover/recipes/genreRoulette.ts:53`).
+  - **P2 WRONG** `:20`: "with My Favorites pinned to the top." **Discover** is first and **My Favorites** is second (`src/renderer/panels/PlaylistRail.vue:306-344`).
+- **`ReplayGainSection.vue`**
+  - **P1 WRONG ⛔ W25** `:24-25`: "Measured values wait in the Tools tab with the rest of your staged tag changes, next to whatever each file has now and labeled with where each number came from." Two issues: (1) measured values don't enter Tag write-back automatically — the user clicks **Stage measured ReplayGain** (`TagWritebackReview.vue:291-293`); (2) while all four RG fields are `held()` (`src/shared/tagFields.ts:257-288`), staged ReplayGain values do **not** appear in the review table next to file values (`TagWritebackReview.vue:400`: `"ReplayGain writes are on hold for now. Staged values are kept and join this review once the hold lifts."`). The **Source** label lives in Track Info and Tunedeck → Track (`signalReadout.ts:317-320`).
+- **`ScrobblingSection.vue`**
+  - **P2 WRONG** `:27-28`: "with the album art and a status line you can word however you like." Unresolved from Nov 17 — **Show album art** is off by default and requires **Allow online lookups**, and the status line is a token template capped at 128 characters (`src/shared/settings/discord.ts:43,150-158,176-181`).
+- **`TagEditingSection.vue`**
+  - **P2 WRONG** `:26`: "look over every change side by side." Cells stack the new value on top with the old value struck through underneath (`TagWritebackReview.vue:543-554`). Also `:25` names only "the Tools tab", omitting the Tools menu / split button.
+- **`AgentAccessSection.vue`**
+  - **P2 WRONG** `:23`: "nothing reaches your files until you click Apply." The button is **Write N tracks** (`TagWritebackReview.vue:226`), not **Apply**.
+- **`NoctaliaSection.vue`**
+  - **P2 WRONG** `:11-12`: "Pick Noctalia as the color source in the theme settings and Oscine sets itself up inside Noctalia." Picking **Noctalia desktop** opens the **Noctalia sync** modal when setup is needed, where the user clicks **Set up Noctalia** (`src/renderer/panels/settings/theme/ColorSourceControl.vue:76-85,127-170`); switching the dropdown does not silently install the template on its own.
+- **`EqualizerSection.vue`**
+  - **P3 WRONG** `:22-23`: "A live spectrum runs behind the curve." Unresolved from Nov 17 — **Spectrum** is an opt-in toggle, off by default (`EqualizerTool.vue:35-36,365-372`). Also `:20` omits the Tools menu / split button and palette switching.
+- **`LibrarySection.vue`**
+  - **P3 MISSING** `:30-31`: doesn't mention sorting by **Year** (1.1.x) or that only a subset of columns sort.
+- **`QuickAccessSection.vue`**
+  - **P3 MISSING** `:24-39`: omits the 1.2 palette commands (tools, EQ presets, visualizers, ReplayGain) and the Tools split-button chevron.
+- **`StatsSection.vue`**
+  - **P3 STALE** `:20-21`: "over whatever time range you pick" (five fixed presets, no custom range — `listeningRange.ts:57-72`), and omits **Top genres** (`StatsView.vue:56-76`).
+
+### Remaining issues on Home, Download, Disclosure, and FAQ
+
+- **`web:src/components/HomeLanding.vue`**
+  - **P1 WRONG** `:66`: "Pick the columns you want, sort by any of them, and search the whole library as you type." Same bug that was fixed in `library.md:24` — only `#`, title, artist, album, year, time, plays, and last played sort (`src/shared/library.ts:187-196`); format, sample rate, bit depth, size, tags, album artist, and disc do not.
+  - **P2 GATED ⛔ W25** `:169`: "You review the values before anything is written to your files." Even though the file comment at `:139-140` notes the W25 hold, this card copy still implies writing ReplayGain to files works today.
+  - *(Note: `:92` "colored from the cover art when Reactive color is on" is backed by `src/renderer/visualizer/palette.ts:19-21`, though cover-based effects like Drift/Plumage/Rainfall/Groove/Murmuration/Halo also sample the cover directly regardless of Reactive color.)*
+- **`web:src/components/DownloadView.vue`**
+  - **P1 WRONG** `:219`: "Oscine 1.0.3 and later can update itself." Self-update really works from **1.1.3** (`src/main/update/driver.ts:9-10`; fixed in `getting-started.md:61`, missed here).
+  - **P2 STALE** `:221-222`: "download the new version and install it when you restart." `autoDownload` and `autoInstallOnAppQuit` are both `false` (`src/main/update/service.ts:97-99`); the flow is **Check for updates** → **Download update** → **Restart to install** (`AppUpdates.vue:145-166`; fixed in `getting-started.md:59`, missed here).
+- **`web:src/components/Disclosure.vue`**
+  - **P2 STALE** `:323-324`: "The extent to which Oscine could interface with an LLM would a opt-in only, MCP server that could be used..." Still describes Agent access as a possible future feature (plus typo "would a"). Flagged in `oscine-site-1-2` for W26-1, not yet updated.
+- **`web:src/components/FaqAccordion.vue`**
+  - **P3 STALE** `:34`: "open Rip CD in the Tools tab" — still works; can also mention the Tools menu.
+
+### Gating status as of 2026-12-03
+
+All gates from 2026-11-17 remain **open**:
+- **W25 write path**: all four ReplayGain fields are still `held()` (`src/shared/tagFields.ts:257-288`); W25-1..7 are `in-review`.
+- **Opus ReplayGain**: not measured yet; `OPUS_R128_WRITE_CONFIRMED = false`.
+- **W23-15** (Windows / iGPU visualizer viewing verification): `in-review`.
+- **W24-11** (Windows / Claude Desktop packaged agent access verification): `todo`.
+
+### New app-side issue found (not site work)
+
+- **Equalizer `Ctrl+Shift+Z` collides with Zen mode:** `EqualizerTool.vue:96-108,121` registers a `window` `keydown` listener for `Ctrl+Shift+Z` (redo) without stopping propagation, after `useGlobalShortcuts.ts:132-148` has already bound `Ctrl+Shift+Z` to `zen.toggle()` (`globalShortcuts.ts:226-237`). Pressing `Ctrl+Shift+Z` in the Equalizer throws the user into fullscreen Zen mode while also redoing the curve.
+
+---
+
+## First-pass audit archive (2026-11-17, pre-W26-7/W26-8)
+
+### Known issues: resolved
 
 | Known issue | Verdict |
 |---|---|
@@ -139,29 +218,29 @@ The existing Learn copy was a first-pass draft; the second pass only added scree
 
 ---
 
-## Features tour and home page
+## Features tour and home page (2026-11-17 baseline)
 
 ### FeaturesTour.vue
-- **P1 WRONG** `:299`: "Zen mode drops the title bar, the tabs, and the transport controls." The transport stays and fades when the pointer leaves (see above).
-- **P1 WRONG** `:271`: "nine recipes" should be **ten**.
-- **P1 MISSING** `:290`: Stage visualizers. There are 13 effects: Bars, Halo, Gyre, Trace, Whorl, Silk, Updraft, Drift, Plumage, Rainfall, Groove, Murmuration, and Phase, the X/Y scope, which is hidden without a stereo tap (`visualizer/registry.ts:72-99`). Each effect has its own tuning via **Tune this effect**; there's cycle-on-track-change and a flash limiter (`flashGuard.ts:5-8`). ⛔ **W23-15** for Windows and iGPU claims. Describe the flash limiter as "limits flashing", never as "photosensitivity-safe".
-- **P2 WRONG** `:480-481`: Discord "with the album art." Album art is a separate switch, off by default, and needs online lookups. The status line is a token template capped at 128 characters (`discord.ts:43,172-181`).
-- **P2 MISSING** `:129,:157,:388`: the Tools menu and split button. `:430`: the tool, EQ and visualizer palette commands. `:200`: Noctalia. `:460`: agent access, as a short note (⛔ **W24-11**). `:100`: the Year column.
-- **P3 WRONG** `:131`: "A live spectrum runs behind the curve." It's a **Spectrum** toggle, off by default (`EqualizerTool.vue:35-36,365-372`).
+- **P1 WRONG** `:299`: "Zen mode drops the title bar, the tabs, and the transport controls." The transport stays and fades when the pointer leaves (see above). *(Still unresolved in `StageSection.vue:25` as of 2026-12-03.)*
+- **P1 WRONG** `:271`: "nine recipes" should be **ten**. *(Still unresolved in `CurateDiscoverSection.vue:29` as of 2026-12-03.)*
+- **P1 MISSING** `:290`: Stage visualizers. There are 13 effects: Bars, Halo, Gyre, Trace, Whorl, Silk, Updraft, Drift, Plumage, Rainfall, Groove, Murmuration, and Phase, the X/Y scope, which is hidden without a stereo tap (`visualizer/registry.ts:72-99`). Each effect has its own tuning via **Tune this effect**; there's cycle-on-track-change and a flash limiter (`flashGuard.ts:5-8`). ⛔ **W23-15** for Windows and iGPU claims. Describe the flash limiter as "limits flashing", never as "photosensitivity-safe". *(Added in `VisualizersSection.vue`.)*
+- **P2 WRONG** `:480-481`: Discord "with the album art." Album art is a separate switch, off by default, and needs online lookups. The status line is a token template capped at 128 characters (`discord.ts:43,172-181`). *(Still unresolved in `ScrobblingSection.vue:27-28` as of 2026-12-03.)*
+- **P2 MISSING** `:129,:157,:388`: the Tools menu and split button. `:430`: the tool, EQ and visualizer palette commands. `:200`: Noctalia. `:460`: agent access, as a short note (⛔ **W24-11**). `:100`: the Year column. *(Noctalia and Agent access added; Tools split button, 1.2 palette commands, and Year column still missing.)*
+- **P3 WRONG** `:131`: "A live spectrum runs behind the curve." It's a **Spectrum** toggle, off by default (`EqualizerTool.vue:35-36,365-372`). *(Still unresolved in `EqualizerSection.vue:22-23` as of 2026-12-03.)*
 - **P3 MISSING**: seek-bar hover time.
 
 ### HomeLanding.vue
-- **P2 STALE** `:210-217`: "Oscine 1.1" and "New in 1.1". S-8 (W26-4) removes this block.
-- **P3** `:88`: "a twelve-band parametric EQ." Change to "up to twelve bands"; nothing in the app is a fixed twelve-band rack.
-- **P2 MISSING**: visualizers, ReplayGain measurement, the Tools menu, Noctalia. These are covered by the S-7 and S-8 plans.
+- **P2 STALE** `:210-217`: "Oscine 1.1" and "New in 1.1". S-8 (W26-4) removes this block. *(Resolved.)*
+- **P3** `:88`: "a twelve-band parametric EQ." Change to "up to twelve bands"; nothing in the app is a fixed twelve-band rack. *(Resolved.)*
+- **P2 MISSING**: visualizers, ReplayGain measurement, the Tools menu, Noctalia. These are covered by the S-7 and S-8 plans. *(Resolved in W26-4/W26-10; see verification pass above for two new/remaining lines at `:66` and `:169`.)*
 
 ### learn-shots.ts
-- **P2 WRONG** `:26`: "Fullscreen Now Playing with the title bar and transport dropped." The capture enters Zen without moving the pointer out (`web:tools/capture/shoot.mjs:600-606`), so **the transport is in the shot**. Fix the alt text, or have S-10 dispatch a `pointerout` with a null `relatedTarget` before shooting.
+- **P2 WRONG** `:26`: "Fullscreen Now Playing with the title bar and transport dropped." The capture enters Zen without moving the pointer out (`web:tools/capture/shoot.mjs:600-606`), so **the transport is in the shot**. Fix the alt text, or have S-10 dispatch a `pointerout` with a null `relatedTarget` before shooting. *(Alt text fixed.)*
 - **P3 OK** `:31`: the "six-band curve" matches the staged capture. If the Spectrum toggle stays on, "over a live spectrum" is fine.
 
 ---
 
-## New 1.2 coverage that has no home today (for S-4)
+## New 1.2 coverage that has no home today (for S-4 — now written in W26-8)
 
 - **Stage article:** visualizers (13 effects, tuning, cycle on track change, **Visualizer on the Now Playing view**, **Always show the visualizer in Zen mode**, **Visualizer quality**), synced lyrics (`.lrc`, then embedded tags, then LRCLIB when lookups are on), Zen and the fading transport, and the shortcuts. ⛔ W23-15.
 - **ReplayGain article:** **Volume levelling**, **Levelling pre-amp**, **Untagged track gain**, **Analyze untagged tracks**; the four measure entry points; EBU R128 at −18 LUFS (`src/main/replaygain/loudness.ts:1-6`); the Source labels; staging in the write-back review, with the split-album and Differs warnings. ⛔ W25 for writing to files. ⛔ **Opus**: existing `R128_*` tags are read and applied (`src/main/library/metadata.ts:285-317`), but Opus files can't be measured (`genericFields.ts:428-435`) and `OPUS_R128_WRITE_CONFIRMED = false`. Leave Opus out.
@@ -171,9 +250,9 @@ The existing Learn copy was a first-pass draft; the second pass only added scree
 
 | Finding | Gate |
 |---|---|
-| tools.md RG staging and writes; tools.md:43 rewrite; the ReplayGain article's write section | W25 Windows write path (`held()` in `tagFields.ts:257-288`) |
+| tools.md RG staging and writes; tools.md:43 rewrite; ReplayGainSection.vue:24-25; HomeLanding.vue:169; the ReplayGain article's write section | W25 Windows write path (`held()` in `tagFields.ts:257-288`) |
 | Opus ReplayGain anywhere | Not computed; leave it out |
-| Visualizer copy, shots or video beyond Linux and a discrete GPU (FeaturesTour, Stage article, keyboard.md chords in video) | W23-15 |
+| Visualizer copy, shots or video beyond Linux and a discrete GPU (FeaturesTour / VisualizersSection, Stage article, keyboard.md chords in video) | W23-15 |
 | Agent access, smart-playlist briefs | W24-11 (document Claude Code on Linux only until then) |
 | Flash limiter wording | Never "photosensitivity-safe" |
 
@@ -182,6 +261,7 @@ The existing Learn copy was a first-pass draft; the second pass only added scree
 - The in-app shortcut sheet prints `Ctrl+1 – 6` though there are seven tabs (`globalShortcuts.ts:184`), and it omits Ctrl+Shift+Z for Zen (`:229`).
 - Podcast `progress_ms` and `setProgress` are dead code. The site claim is removed either way; resume would be its own app card.
 - There's no Esc-to-exit-Zen binding; it relies on the OS ending fullscreen. Verify on Windows and Hyprland before any copy mentions Esc.
+- **New (2026-12-03):** `Ctrl+Shift+Z` in the Equalizer (`EqualizerTool.vue:96-108,121`) collides with global Zen mode (`globalShortcuts.ts:226-237`, `useGlobalShortcuts.ts:132-148`) — pressing it in the Equalizer toggles fullscreen Zen mode while also calling `eq.redo()`.
 
 ## Appendix A: palette (from code)
 

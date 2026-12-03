@@ -1,7 +1,7 @@
 ---
 taskId: 01M7NJJ5E3SYX0JJRP523XSRS3
 title: 'Home — Tools strip, Explore section, drop "New in 1.1", release link'
-status: todo
+status: done
 priority: medium
 labels:
   - site
@@ -9,9 +9,9 @@ labels:
   - home
 workstream: W26
 workstreamId: W26-4
-order: 29
+order: 33
 created: '2026-11-17T20:18:20.737Z'
-updated: '2026-11-17T20:18:20.737Z'
+updated: '2026-12-03T17:40:04.235Z'
 ---
 S-8 of the `oscine-site-1-2` card map. **Repo: oscine-web**, `src/components/HomeLanding.vue` and `src/pages/index.astro`.
 

@@ -1,7 +1,7 @@
 ---
 taskId: 01M7NJK1QA4SX40WZ54K78WG39
 title: 'New Learn articles — Stage, ReplayGain, Agent access'
-status: backlog
+status: done
 priority: medium
 labels:
   - site
@@ -15,9 +15,9 @@ workstreamDependsOn:
   - W24
 dependsOn:
   - 01M7NJHRK74VV7AY53CYQVX9ER
-order: 35
+order: 36
 created: '2026-11-17T20:18:49.704Z'
-updated: '2026-11-17T20:18:49.704Z'
+updated: '2026-12-03T17:40:06.768Z'
 ---
 S-4 of the `oscine-site-1-2` card map. **Repo: oscine-web**, `src/content/learn/` and the order in `LearnIndex.vue`. Write from the 1.2 code and the design wiki pages `oscine-visualizers`, `oscine-replaygain` and `oscine-mcp`.
 

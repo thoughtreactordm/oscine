@@ -1,7 +1,7 @@
 ---
 taskId: 01M7NJJC450TAYQ30V58VVQA2P
 title: Features page — split into five tab routes with a sticky tab bar
-status: todo
+status: done
 priority: medium
 labels:
   - site
@@ -10,9 +10,9 @@ labels:
   - routing
 workstream: W26
 workstreamId: W26-5
-order: 30
+order: 34
 created: '2026-11-17T20:18:27.587Z'
-updated: '2026-11-17T20:18:27.587Z'
+updated: '2026-12-03T17:40:05.102Z'
 ---
 S-9 of the `oscine-site-1-2` card map. **Repo: oscine-web.** Split the 14-section `FeaturesTour.vue` into five pages under a shared sticky tab bar:
 

@@ -1,7 +1,7 @@
 ---
 taskId: 01M7NJK8BYQK3K0PXSGP8BXCAW
 title: 'Hero video — storyboard, record, integrate'
-status: backlog
+status: done
 priority: high
 labels:
   - site
@@ -13,9 +13,9 @@ workstreamId: W26-9
 dependsOn:
   - 01M7NJJ00M6DZE4YK8ZVHSCARD
   - 01M69F1R8NFQVNDC97DV447SN5
-order: 36
+order: 37
 created: '2026-11-17T20:18:56.508Z'
-updated: '2026-11-17T20:18:56.508Z'
+updated: '2026-12-03T17:40:07.720Z'
 ---
 S-6 of the `oscine-site-1-2` card map. **Repo: oscine-web.** Replace the static hero shot with a 30–40 second muted, looping demo recorded through the S-5 pipeline.
 

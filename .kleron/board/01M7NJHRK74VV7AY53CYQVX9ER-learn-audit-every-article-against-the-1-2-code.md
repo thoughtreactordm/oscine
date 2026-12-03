@@ -1,7 +1,7 @@
 ---
 taskId: 01M7NJHRK74VV7AY53CYQVX9ER
 title: Learn audit — every article against the 1.2 code
-status: in-progress
+status: done
 priority: high
 labels:
   - site
@@ -10,9 +10,9 @@ labels:
   - audit
 workstream: W26
 workstreamId: W26-2
-order: 0
+order: 31
 created: '2026-11-17T20:18:07.589Z'
-updated: '2026-11-17T20:34:05.666Z'
+updated: '2026-12-03T17:40:02.391Z'
 ---
 S-2 of the `oscine-site-1-2` card map. **Read-only audit; the output is a findings doc, not edits.**
 

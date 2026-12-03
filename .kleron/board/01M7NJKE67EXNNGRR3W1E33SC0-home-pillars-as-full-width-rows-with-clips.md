@@ -1,7 +1,7 @@
 ---
 taskId: 01M7NJKE67EXNNGRR3W1E33SC0
 title: Home — pillars as full-width rows with clips
-status: backlog
+status: done
 priority: medium
 labels:
   - site
@@ -12,9 +12,9 @@ workstream: W26
 workstreamId: W26-10
 dependsOn:
   - 01M7NJJ00M6DZE4YK8ZVHSCARD
-order: 37
+order: 38
 created: '2026-11-17T20:19:02.469Z'
-updated: '2026-11-17T20:19:02.469Z'
+updated: '2026-12-03T17:40:08.659Z'
 ---
 S-7 of the `oscine-site-1-2` card map. **Repo: oscine-web**, `HomeLanding.vue`, the "If music is what drives you…" section.
 

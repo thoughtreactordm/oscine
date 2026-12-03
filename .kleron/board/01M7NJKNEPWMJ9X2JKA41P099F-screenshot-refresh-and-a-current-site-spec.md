@@ -1,7 +1,7 @@
 ---
 taskId: 01M7NJKNEPWMJ9X2JKA41P099F
 title: Screenshot refresh and a current site spec
-status: backlog
+status: in-progress
 priority: medium
 labels:
   - site
@@ -14,9 +14,9 @@ dependsOn:
   - 01M7NJJSW0YWK499V4ZE1VJYGQ
   - 01M7NJK1QA4SX40WZ54K78WG39
   - 01M7NJJC450TAYQ30V58VVQA2P
-order: 38
+order: 0
 created: '2026-11-17T20:19:09.907Z'
-updated: '2026-11-17T20:19:13.219Z'
+updated: '2026-12-03T18:04:05.358Z'
 ---
 S-10 of the `oscine-site-1-2` card map. **Repo: oscine-web**, `tools/capture`, `src/assets/screenshots`, `docs/`.
 
