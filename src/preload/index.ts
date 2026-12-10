@@ -127,6 +127,7 @@ const api = {
     close: () => request('window.close', null),
     setFullScreen: (on: boolean) => request('window.setFullScreen', { on }),
     isFullScreen: () => request('window.isFullScreen', null),
+    tilingWindowManager: () => request('window.tilingWindowManager', null),
     onMaximizedChange: (listener: (maximized: boolean) => void) =>
       subscribe('window.maximizedChange', listener),
     onFullScreenChange: (listener: (fullscreen: boolean) => void) =>

@@ -540,6 +540,7 @@ export const windowControls = {
   close: () => unwrap(window.oscine.windowControls.close()),
   setFullScreen: (on: boolean) => unwrap(window.oscine.windowControls.setFullScreen(on)),
   isFullScreen: () => unwrap(window.oscine.windowControls.isFullScreen()),
+  tilingWindowManager: () => unwrap(window.oscine.windowControls.tilingWindowManager()),
   onMaximizedChange: (listener: (maximized: boolean) => void) =>
     window.oscine.windowControls.onMaximizedChange(listener),
   onFullScreenChange: (listener: (fullscreen: boolean) => void) =>
