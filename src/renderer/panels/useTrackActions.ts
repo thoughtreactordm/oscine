@@ -26,7 +26,7 @@ export function useTrackActions() {
 
   async function reveal(text: string): Promise<void> {
     browse.revealSearch(text)
-    await router.push({ name: 'library' })
+    await router.push({ name: 'collections' })
   }
 
   function viewArtist(name: string | null): (() => void) | null {

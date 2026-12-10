@@ -45,8 +45,8 @@ export function snapshotShelf(
 /**
  * Flatten a shelf to track ids, in card order.
  *
- * Album cards expand through the caller so the order is Library's disc / track
- * / id playing order — the same `trackNo` sort a Library album activation
+ * Album cards expand through the caller so the order is Collections' disc / track
+ * / id playing order — the same `trackNo` sort a Collections album activation
  * uses — rather than a second builder. Track cards are the id they already
  * named. Missing files drop out of the album expansion; a vanished track-grain
  * id is left for the caller to drop when it hydrates.

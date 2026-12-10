@@ -6,7 +6,7 @@ import { useLibraryRootsStore } from '@renderer/stores/libraryRoots'
 /**
  * Always-on indexing cue in the title bar.
  *
- * `roots.scan` is the same ref the wizard's scan step and the Library sidebar
+ * `roots.scan` is the same ref the wizard's scan step and the Collections sidebar
  * read. It is `null` when nothing is in flight, including after a scan
  * finishes, so this mounts nothing the rest of the time. The chip is the
  * answer to dismissing the first-run modal mid-scan: the operator still

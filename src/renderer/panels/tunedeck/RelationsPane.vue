@@ -155,7 +155,7 @@ async function activate(row: RelationRow): Promise<void> {
   if (match === null) return
 
   browse.revealArtist(match.artistId)
-  await router.push({ name: 'library' })
+  await router.push({ name: 'collections' })
 }
 
 function rowTitle(row: RelationRow): string {

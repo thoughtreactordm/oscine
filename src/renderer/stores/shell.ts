@@ -109,7 +109,7 @@ export const useShellStore = defineStore('shell', () => {
    * user on a stage with nothing on it. Seeded at the launch tab so the fall
    * back is defined before any navigation has happened.
    */
-  const returnView = ref<string>('library')
+  const returnView = ref<string>('collections')
 
   function setActiveTab(name: string | null, index: number): void {
     if (name === activeTab.value && index === activeTabIndex.value) return

@@ -44,7 +44,7 @@ withDefaults(defineProps<{ layout?: 'rail' | 'band' }>(), { layout: 'rail' })
 const watchSettings = panelSettingsSurface('library-roots')
 
 /**
- * The Library tab's sidebar contents, mounted by the frame above its cover pane.
+ * The Collections tab's sidebar contents, mounted by the frame above its cover pane.
  *
  * It used to be the sidebar itself, and to hand its predicate up to a parent
  * that owned the song list. It has no parent now — the sidebar and the body are
@@ -55,7 +55,7 @@ const watchSettings = panelSettingsSurface('library-roots')
  * text and both facet selections were being discarded by a look at Now Playing —
  * and the `immediate` watcher that rebuilt them wrote the empty predicate over
  * `trackList.filters` on the way back, resetting the song list too. All of it
- * lives in `browse` now and this is a view of it, the way `LibraryView` is
+ * lives in `browse` now and this is a view of it, the way `CollectionsView` is
  * already a view of `trackList`. What is left here is layout, wording and the
  * two lists: nothing that answers "what is the library filtered to", which is
  * why nothing here is worth keeping across a mount.
@@ -211,7 +211,7 @@ interface FacetPaneSpec<T extends { id: number }> {
  * `facetPane` below.
  *
  * The row menu's own verbs still go straight to the queue. A verb the operator
- * named is not the gesture the setting is about — the same split `LibraryView`
+ * named is not the gesture the setting is about — the same split `CollectionsView`
  * and `PlaylistContents` already make for songs.
  */
 const activation = createFacetActivation({
@@ -402,7 +402,7 @@ const albumPane = facetPane<AlbumFacet>({
   <section
     v-if="layout === 'band'"
     class="flex h-full min-h-0 flex-col"
-    aria-label="Library sources"
+    aria-label="Collections sources"
   >
     <div class="flex items-center gap-1 border-b border-default bg-elevated/40 p-2">
       <USelect
@@ -603,7 +603,7 @@ const albumPane = facetPane<AlbumFacet>({
     </div>
   </section>
 
-  <section v-else class="flex h-full min-h-0 flex-col" aria-label="Library sources">
+  <section v-else class="flex h-full min-h-0 flex-col" aria-label="Collections sources">
     <div class="space-y-2 border-b border-default bg-elevated/40 p-2">
       <UFormField label="Library folder" :ui="{ label: 'sr-only' }">
         <div class="flex items-center gap-1">

@@ -31,7 +31,7 @@ const SEARCH_DELAY_MS = 250
  * artists, it wrote the empty predicate over `trackList.filters` and reset the
  * song list too. The state was never scoped to the panel; it only lived there.
  *
- * `Sources` is now a view of this, the way `LibraryView` is already a view of
+ * `Sources` is now a view of this, the way `CollectionsView` is already a view of
  * `trackList`. The store is the thin half again: `createFacetWindow` holds the
  * paging, the selection and the eviction, and knows nothing of Pinia or IPC.
  */

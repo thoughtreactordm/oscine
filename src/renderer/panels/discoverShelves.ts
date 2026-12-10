@@ -70,11 +70,11 @@ export function discoverItemKey(item: DiscoverItem): string {
 }
 
 /**
- * How an album card plays: the Library album activation, not a second order.
+ * How an album card plays: the Collections album activation, not a second order.
  *
  * `defaultSortFor` with one `albumIds` is disc/track (`trackNo`). The filters
  * are the album alone — Discover is an island, and must not inherit the
- * Library tab's root, search, or artist selection.
+ * Collections tab's root, search, or artist selection.
  */
 export function albumPlayParams(albumId: number): {
   sort: TrackSortColumn
@@ -89,9 +89,9 @@ export function albumPlayParams(albumId: number): {
  * How an artist plays: `albumPlayParams`' neighbour, one dimension over.
  *
  * `defaultSortFor` with an `artistIds` filter is `album` — the artist's tracks
- * in release/track order, the same order the Library facets adopt when a row is
+ * in release/track order, the same order the Collections facets adopt when a row is
  * played (product rule 5). The filter is the artist alone, for `albumPlayParams`'
- * reason: a caller must not inherit the Library tab's root or search.
+ * reason: a caller must not inherit the Collections tab's root or search.
  */
 export function artistPlayParams(artistId: number): {
   sort: TrackSortColumn
@@ -105,7 +105,7 @@ export function artistPlayParams(artistId: number): {
 /**
  * How "shuffle all songs" plays: the whole library, no root or search.
  *
- * Unfiltered on purpose — the gesture names the library, not the Library tab's
+ * Unfiltered on purpose — the gesture names the library, not the Collections tab's
  * current view of it. The sort is `defaultSortFor`'s unscoped `artist`, which
  * only matters as the order shuffle returns to when it is switched off.
  */

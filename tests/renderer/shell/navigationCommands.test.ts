@@ -12,19 +12,19 @@ import {
  */
 
 const TABS: NavigationTab[] = [
-  { name: 'library', label: 'Library', icon: 'i-tabler-library' },
+  { name: 'collections', label: 'Collections', icon: 'i-tabler-library', keywords: ['library'] },
   { name: 'curate', label: 'Curate', icon: 'i-tabler-playlist' },
   { name: 'now-playing', label: 'Now Playing', icon: 'i-tabler-disc' }
 ]
 
 describe('buildNavigationCommands', () => {
   it('carries the route name, label and icon of each tab', () => {
-    const [library] = buildNavigationCommands(TABS)
-    expect(library).toMatchObject({
-      id: 'view:library',
-      label: 'Library',
+    const [collections] = buildNavigationCommands(TABS)
+    expect(collections).toMatchObject({
+      id: 'view:collections',
+      label: 'Collections',
       icon: 'i-tabler-library',
-      tab: 'library'
+      tab: 'collections'
     })
   })
 })
@@ -34,7 +34,7 @@ describe('matchNavigation', () => {
 
   it('returns every command in order for empty text', () => {
     expect(matchNavigation(commands, '').map((c) => c.tab)).toEqual([
-      'library',
+      'collections',
       'curate',
       'now-playing'
     ])
@@ -42,12 +42,16 @@ describe('matchNavigation', () => {
 
   it('matches on the label, case-insensitively', () => {
     expect(matchNavigation(commands, 'cur').map((c) => c.tab)).toEqual(['curate'])
-    expect(matchNavigation(commands, 'LIBRARY').map((c) => c.tab)).toEqual(['library'])
+    expect(matchNavigation(commands, 'COLLECT').map((c) => c.tab)).toEqual(['collections'])
   })
 
   it('matches on the route-name keyword', () => {
     // "now-playing" is not in the label "Now Playing", so the keyword carries it.
     expect(matchNavigation(commands, 'now-play').map((c) => c.tab)).toEqual(['now-playing'])
+  })
+
+  it('matches on an extra keyword, so a former tab name still finds it', () => {
+    expect(matchNavigation(commands, 'library').map((c) => c.tab)).toEqual(['collections'])
   })
 
   it('returns nothing when nothing matches', () => {
