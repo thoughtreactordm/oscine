@@ -170,20 +170,6 @@
       ]
     },
     {
-      "tag": "W15",
-      "name": "Tagging",
-      "description": "Free-form user tagging: the operator's own labels on tracks, applied app-side and surfaced through Tunedeck, with genre suggestions from the network behind D14's consent gate.\n\nTwo layers that must not be confused. The **file layer** — `tracks.genre` and the derived `track_genres` (split-and-casefolded, owned by W10) — stays exactly as it is: read-only, rebuilt from the tag on every rescan-upsert, the origin a chip is marked as coming from. The **user layer** is new: a `tags` vocabulary plus a `track_tags` join, applied by the operator, that survives rescan and never touches disk. Honouring D7 (v1 never writes tags to file) is the whole reason the user layer is app-side rather than a mutation of `tracks.genre`; it is not a reopening of D7 but a compliance with it. Should a later milestone add opt-in write-back, the `track_tags` rows with `source='user'` are precisely the diff to flush.\n\nGenre and user tags are one free-form surface, not two taxonomies: file genres render as read-only origin-marked chips beside editable user tags, unified on the same casefold key `track_genres` already uses, so \"Hip-Hop\" and \"hip hop\" are one label across both.\n\nThe suggestion path is Oscine's use of what W7 already built. MusicBrainz returns `genres[]`/`tags[]` (vote-weighted) on artist and release-group entities but the integration does not fetch them today; adding that parse and routing it through `CacheService.through` with its own TTL inherits D14 for free — suggestions behave like Biography and Members (present online or warm, silently absent otherwise) while the local tag editor keeps working. Nothing is auto-applied: a suggestion is a claim about the world, and accepting one writes a `track_tags` row with `source='suggested'`, the same visible-and-correctable stance R5 takes on identity. MB tags are per-artist and per-release-group, so a suggestion applies to the track by default and offers a batch apply to the whole album or everything by the artist.\n\nDepends on W2 (schema/scanner), W10 (owns `track_genres` normalization this extends), W7 (Tunedeck registry and the D14 net/cache layer) and W4 (TrackList column) for reuse and surface, not for permission. Does NOT write to disk (D7), does NOT reopen D7 or D14, and does NOT build a separate tag taxonomy divorced from genre.",
-      "color": "purple",
-      "order": 14,
-      "cardCounter": 7,
-      "dependsOn": [
-        "W2",
-        "W4",
-        "W7",
-        "W10"
-      ]
-    },
-    {
       "tag": "W16",
       "name": "Tag Write-Back",
       "description": "The opt-in flush of app-side metadata corrections into the source audio files — the last major feature gated before a 1.0 release candidate. Owns decision D28 and executes the revisit trigger that D7 deferred: write-back was always roadmapped as an explicit opt-in once a test corpus and atomic-write handling existed, and this stream is that trigger firing (not a reopening of D7). Design authority is the wiki page `oscine-tag-writeback`.\n\nThe operator problem: bad genres and other junk tags live in the files. The app-side layers (W10's `track_genres`, W15's `track_tags`, D7's `track_overrides`) correct what the operator sees, but a library wipe or a move to a new machine re-scans the same remote files and the junk returns. Correcting the index without correcting the source is a treadmill; integrity has to reach the source.\n\nD28 is a hybrid: the correction layers stay the live, instant, reversible working surface, and a distinct operator-initiated action computes a diff from them and writes it into the file tags — staged behind a review gate, backed up, applied atomically per file (temp-write + fsync + rename, audio stream bytes untouched), verified on read-back, and reported per file with one file's failure never aborting the batch. Nothing writes to disk implicitly, on edit, or on scan. Immediate per-edit writes and sidecar files were both rejected (see the doc).\n\nFull tag surface in scope, phased so genre pain ships first and artwork/custom frames last: core text tags (title/artist/album/track/disc/genre/year), a library-wide genre canonicalization/alias engine unified on W15's casefold key, embedded artwork (APIC / METADATA_BLOCK_PICTURE), and round-tripped custom frames. Codec coverage is the v1 set only — flac | mp3 | vorbis | opus | aac; the engine refuses anything else rather than guessing.\n\nOwns new risks R6 (tag-write corruption — the one operation that can destroy an operator's file) and R7 (out-of-band file drift), and the D7 preconditions as cards: W16-3 test corpus and W16-2/W16-4 atomic-write + rollback. Depends on W2 (schema/scanner), W15 (user tag layer = the diff), W10 (`track_genres`), W4 (review UI surface) for reuse and surface, not for permission. Library selection (leading candidate: pure-JS `node-taglib-sharp`, to avoid a third native-ABI addon) is a sub-decision of W16-2. Does NOT build automatic/continuous sync, does NOT write formats outside the v1 set, and does NOT rewrite audio stream bytes.",
@@ -193,8 +179,7 @@
       "dependsOn": [
         "W2",
         "W4",
-        "W10",
-        "W15"
+        "W10"
       ]
     },
     {
@@ -292,7 +277,6 @@
         "W2",
         "W5",
         "W8",
-        "W15",
         "W16"
       ]
     },
@@ -318,5 +302,6 @@
       "order": 24,
       "cardCounter": 11
     }
-  ]
+  ],
+  "nextOrdinal": 1
 }
