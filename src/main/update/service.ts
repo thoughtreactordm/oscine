@@ -33,7 +33,10 @@ export interface AppUpdateDriver {
   downloadUpdate(): Promise<unknown>
   quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void
   on(event: 'download-progress', listener: (progress: UpdateDownloadProgress) => void): this
-  on(event: 'update-downloaded', listener: (info: { version: string }) => void): this
+  on(
+    event: 'update-downloaded',
+    listener: (info: { version: string; downloadedFile?: string }) => void
+  ): this
   on(event: 'error', listener: (error: Error) => void): this
 }
 
@@ -50,6 +53,15 @@ export interface UpdateHost {
    * NSIS paths go through the driver instead, so they do not double-fetch.
    */
   readPublishedVersion: () => Promise<string>
+  /**
+   * AppImage only: write the downloaded build over the running AppImage's path
+   * and relaunch it after this instance has quit. Replaces the driver's own
+   * `quitAndInstall`, which renames a versioned AppImage (orphaning every
+   * launcher that points at it) and relaunches before the single-instance lock
+   * is released — see `appImageInstall.ts`. Throws if the file swap fails, in
+   * which case the old AppImage is untouched and the app keeps running.
+   */
+  installAppImage?: (downloadedFile: string) => void
 }
 
 export interface UpdateService {
@@ -71,6 +83,7 @@ export function createUpdateService(
 
   let current = initialStatus(channel, host.currentVersion)
   let inFlight: Promise<UpdateStatus> | null = null
+  let downloadedFile: string | null = null
 
   const emit = (next: UpdateStatus): UpdateStatus => {
     // A successful state carries no detail. The success emits all spread the
@@ -111,6 +124,7 @@ export function createUpdateService(
       })
     })
     updater.on('update-downloaded', (info) => {
+      downloadedFile = info.downloadedFile ?? null
       emit({
         ...current,
         kind: 'ready',
@@ -208,6 +222,17 @@ export function createUpdateService(
     install(): void {
       if (current.kind !== 'ready' || !updater || !canSelfUpdate) {
         throw new OscineError('conflict', INSTALL_UNAVAILABLE)
+      }
+      if (channel === 'appimage' && host.installAppImage) {
+        if (!downloadedFile) {
+          throw new OscineError('conflict', INSTALL_UNAVAILABLE)
+        }
+        try {
+          host.installAppImage(downloadedFile)
+        } catch (error) {
+          fail(error)
+        }
+        return
       }
       // Force-run after so "Restart to install" actually relaunches rather than
       // leaving the operator at the desktop. Silent is off: the unsigned NSIS
