@@ -10,7 +10,7 @@ Oscine indexes local music folders into a SQLite library and plays MP3, FLAC, Og
 
 <div align="center">
 
-| ![Visualizers](docs/images/stage-visualizer.png) | ![Theme customization](docs/images/palette.png) |
+| ![Visualizers](docs/images/stage-visualizer.png) | ![Theme customization](docs/images/theme-editor.png) |
 |:---:|:---:|
 | **Visualizers** | **Theme customization** |
 
