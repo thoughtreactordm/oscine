@@ -19,11 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Stage sizing**: visualizer cluster now sizes from the stage and stacks on narrow stages
 
 #### ReplayGain
-- **Measure and write ReplayGain**: compute ReplayGain loudness values on your own computer using ReplayGain 2.0 semantics (K-weighted BS.1770, -18 LUFS target)
+- **Measure ReplayGain**: compute ReplayGain loudness values on your own computer using ReplayGain 2.0 semantics (K-weighted BS.1770, -18 LUFS target)
+- **Stage for write-back**: measured values can be staged for review before writing to files (write-back is held pending Windows corpus verification)
 - **Review surface**: staged ReplayGain values are reviewed before writing, with split-album warnings and source labels
 - **Context menu re-measure**: force re-measurement of a selection from the library context menu
-- **Opus R128 support**: reads and writes Opus R128_* gain tags with Q7.8 conversion
+- **Opus R128 support**: reads Opus R128_* gain tags with Q7.8 conversion (writing held pending Windows corpus verification)
 - **Album gain**: computes album gain when all tracks in an album have been measured
+- **Playback**: measured values are used for playback immediately, whether written to files or not
 
 #### Agent Access (MCP)
 - **Model Context Protocol server**: query your library from AI coding assistants (Claude Desktop, Cursor, etc.)
