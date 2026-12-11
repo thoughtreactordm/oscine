@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
 import { usePlaybackStore } from '@renderer/stores/playback'
+import { parseVolumeEntry, toPoints, wheelVolumeStep } from './volumeInput'
 
 /**
  * The volume control — icon, a bar that wipes open on approach, and a readout —
@@ -89,6 +90,60 @@ function endVolumeAdjust(): void {
   window.removeEventListener('pointerup', endVolumeAdjust)
   window.removeEventListener('pointercancel', endVolumeAdjust)
 }
+
+/**
+ * The wheel nudges by one point anywhere over the control — icon, bar, readout
+ * — so it works with the bar folded away too. Prevented, so the page under the
+ * transport row does not scroll and a focused number entry does not also step.
+ */
+let wheelCarry = 0
+
+function onVolumeWheel(event: WheelEvent): void {
+  const step = wheelVolumeStep(playback.volume, event, wheelCarry)
+  wheelCarry = step.carry
+  if (step.volume === null) return
+  playback.setVolume(step.volume)
+  if (editing.value) draft.value = String(toPoints(step.volume))
+}
+
+/**
+ * The readout doubles as an exact entry. A double-click opens it, and so does
+ * keyboard focus — but not the single click that also focuses it, by the same
+ * modality test the bar uses, or every click on the number would swap it out.
+ * Enter or leaving commits; Escape puts the old value back.
+ */
+const editing = ref(false)
+const draft = ref('')
+const volumeEntry = ref<HTMLInputElement | null>(null)
+const volumeReadout = ref<HTMLElement | null>(null)
+
+async function openVolumeEntry(): Promise<void> {
+  if (editing.value) return
+  draft.value = String(toPoints(playback.volume))
+  editing.value = true
+  await nextTick()
+  volumeEntry.value?.focus()
+  volumeEntry.value?.select()
+}
+
+function onReadoutFocus(): void {
+  if (volumeFocusFromKeyboard) void openVolumeEntry()
+}
+
+function closeVolumeEntry(commit: boolean, refocus: boolean): void {
+  if (!editing.value) return
+  if (commit) {
+    const next = parseVolumeEntry(draft.value)
+    if (next !== null) playback.setVolume(next)
+  }
+  editing.value = false
+  if (refocus) {
+    // Back to the readout without reopening it: this focus is not a keyboard
+    // arrival, it is the entry handing back.
+    volumeFocusFromKeyboard = false
+    void nextTick(() => volumeReadout.value?.focus())
+  }
+}
 </script>
 
 <template>
@@ -105,6 +160,7 @@ function endVolumeAdjust(): void {
     :class="{ 'is-open': volumeOpen }"
     @focusin="onVolumeFocusIn"
     @focusout="volumeKeyboard = false"
+    @wheel.prevent="onVolumeWheel"
   >
     <UIcon name="i-tabler-volume" class="size-5 shrink-0 text-muted" />
     <div class="volume-track">
@@ -126,8 +182,36 @@ function endVolumeAdjust(): void {
         @update:model-value="(value) => value !== undefined && playback.setVolume(value)"
       />
     </div>
-    <span class="w-7 shrink-0 text-right tabular-nums text-xs text-muted">
-      {{ Math.round(playback.volume * 100) }}
+    <input
+      v-if="editing"
+      ref="volumeEntry"
+      :value="draft"
+      type="number"
+      inputmode="numeric"
+      min="0"
+      max="100"
+      step="1"
+      aria-label="Volume (0 to 100)"
+      class="volume-entry h-5 w-9 shrink-0 rounded-sm bg-elevated px-1 text-right text-xs tabular-nums text-highlighted outline-none ring ring-accented focus:ring-primary"
+      @input="draft = ($event.target as HTMLInputElement).value"
+      @keydown.enter.prevent="closeVolumeEntry(true, true)"
+      @keydown.esc.prevent.stop="closeVolumeEntry(false, true)"
+      @blur="closeVolumeEntry(true, false)"
+    />
+    <span
+      v-else
+      ref="volumeReadout"
+      role="button"
+      tabindex="0"
+      title="Double-click to type a volume"
+      :aria-label="`Volume ${toPoints(playback.volume)}. Press Enter to type a value.`"
+      class="w-7 shrink-0 cursor-text rounded-sm text-right tabular-nums text-xs text-muted outline-none hover:text-default focus-visible:ring focus-visible:ring-primary"
+      @dblclick="openVolumeEntry"
+      @focus="onReadoutFocus"
+      @keydown.enter.prevent="openVolumeEntry"
+      @keydown.space.prevent="openVolumeEntry"
+    >
+      {{ toPoints(playback.volume) }}
     </span>
   </section>
 </template>
@@ -171,5 +255,16 @@ function endVolumeAdjust(): void {
     transition-duration: 0ms;
     transition-delay: 0ms;
   }
+}
+
+/* A two-digit field has no room for spinner arrows; the arrow keys and the wheel step it. */
+.volume-entry {
+  appearance: textfield;
+}
+
+.volume-entry::-webkit-inner-spin-button,
+.volume-entry::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
 }
 </style>

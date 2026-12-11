@@ -700,7 +700,7 @@ export class SqliteLibraryService implements LibraryService {
 
   /**
    * Every track on an album, disc / track / id — the same `trackNo` sort a
-   * Library album activation uses. Paged against the id ceiling, not because
+   * Collections album activation uses. Paged against the id ceiling, not because
    * a Discover album will reach it, but because `listTrackIds` will refuse a
    * larger `limit` and a truncated expansion would be the wrong playlist.
    */

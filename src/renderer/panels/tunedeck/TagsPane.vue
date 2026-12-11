@@ -65,7 +65,7 @@ const router = useRouter()
  */
 function browseKey(key: string): void {
   browse.revealTag(key)
-  void router.push({ name: 'library' })
+  void router.push({ name: 'collections' })
 }
 
 function browseGenre(genre: string): void {

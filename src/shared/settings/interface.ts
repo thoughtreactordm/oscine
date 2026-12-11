@@ -49,6 +49,7 @@ import {
   type SettingDescriptor,
   type SettingValidator
 } from './kernel'
+import type { WindowControlsMode } from '../windowControls'
 
 export type AlbumArtSize = 'small' | 'medium' | 'large'
 
@@ -73,7 +74,7 @@ export type FileSizeFormat = 'binary' | 'decimal'
 export type TrackActivation = 'play' | 'playNext' | 'queue' | 'addToViewedPlaylist'
 
 /**
- * The same gesture on an artist or an album row in the Library sidebar.
+ * The same gesture on an artist or an album row in the Collections sidebar.
  *
  * A separate key rather than a second reading of `TrackActivation`, because the
  * two rows are not the same size of thing. A double-clicked song is one song; a
@@ -111,6 +112,7 @@ export const COMMAND_PALETTE_AFFORDANCE_KEY = 'interface.commandPaletteAffordanc
 export const TAB_NAV_BAR_KEY = 'interface.tabNavBar'
 export const COLOR_MODE_TOGGLE_KEY = 'interface.colorModeToggle'
 export const ZEN_MODE_TOGGLE_BUTTON_KEY = 'interface.zenModeToggleButton'
+export const WINDOW_CONTROLS_KEY = 'interface.windowControls'
 export const ONBOARDING_COMPLETED_KEY = 'interface.onboardingCompleted'
 export const NOW_PLAYING_VISUALIZER_KEY = 'interface.nowPlayingVisualizer'
 export const VISUALIZER_IN_ZEN_KEY = 'interface.visualizerInZen'
@@ -230,7 +232,7 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     },
     category: 'interface',
     label: 'Double-clicking an artist or album',
-    help: 'In the Library sidebar, and also what Enter does on the focused row. "All of it" means that row under the current folder and search, in the song list’s sort. With shuffle on, it starts from a random track.',
+    help: 'In the Collections sidebar, and also what Enter does on the focused row. "All of it" means that row under the current folder and search, in the song list’s sort. With shuffle on, it starts from a random track.',
     keywords: ['double click', 'enter', 'activate', 'artist', 'album', 'facet', 'sidebar'],
     order: 25
   }),
@@ -669,6 +671,49 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     help: 'Show a button in the title bar that enters Zen mode — a minimal, fullscreen Now Playing view for TVs and secondary displays. Zen mode is also on the View menu and Ctrl/Cmd+Shift+Z.',
     keywords: ['zen', 'kiosk', 'fullscreen', 'minimal', 'tv', 'toggle', 'title bar', 'chrome'],
     order: 129
+  }),
+
+  /**
+   * Oscine's own minimize / maximize / close buttons. Auto hides them under a
+   * tiling compositor (Hyprland, Sway, i3, niri…), where nothing else has them
+   * — see `@shared/windowControls`. Linux only: on Windows the frameless window
+   * has no other close button, so the row is not drawn and a stored value is
+   * ignored. Not portable, because it describes this machine's desktop, not the
+   * operator.
+   */
+  defineSetting<WindowControlsMode>({
+    key: WINDOW_CONTROLS_KEY,
+    scope: 'durable',
+    portable: false,
+    default: 'auto',
+    validate: enumValue<WindowControlsMode>(['auto', 'show', 'hide']),
+    control: {
+      kind: 'select',
+      options: [
+        { value: 'auto', label: 'Automatic' },
+        { value: 'show', label: 'Always show' },
+        { value: 'hide', label: 'Always hide' }
+      ]
+    },
+    platforms: ['linux'],
+    category: 'interface',
+    label: 'Window controls in the title bar',
+    help: 'The minimize, maximize and close buttons. Automatic hides them on tiling compositors and window managers such as Hyprland, Sway, i3 and niri, which manage windows by keybinding, and shows them everywhere else.',
+    keywords: [
+      'window controls',
+      'minimize',
+      'maximize',
+      'close',
+      'buttons',
+      'tiling',
+      'hyprland',
+      'sway',
+      'i3',
+      'niri',
+      'title bar',
+      'chrome'
+    ],
+    order: 130
   }),
 
   /**

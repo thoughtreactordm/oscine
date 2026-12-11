@@ -14,7 +14,7 @@ import type { Playlist } from '@shared/playlists'
  * The verbs are the ones Library, Discover and the palette already use (product
  * rule 5 — no second play-order builder, no second reveal): a playlist opens its
  * Curate tab and the view lands on it, an album plays through the shared list
- * order, an artist is revealed in the Library facets. Every one closes the
+ * order, an artist is revealed in the Collections facets. Every one closes the
  * drawer after, so a selection is always a way *out* of the menu.
  */
 

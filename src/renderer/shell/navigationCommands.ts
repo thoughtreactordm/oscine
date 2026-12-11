@@ -12,6 +12,8 @@ export interface NavigationTab {
   readonly name: string
   readonly label: string
   readonly icon: string
+  /** Former names and synonyms, matched like the label. */
+  readonly keywords?: readonly string[]
 }
 
 export interface NavigationCommand {
@@ -29,7 +31,7 @@ export function buildNavigationCommands(tabs: readonly NavigationTab[]): Navigat
     label: tab.label,
     icon: tab.icon,
     tab: tab.name,
-    keywords: [tab.name, tab.label.toLowerCase()]
+    keywords: [tab.name, tab.label.toLowerCase(), ...(tab.keywords ?? [])]
   }))
 }
 

@@ -5,7 +5,7 @@ import SettingsRail from '@renderer/panels/settings/SettingsRail.vue'
 import Sources from '@renderer/panels/Sources.vue'
 import CurateSidebar from '@renderer/views/CurateSidebar.vue'
 import CurateView from '@renderer/views/CurateView.vue'
-import LibraryView from '@renderer/views/LibraryView.vue'
+import CollectionsView from '@renderer/views/CollectionsView.vue'
 import PodcastsSidebar from '@renderer/views/PodcastsSidebar.vue'
 import PodcastsView from '@renderer/views/PodcastsView.vue'
 import SettingsView from '@renderer/views/SettingsView.vue'
@@ -55,7 +55,7 @@ interface ShellTab {
   sidebar?: Component
   /**
    * Whether the sidebar reflows into a band above the body on a narrow window
-   * (§2). Only the browse rails — Library, Curate, Podcasts — carry the
+   * (§2). Only the browse rails — Collections, Curate, Podcasts — carry the
    * `layout="band"` presentation this needs; utility rails keep their column.
    */
   reflow?: boolean
@@ -66,15 +66,19 @@ interface ShellTab {
    * cluster (G1). Everything else defaults to the leading group.
    */
   trailing?: boolean
+  /** Extra words the command palette matches the tab on, beyond its name and label. */
+  keywords?: readonly string[]
 }
 
 const TABS: ShellTab[] = [
   {
-    name: 'library',
+    name: 'collections',
     path: '',
-    label: 'Library',
+    label: 'Collections',
     icon: 'i-tabler-library',
-    view: LibraryView,
+    // The tab's name before 1.2.1, so the palette still finds it by habit.
+    keywords: ['library'],
+    view: CollectionsView,
     sidebar: Sources,
     reflow: true
   },
@@ -165,11 +169,12 @@ export function settingsRouteFor(key: string): RouteLocationRaw {
 }
 
 /** What the tab row needs, without handing it the components. */
-export const shellTabs = TABS.map(({ name, label, icon, trailing }) => ({
+export const shellTabs = TABS.map(({ name, label, icon, trailing, keywords }) => ({
   name,
   label,
   icon,
-  trailing: Boolean(trailing)
+  trailing: Boolean(trailing),
+  keywords: keywords ?? []
 }))
 
 export const shellRoutes: RouteRecordRaw[] = [

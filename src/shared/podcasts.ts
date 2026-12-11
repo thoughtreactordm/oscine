@@ -1,7 +1,7 @@
 /**
  * Podcast domain types crossing the IPC boundary.
  *
- * Podcasts are not library tracks (D14 stays intact: Library facets stay music).
+ * Podcasts are not library tracks (D14 stays intact: Collections facets stay music).
  * Episodes download into a machine-local podcasts directory and play from disk;
  * the renderer never sees a path or an enclosure URL used as a playback source.
  */

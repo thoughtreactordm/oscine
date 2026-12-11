@@ -22,10 +22,11 @@ import { STATS_SORTS, type StatsSort } from '@shared/stats'
  * ## It is a tab, which the card called a Sources destination
  *
  * The card asked for "a new top-level destination in `Sources.vue`, alongside
- * Library and Podcasts". `Sources.vue` holds no such list — it is the Library
+ * Library and Podcasts" (the tab since renamed Collections). `Sources.vue` holds
+ * no such list — it is the Collections
  * tab's own sidebar, and the top-level destinations have been the shell's tab
  * row since the router landed. So this is a tab in `routes.ts`, which is where
- * Library and Podcasts actually are; the intent is unchanged and the file the
+ * Collections and Podcasts actually are; the intent is unchanged and the file the
  * card names is simply not the file that grew that responsibility.
  *
  * It takes no sidebar, like Now Playing. The range selector scopes everything
@@ -95,7 +96,7 @@ const empty = computed(() => listening.summary !== null && listening.summary.lis
  */
 function reveal(text: string): void {
   browse.revealSearch(text)
-  void router.push({ name: 'library' })
+  void router.push({ name: 'collections' })
 }
 </script>
 

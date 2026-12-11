@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 5,
   "columns": [
     {
       "id": "backlog",
@@ -7,34 +7,29 @@
       "order": 0
     },
     {
-      "id": "blocked",
-      "title": "Blocked",
-      "order": 1
-    },
-    {
       "id": "todo",
       "title": "To Do",
-      "order": 2
+      "order": 1
     },
     {
       "id": "agent-todo",
       "title": "Agent To Do",
-      "order": 3
+      "order": 2
     },
     {
       "id": "in-progress",
       "title": "In Progress",
-      "order": 4
+      "order": 3
     },
     {
       "id": "in-review",
       "title": "In Review",
-      "order": 5
+      "order": 4
     },
     {
       "id": "done",
       "title": "Done",
-      "order": 6
+      "order": 5
     }
   ]
 }
