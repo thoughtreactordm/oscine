@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "checks": [
+    {
+      "name": "typecheck",
+      "command": "npm run typecheck",
+      "parser": "lines",
+      "on": [
+        "verify",
+        "gate"
+      ]
+    },
+    {
+      "name": "lint",
+      "command": "npm run lint",
+      "parser": "lines",
+      "on": [
+        "verify",
+        "gate"
+      ]
+    },
+    {
+      "name": "test",
+      "command": "npm test -- --reporter=json",
+      "parser": "vitest",
+      "on": [
+        "verify",
+        "gate"
+      ]
+    }
+  ]
+}
