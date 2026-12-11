@@ -33,7 +33,7 @@ import { useTunedeckStore } from '@renderer/stores/tunedeck'
 import { useZenStore } from '@renderer/stores/zen'
 import { useSettings } from '@renderer/settings'
 import { maybeOpenOnboardingWizard } from '@renderer/shell/onboardingGate'
-import { TAB_NAV_BAR_KEY } from '@shared/settings'
+import { STACKED_SIDEBAR_KEY, TAB_NAV_BAR_KEY } from '@shared/settings'
 
 /**
  * The frame.
@@ -188,12 +188,13 @@ const hasSidebar = computed(() => route.meta.sidebar === true)
  */
 const regionRef = ref<HTMLElement | null>(null)
 const { width: regionWidth } = useContainerWidth(regionRef)
+// `view.stackedSidebar` holds the band at every width; the width test is then moot.
+const stackedSidebar = computed(() => settings.get<boolean>(STACKED_SIDEBAR_KEY))
 const compactSidebar = computed(
   () =>
     hasSidebar.value &&
     route.meta.reflow === true &&
-    regionWidth.value > 0 &&
-    regionWidth.value < SIDEBAR_REFLOW_BELOW
+    (stackedSidebar.value || (regionWidth.value > 0 && regionWidth.value < SIDEBAR_REFLOW_BELOW))
 )
 
 // The transport reads this so it can stand the cover thumbnail down while the

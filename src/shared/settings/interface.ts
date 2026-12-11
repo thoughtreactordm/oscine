@@ -110,6 +110,7 @@ export const NOW_PLAYING_STAGE_TRANSPORT_KEY = 'interface.nowPlayingStageTranspo
 export const NOW_PLAYING_IDLE_AUTOSHOW_KEY = 'interface.nowPlayingIdleAutoShow'
 export const COMMAND_PALETTE_AFFORDANCE_KEY = 'interface.commandPaletteAffordance'
 export const TAB_NAV_BAR_KEY = 'interface.tabNavBar'
+export const STACKED_SIDEBAR_KEY = 'view.stackedSidebar'
 export const COLOR_MODE_TOGGLE_KEY = 'interface.colorModeToggle'
 export const ZEN_MODE_TOGGLE_BUTTON_KEY = 'interface.zenModeToggleButton'
 export const WINDOW_CONTROLS_KEY = 'interface.windowControls'
@@ -630,6 +631,26 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     help: 'The row of view tabs under the title bar. Off leaves navigation to keyboard shortcuts, the Command Palette, and the title bar’s View menu.',
     keywords: ['tab bar', 'navigation', 'tabs', 'views', 'nav', 'chrome'],
     order: 125
+  }),
+
+  /**
+   * Holds the browse rails in the band-above-the-body presentation that the
+   * frame otherwise uses only below `SIDEBAR_REFLOW_BELOW` (§2). View-scoped
+   * for the same reason as `view.trackListDensity`: it is geometry the shell
+   * paints with, so it has to be known on the first frame rather than arrive a
+   * tick later with the durable half and re-lay the window out.
+   */
+  defineSetting<boolean>({
+    key: STACKED_SIDEBAR_KEY,
+    scope: 'view',
+    default: false,
+    validate: booleanValue(),
+    control: { kind: 'toggle' },
+    category: 'interface',
+    label: 'Stacked sidebar layout',
+    help: 'Show the browse sidebar as a band above the track list at every window size, instead of only when the window is narrow.',
+    keywords: ['layout', 'vertical', 'stacked', 'sidebar', 'band', 'column', 'compact', 'narrow'],
+    order: 126
   }),
 
   defineSetting<ColorModeToggle>({
