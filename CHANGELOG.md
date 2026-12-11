@@ -1,75 +1,288 @@
 # Changelog
 
-All notable changes to Oscine will be documented in this file.
+All notable changes to Oscine are documented in this file.
 
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
-and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.2.1] - 2024-12-11
+This file is the source of the GitHub release notes and the website changelog. Add user-facing changes under `## [Unreleased]` as they land; a release renames that heading to `## [x.y.z] - YYYY-MM-DD`, and CI refuses to cut a release whose version has no dated section with entries.
+
+## [Unreleased]
 
 ### Added
-- **Volume control**: Wheel-nudge volume in small increments and type an exact value directly
-- **Tiling window manager support**: Window controls automatically hide under tiling compositors on Linux
+- **Close to tray**: Closing the window can keep Oscine running in the system tray.
+- **Open at login**: Oscine can start when you log in.
+- A notice on launch when a newer version is available.
+- A stacked sidebar layout setting, with an option to put the sidebar band below the main view.
 
 ### Changed
-- **UI**: Renamed "Library" tab to "Collections" for clarity
-- **Tools menu**: Widened the Tools menu target and refined split button styling
+- The Interface settings are split into Now Playing and Window & Startup.
 
-### Fixed
-- **AppImage updates**: AppImage updates now install in place and relaunch correctly after quit
-- **AppImage paths**: Resolve AppImage paths as POSIX on every host for consistency
-
-## [1.2.0] - 2024-12-09
+## [1.2.1] - 2026-12-10
 
 ### Added
+- **Volume control**: Scroll over the volume readout to adjust it one point per notch. Double-click the readout, or focus it with the keyboard, to type an exact value from 0 to 100.
+- **Tiling window manager support**: On Linux, window controls hide automatically under tiling compositors such as Hyprland, Sway, i3 and niri. A Window controls setting (Automatic, Always show, Always hide) overrides this.
 
-#### Visualizers
-- **Seven new visualizers**: Murmuration (transform-feedback flock), Rainfall (cover ripples), Groove (radial slit-scan), Plumage (kaleidoscope displacement), Drift (feedback field), and updated Whorl, Silk, Updraft, and Gyre with enhanced visuals
-- **Phase**: X/Y stereo scope visualizer for monitoring stereo image
-- **WebGL2 rendering tier** for improved performance on supported hardware
-- **Per-effect tuning knobs**: customize each visualizer's parameters, saved per effect
-- **Zen mode enhancement**: stage transport now fades when pointer leaves the window
-- **Reactive visualizers**: visualizers colored from cover artwork
-- **Stage sizing**: visualizer cluster now sizes from the stage and stacks on narrow stages
-
-#### ReplayGain
-- **Measure ReplayGain**: compute ReplayGain loudness values on your own computer using ReplayGain 2.0 semantics (K-weighted BS.1770, -18 LUFS target)
-- **Stage for write-back**: measured values can be staged for review before writing to files (write-back is held pending Windows corpus verification)
-- **Review surface**: staged ReplayGain values are reviewed before writing, with split-album warnings and source labels
-- **Context menu re-measure**: force re-measurement of a selection from the library context menu
-- **Opus R128 support**: reads Opus R128_* gain tags with Q7.8 conversion (writing held pending Windows corpus verification)
-- **Album gain**: computes album gain when all tracks in an album have been measured
-- **Playback**: measured values are used for playback immediately, whether written to files or not
-
-#### Agent Access (MCP)
-- **Model Context Protocol server**: query your library from AI coding assistants (Claude Desktop, Cursor, etc.)
-- **Loopback HTTP server** with bearer token authentication for secure local access
-- **stdio bridge**: dependency-free bridge script for stdio-only MCP clients
-- **Library queries**: `library_overview` and `query_library` tools for agents
-- **Session management**: streaming sessions with automatic cleanup after 30s grace period
-
-#### UI Improvements
-- **Tools menu**: new Tools menu in the shell with organized access to utilities
-- **Tools tab split button**: Tools tab now has a split button for quick access
-- **Command palette**: open tools and switch EQ presets from the command palette
-- **Stereo tap option**: optional stereo tap on both audio paths for monitoring
+### Changed
+- **Collections tab**: The Library tab is now called Collections, in the tab, its route and its labels. The command palette still finds it when you type "library".
+- **Tools menu**: The click target is wider, and the split button's two parts are visually separated.
 
 ### Fixed
-- Seek bar positioning: keep seek bar out of content area and fix preview hover time
-- Audio routing: up-mix stereo tap in a gain node instead of splitter for cleaner signal path
-- Visualizer frame pacing: stage now paces at 60 fps on fast displays
-- Visualizer resize: stop stage loop from multiplying on resize
-- Settings IPC: send plain scope copies across IPC to avoid serialization issues
-- Build: extract flac zip with Windows' bsdtar for better compatibility
+- **AppImage updates**: Updates replace the existing AppImage in place, so desktop launchers keep working, and the updated app relaunches after you quit.
+
+## [1.2.0] - 2026-12-03
+
+### Added
+- **Visualizer stage**: Playback can be shown on a visualizer stage with the effects Bars (default), Halo, Trace, Whorl, Silk, Updraft, Gyre, Drift, Plumage, Rainfall, Groove and Murmuration. The cover-art card sits in the upper left and lyrics on the right, and the stage stacks the caption above the lyrics on narrow windows.
+- **Phase**: An X/Y stereo scope for judging the stereo image.
+- Visualizer colors follow the current cover art.
+- Each effect has a few tuning controls in the stage popover. Settings are saved separately for each effect.
+- Ctrl+Shift+V shows or hides the visualizer. While the stage is open, the Left and Right arrows step through effects. The command palette lists a command for each effect.
+- **Zen mode**: The stage transport fades out while the pointer is outside the window and returns when it comes back.
+- **Tools menu**: The title bar has a Tools menu with each tool, the equalizer on/off switch and a preset submenu. The Tools tab's button is now a split button that opens the same menu.
+- **Command palette**: Open any tool, switch equalizer presets and toggle the equalizer from the palette.
+- **Measure ReplayGain**: Computes ReplayGain 2.0 loudness values (K-weighted, -18 LUFS target) on your own computer. Settings → Audio has Start, Cancel and Resume controls. The track, selection and album menus and the command palette also offer it.
+- After a library scan leaves untagged tracks, a notice offers to measure them.
+- Measured gains are used for playback straight away, whether or not they have been written to files.
+- Measured gains are staged in the tag write-back review, where you check them before anything is written. Writing ReplayGain values into files is not enabled in this release.
+- Opus files with R128 gain tags, such as those tagged by opusenc or rsgain, are read directly and no longer measured again.
+- **Agent access (MCP)**: AI assistants such as Claude Desktop and Claude Code can query your library through a local server. Turn it on in Settings → Agent access, which shows the connection details and a token to copy. The server accepts connections from this computer only. The token is stored in the operating system's credential store, and regenerating it ends every open session.
+- Agents have three separate capabilities that you switch on individually. Read lets them search tracks, albums, artists, playlists, listening history and library issues. Organize lets them create and edit playlists and user tags. Stage lets them propose tag corrections, which are never applied without your review.
+- Settings → Agent access lists recent agent changesets, each with a Revert button that restores the agent's changes unless you have edited them since.
+- Corrections an agent stages show an Agent badge in the write-back review, and a filter shows only those rows.
+- A stdio bridge lets clients that only speak stdio connect. Settings → Agent access provides a ready-to-paste Claude Desktop configuration.
+- The title bar shows when an agent is connected and pulses while it writes.
+- **Smart playlists**: A playlist can be made smart with Make smart in its menu. An agent keeps it up to date from a brief you write, and tracks you remove are excluded so they are not added back. Make static returns it to a normal playlist.
+
+### Changed
+- Hovering or dragging the seek bar shows the time a click would seek to.
+
+### Fixed
+- The seek bar no longer covers the bottom of lists, so a list's horizontal scrollbar can be clicked.
 
 ### Performance
-- Moved Updraft, Trace, and Whorl visualizers to WebGL2 tier for better performance
-- WebGL2 2D luminance sampling now asynchronous
-- CPU raster option for path-heavy 2D effects (later reverted in favor of WebGL2)
+- Visualizers draw on the GPU through WebGL2 where the hardware supports it, and fall back to 2D rendering otherwise.
 
-## [1.1.4] - Previous release
+## [1.1.4] - 2026-10-16
 
-See [GitHub Releases](https://github.com/thoughtreactordm/oscine/releases) for earlier versions.
+### Added
+- Sort the track list by year. Albums are grouped by year and read A to Z within each year, whichever direction the years run. Tracks play in disc and track order within each album, and tracks without a year sort last.
 
+## [1.1.3] - 2026-10-16
+
+### Fixed
+- **Self-update**: On packaged Windows (NSIS) and Linux (AppImage) installs, in-app update checks failed with "Updater is not available." in every version from 1.0.2 through 1.1.2. Installs of 1.0.2 through 1.1.2 cannot update themselves to this fix, so download 1.1.3 or later manually.
+- A failure to load the updater is now logged instead of stopping the app from starting.
+
+## [1.1.2] - 2026-10-16
+
+### Added
+- **Noctalia palette sync (Linux)**: A new Color source setting under Theme. With Noctalia selected, setup installs the user template for the installed Noctalia version, and the app repaints live from the exported palette, including the window background. Noctalia supplies the neutrals, surfaces, text, borders, secondary, error and info colors. Primary stays with the theme, your override, or the cover color. Sync never writes to your theme overrides, so switching back restores the theme unchanged.
+
+## [1.1.1] - 2026-10-10
+
+### Fixed
+- Long tracks played through the streaming path no longer open a separate system audio stream for each playback slot, so the system mixer no longer lists idle "oscine" streams.
+- The update panel in Settings now shows the underlying reason when an update check or download fails, not only the general message.
+- Windows installer file names no longer contain spaces, which had left the update feed pointing at a file the release did not carry.
+
+## [1.1.0] - 2026-09-30
+
+### Added
+- **CD ripping**: Rip audio CDs to FLAC. Rip sessions can be resumed after an interruption. Discs without a matched release still rip, using CD-TEXT or manually entered tags.
+- **Cover art from the network**: A ripped disc's matched release proposes its front cover from the Cover Art Archive. You can accept it, replace it with a file, or clear it before the rip is written. With online lookups off, nothing is fetched and the file picker still works.
+- Network cover search for indexed tracks: search by artist and album and pick a cover from thumbnails. Results come from MusicBrainz, with iTunes as a fallback. A chosen cover is stored the same way as a cover picked from a file.
+- **Synced lyrics**: The Now Playing stage shows lyrics from a sidecar .lrc file, from embedded tags, or from LRCLIB. The active line highlights and follows playback. The lyrics pane can be shown or hidden from the stage.
+- **Discord Rich Presence**: Off by default, and requires the Discord desktop app to be running. Shows the current track in Discord with title and artist, title only, or generic display modes. The status line can be customized with tokens for title, artist, album and album artist. Album art comes from the Cover Art Archive when online lookups are on. Presence is cleared when playback is paused, by default.
+- **Equalizer**: A parametric equalizer in a new Equalizer pane under Tools. Edit a 12-band response curve by dragging its handles or in a band table. The pane includes a preamp with an auto-gain suggestion, a clip indicator, a spectrum display behind the curve, undo and redo, and named presets. The equalizer also applies to long tracks played through the streaming path.
+- **EQ import and device profiles**: Paste AutoEq or Equalizer APO parametric EQ text to load a curve, or pick from a bundled library of 736 oratory1990 headphone and in-ear profiles.
+- **Per-album, artist and playlist EQ presets**: Assign a saved preset to an album, artist or playlist, and it applies when those tracks play. Assignments are listed in the pane and can be revoked there. A preset can be edited in place for its assignment without changing the global curve.
+- **Full tag editing**: The metadata editor has an All fields section covering about forty portable tags. Album artist is now editable, so a compilation split by performer can be merged into one album. Changes are still staged and written to files only after you review and confirm them. Track Info shows genre and other tag fields read from the file.
+- **Shuffle all songs**: A shuffle button on the Songs header and a command in the command palette start shuffled playback of the whole library.
+
+### Changed
+- In the command palette, choosing an artist plays the artist in place instead of opening the Library.
+
+## [1.0.3] - 2026-09-10
+
+Includes the unreleased 1.0.2 changes.
+
+### Added
+- **Portable themes**: Themes can be exported and imported as `.osctheme` files. Themes dropped into the themes folder appear in the Theme dropdown.
+- **In-app updates**: On Windows (installer) and Linux (AppImage), Oscine can check for a newer release, download it, and restart into it. Deb installs are pointed to the releases page instead.
+
+### Changed
+- The Now Playing stage backdrop follows the theme's cover blur and bleed settings.
+- Updated transport bar animations.
+
+## [1.0.1] - 2026-09-08
+
+### Changed
+- Linux downloads are attached as separate `.deb` and AppImage files instead of one tarball.
+- The Help menu's "Documentation" entry is split into "How to Use" (the guide) and "GitHub" (the source).
+
+### Fixed
+- The focused artist header no longer shifts the track list when its tags load. Its tags stay on one row and scroll sideways when they overflow.
+
+## [1.0.0] - 2026-09-07
+
+The first stable release.
+
+### Added
+- **Genre roulette shelf**: Discover includes a shelf that picks one genre from your library each day.
+- The Songs list shows a focused header when the filter is a single genre, artist or album.
+
+### Changed
+- Pressing Previous near the start of a track restarts that track; a second press skips back. A Playback setting restores the always-skip behavior.
+- Interface text uses American English spelling.
+- Oscine is released under the MIT license.
+
+### Fixed
+- At narrow widths, the transport bar and the stage caption no longer collide. The cover thumbnail hides with the sidebar pane, flanking controls fold when the volume slider is expanded, and long titles truncate on the stage.
+
+## [1.0.0-rc.3] - 2026-08-29
+
+### Added
+- **ListenBrainz scrobbling**: ListenBrainz is available as a second scrobble target. Paste your user token in the scrobbling settings. A pause switch is included.
+
+### Changed
+- The window can be resized down to 640 px wide. At narrow widths, the transport folds extra controls into a popover, the side rail moves into a band above the list, and the tab row and title bar show icons.
+- The volume slider follows a perceptual decibel curve, so equal slider movement is an equal change in loudness. Existing volume values are reinterpreted as slider positions.
+- Artist biography, relations and outbound links show a "lookups are off" state when online lookups are disabled, instead of an error with a retry button.
+- The Zen mode toggle uses a new icon.
+
+### Fixed
+- The side rail no longer goes blank when switching to a tab other than the launch tab.
+- The rail cover is hidden when the sidebar is too short to fit it, so the facets are no longer crushed.
+
+## [1.0.0-rc.2] - 2026-08-28
+
+### Added
+- **First-run setup**: A fresh install opens a wizard that adds a library folder and walks through the first settings. Existing libraries skip it. The wizard can be re-run from Settings or the command palette, and indexing progress stays visible in the title bar after Finish.
+
+## [1.0.0-rc.1] - 2026-08-28
+
+### Added
+- **Zen mode**: A minimal fullscreen Now Playing display for TVs and secondary monitors. Toggle it from the command palette, the View menu, an optional title-bar button, or F11 or Ctrl+Shift+Z. Exit with the same controls, Esc, or the Exit button that appears on hover.
+- A merged transport setting (off by default) puts the transport controls on the Now Playing stage in place of the bottom bar.
+- A light/dark color mode toggle in Settings.
+
+### Changed
+- The volume level and the expanded state of the cover art persist across restarts.
+- A plain click on a genre facet replaces the selection, and Ctrl+click toggles an item, matching the other browse panes.
+- The title-bar logo is larger. The About dialog shows a larger mark and adds mission and support text.
+- The app logo and app icon use a refined wave shape.
+
+### Fixed
+- The Now Playing song info holds a minimum and maximum width, so the favorite and menu buttons no longer crowd short titles.
+
+## [0.10.1] - 2026-08-28
+
+### Added
+- **Tag write-back**: Corrections made in the metadata editor can be written into the audio files. Nothing is written until you confirm a staged review. Each file is written atomically with a backup, its contents are verified by hash, and the original is restored if verification fails.
+- Album art can be set, cleared or reverted in the metadata editor. The front cover is the only picture written to files.
+- Tracks with unwritten corrections are marked in lists.
+
+## [0.10.0] - 2026-08-27
+
+### Added
+- **User tags**: Free-form tags can be added to tracks, albums and artists. Tags are stored in the library database and are never written to the audio files.
+- The Tunedeck Tags pane applies a tag to a single track, to every track on an album, or to every track by an artist.
+- The track list has a Genre/Tags column that shows file genres and user tags as chips. Clicking a chip shows the matching tracks. The browse chain has a Genres & tags section above genre, artist and album.
+
+### Changed
+- The Genres & tags pane in Sources can be resized, like the Artists and Albums lists.
+- Discover treats user tags as genres, so tagged albums appear in its genre-based shelves.
+
+## [0.9.1] - 2026-08-27
+
+### Added
+- **Keyboard shortcuts**: Space plays and pauses. Ctrl/Cmd with the arrow keys moves to the previous or next track and adjusts volume. Shift with the arrow keys seeks. Ctrl/Cmd with 1–6 switches tabs. Ctrl/Cmd+K opens the command palette, and Ctrl/Cmd+F focuses search. Help → Keyboard shortcuts lists them.
+- The Playback and View menus show the shortcut for each item.
+- Two Interface settings, both on by default, that show the title-bar search box and the tab bar. Ctrl/Cmd+K still opens the palette when the search box is hidden.
+- Track context menus share one set of actions in the library, playlists, queue, Curate and Now Playing: Play, Play next, Add to queue, Add to playlist, View artist, View album and Track info. Queue rows now have a menu.
+- The artist page shows an "On the web" group with the artist's homepage, Bandcamp, purchase links and social links. Links open in the system browser.
+
+### Changed
+- Long titles, albums and artists on Now Playing scroll on hover when they overflow.
+- Controls in the settings panels, track column headers, the column chooser and the Listening view show tooltips.
+
+## [0.9.0] - 2026-08-26
+
+### Added
+- The Now Playing song options menu includes Add to playlist, View artist and View album.
+- **Idle auto-show**: An optional Interface setting (off by default) switches to Now Playing after 5, 10, 15, 30 or 60 minutes without interaction while a track plays.
+- Stats ranked lists show cover art: tracks and albums use square covers, artists use round covers, and genres stay text.
+
+### Changed
+- The transport bar has three columns: track info on the left, transport controls in the centre, and modes, queue and deck on the right.
+- The volume slider collapses to its icon and readout until you hover, focus or drag it.
+- The cover art blow-up no longer repeats the title and artist, which the transport bar shows.
+
+### Fixed
+- Scrolling over a Stats ranked list that is at its end now scrolls the page instead of stopping.
+
+## [0.8.4] - 2026-08-26
+
+### Added
+- **Restore last queue** (off by default): The queue that was playing when Oscine closed returns paused at the same track and position. Hand-queued "play next" rows are not restored.
+- **Podcast auto-refresh**: Opening a show refreshes its feed if it was last fetched more than 15 minutes ago. A failed refresh shows its error on the show header.
+- **Podcast auto-download**: A per-show toggle (off by default) keeps the newest N episodes downloaded, with N set per show (default 3). Older automatic downloads are removed; episodes you downloaded manually are kept.
+- The episode action button cycles through Download, Cancel (with progress) and Play.
+- Podcast Subscriptions and Recent sections are split by a resizable divider.
+
+### Changed
+- Podcast navigation is in the left rail. Discover is pinned at the top of Subscriptions.
+- The Now Playing tab is hidden when nothing is loaded, and the view returns to the previous tab when the queue plays through to its end.
+
+## [0.8.3] - 2026-08-26
+
+### Changed
+- Release downloads: the Windows installer is attached as a single file, and the Linux AppImage and deb are bundled into one tarball.
+
+## [0.8.2] - 2026-08-26
+
+First tagged release. Oscine is a desktop music player for large local libraries: it indexes folders of audio files on disk, with no streaming service involved.
+
+### Added
+- **Library**: Indexes folders of audio files into a local database, with multiple roots, manual rescans, and folder removal that prunes albums and artists no longer referenced.
+- **Formats**: Plays MP3, FLAC, Ogg Vorbis, Opus, M4A (AAC and ALAC) and WAV. A format readout shows codec, bitrate, and bit depth and sample rate where the file carries them.
+- **Browsing**: Artist and album facets and sortable song lists with album grouping, built to stay fast on libraries of 100,000 tracks.
+- **Playback**: Gapless playback, crossfade set globally or per playlist, ReplayGain levelling with a pre-amp setting, and an output device picker.
+- **Long tracks**: Tracks too large to decode within the memory budget stream instead of failing.
+- **Queue**: An up-next queue with drag to reorder, remove, clear and jump, plus shuffle and repeat (off, all, one).
+- **Playlists**: Manual playlists with add-to-playlist from any song list, drag reordering and album-major display.
+- **Favorites**: Hearts on tracks, favorite playlists and artists, a pinned My Favorites view, and a Quick Menu drawer on Now Playing.
+- **Command palette**: Ctrl/Cmd+K searches tracks, albums, artists, playlists and shows, runs transport actions, and opens settings.
+- **Tunedeck**: A side panel showing the playing track's format and loudness, its artist, related albums in your library, and the up-next queue.
+- **Artist details**: MusicBrainz identity matching with a correction picker for ambiguous names, plus biographies and photographs from Wikipedia, Wikidata and Wikimedia Commons with attribution.
+- **Listening history**: A Stats view with 7, 30 and 90 day, year and all-time ranges, rankings for tracks, albums, artists and genres, and a play-history trail.
+- **Discover**: Daily shelves built from your library and listening history, saveable as playlists.
+- **Podcasts**: Subscribe by feed URL or search Apple's catalogue, download episodes, and play them through the same engine.
+- **Scrobbling**: Last.fm sign-in through the system browser, with scrobbles, now-playing updates and loved tracks sent through a retrying queue.
+- **Online lookups**: Off by default behind one "Allow online lookups" setting, so nothing contacts an external service until you enable it.
+- **Settings**: A searchable settings view with per-setting revert, per-playlist overrides, and export and import of settings profiles.
+- **Theming**: Light, dark and system modes, built-in Oscine, Nocturne and High Contrast themes, a token editor for colours, fonts, radius and spacing, and an optional accent colour taken from album art.
+- **Platforms**: Windows installer, Linux AppImage and deb.
+
+[Unreleased]: https://github.com/thoughtreactordm/oscine/compare/v1.2.1...HEAD
 [1.2.1]: https://github.com/thoughtreactordm/oscine/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/thoughtreactordm/oscine/compare/v1.1.4...v1.2.0
+[1.1.4]: https://github.com/thoughtreactordm/oscine/compare/v1.1.3...v1.1.4
+[1.1.3]: https://github.com/thoughtreactordm/oscine/compare/v1.1.2...v1.1.3
+[1.1.2]: https://github.com/thoughtreactordm/oscine/compare/v1.1.1...v1.1.2
+[1.1.1]: https://github.com/thoughtreactordm/oscine/compare/v1.1.0...v1.1.1
+[1.1.0]: https://github.com/thoughtreactordm/oscine/compare/v1.0.3...v1.1.0
+[1.0.3]: https://github.com/thoughtreactordm/oscine/compare/v1.0.1...v1.0.3
+[1.0.1]: https://github.com/thoughtreactordm/oscine/compare/v1.0.0...v1.0.1
+[1.0.0]: https://github.com/thoughtreactordm/oscine/compare/v1.0.0-rc.3...v1.0.0
+[1.0.0-rc.3]: https://github.com/thoughtreactordm/oscine/compare/v1.0.0-rc.2...v1.0.0-rc.3
+[1.0.0-rc.2]: https://github.com/thoughtreactordm/oscine/compare/v1.0.0-rc.1...v1.0.0-rc.2
+[1.0.0-rc.1]: https://github.com/thoughtreactordm/oscine/compare/v0.10.1...v1.0.0-rc.1
+[0.10.1]: https://github.com/thoughtreactordm/oscine/compare/v0.10.0...v0.10.1
+[0.10.0]: https://github.com/thoughtreactordm/oscine/compare/v0.9.1...v0.10.0
+[0.9.1]: https://github.com/thoughtreactordm/oscine/compare/v0.9.0...v0.9.1
+[0.9.0]: https://github.com/thoughtreactordm/oscine/compare/v0.8.4...v0.9.0
+[0.8.4]: https://github.com/thoughtreactordm/oscine/compare/v0.8.3...v0.8.4
+[0.8.3]: https://github.com/thoughtreactordm/oscine/compare/v0.8.2...v0.8.3
+[0.8.2]: https://github.com/thoughtreactordm/oscine/releases/tag/v0.8.2
