@@ -140,7 +140,7 @@ The renderer runs with `contextIsolation` and `sandbox` enabled and `nodeIntegra
 
 ## License and trademark
 
-The source code is licensed under the [MIT License](LICENSE).
+The source code is licensed under the [MIT License](LICENSE). See [LICENSE-SCOPE.md](LICENSE-SCOPE.md) for what the MIT License covers.
 
 The Oscine™ name, logo, icon, wordmark and visual identity are trademarks of Thought Reactor and are not covered by the MIT License. Forks distributed as separate products must remove the Oscine name and brand assets. Factual references such as "a fork of Oscine" or "based on Oscine" are permitted.
 
