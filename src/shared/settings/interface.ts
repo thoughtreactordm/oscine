@@ -111,6 +111,7 @@ export const NOW_PLAYING_IDLE_AUTOSHOW_KEY = 'interface.nowPlayingIdleAutoShow'
 export const COMMAND_PALETTE_AFFORDANCE_KEY = 'interface.commandPaletteAffordance'
 export const TAB_NAV_BAR_KEY = 'interface.tabNavBar'
 export const STACKED_SIDEBAR_KEY = 'view.stackedSidebar'
+export const STACKED_BAND_BELOW_KEY = 'view.stackedBandBelow'
 export const COLOR_MODE_TOGGLE_KEY = 'interface.colorModeToggle'
 export const ZEN_MODE_TOGGLE_BUTTON_KEY = 'interface.zenModeToggleButton'
 export const WINDOW_CONTROLS_KEY = 'interface.windowControls'
@@ -651,6 +652,37 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     help: 'Show the browse sidebar as a band above the track list at every window size, instead of only when the window is narrow.',
     keywords: ['layout', 'vertical', 'stacked', 'sidebar', 'band', 'column', 'compact', 'narrow'],
     order: 30
+  }),
+
+  /**
+   * Swaps the two halves of the stacked layout: the main view on top, the
+   * sidebar band beneath it. Read wherever the band is drawn — the stacked
+   * setting above or a narrow window — and ignored in the side-by-side layout.
+   * Not gated on `view.stackedSidebar`, because a narrow window stacks with that
+   * off, and a disabled row would wrongly say the swap has no effect there.
+   * View-scoped for the same first-frame reason as the key above.
+   */
+  defineSetting<boolean>({
+    key: STACKED_BAND_BELOW_KEY,
+    scope: 'view',
+    default: false,
+    validate: booleanValue(),
+    control: { kind: 'toggle' },
+    category: 'window',
+    label: 'Sidebar band below the main view',
+    help: 'In the stacked layout, put the main view on top and the sidebar band underneath it, on Collections, Curate and Podcasts. Applies whenever the layout is stacked, including when the window is narrow; the side-by-side layout is unaffected.',
+    keywords: [
+      'layout',
+      'stacked',
+      'band',
+      'bottom',
+      'below',
+      'reverse',
+      'swap',
+      'order',
+      'sidebar'
+    ],
+    order: 35
   }),
 
   defineSetting<ColorModeToggle>({

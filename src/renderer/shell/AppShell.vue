@@ -18,7 +18,12 @@ import { useTrayBridge } from '@renderer/shell/useTrayBridge'
 import { useUpdateLaunchNotice } from '@renderer/shell/useUpdateLaunchNotice'
 import { useContainerHeight, useContainerWidth } from '@renderer/shell/useContainerWidth'
 import { useZenMode } from '@renderer/shell/useZenMode'
-import { SHELL_BAND_PANE, SIDEBAR_PANE, SIDEBAR_REFLOW_BELOW } from '@renderer/shell/shellLayout'
+import {
+  SHELL_BAND_BELOW_PANE,
+  SHELL_BAND_PANE,
+  SIDEBAR_PANE,
+  SIDEBAR_REFLOW_BELOW
+} from '@renderer/shell/shellLayout'
 import ShellSidebar from '@renderer/shell/ShellSidebar.vue'
 import ShellTabs from '@renderer/shell/ShellTabs.vue'
 import Tunedeck from '@renderer/panels/Tunedeck.vue'
@@ -35,7 +40,7 @@ import { useTunedeckStore } from '@renderer/stores/tunedeck'
 import { useZenStore } from '@renderer/stores/zen'
 import { useSettings } from '@renderer/settings'
 import { maybeOpenOnboardingWizard } from '@renderer/shell/onboardingGate'
-import { STACKED_SIDEBAR_KEY, TAB_NAV_BAR_KEY } from '@shared/settings'
+import { STACKED_BAND_BELOW_KEY, STACKED_SIDEBAR_KEY, TAB_NAV_BAR_KEY } from '@shared/settings'
 
 /**
  * The frame.
@@ -206,6 +211,14 @@ const compactSidebar = computed(
 // may still hide the thumbnail on its own width; this flag is only about the pane.
 watch(compactSidebar, (compact) => shell.setSidebarCompact(compact), { immediate: true })
 
+// `view.stackedBandBelow`: in the stacked layout only, the body on top and the
+// band beneath. A reversed flex column rather than reordered markup, so the body
+// stays the stable sibling it is meant to be and never remounts on the swap.
+const bandBelow = computed(
+  () => compactSidebar.value && settings.get<boolean>(STACKED_BAND_BELOW_KEY) === true
+)
+const bandPane = computed(() => (bandBelow.value ? SHELL_BAND_BELOW_PANE : SHELL_BAND_PANE))
+
 /**
  * The height twin of the width reflow above: when the rail is a left column, the
  * region's *height* is that column's height, so the frame drops the full-size
@@ -337,7 +350,7 @@ onUnmounted(() => {
       <div
         ref="regionRef"
         class="flex min-h-0 min-w-0 flex-1 overflow-hidden"
-        :class="compactSidebar ? 'flex-col' : 'flex-row'"
+        :class="compactSidebar ? (bandBelow ? 'flex-col-reverse' : 'flex-col') : 'flex-row'"
       >
         <!--
           Wide: the rail as a left column, its width dragged and animated as
@@ -420,7 +433,7 @@ onUnmounted(() => {
           parent — for the height it has to divide, exactly as the sidebar handle
           measures it for width.
         -->
-        <PaneResizer v-if="compactSidebar" v-model:size="bandHeight" :pane="SHELL_BAND_PANE" />
+        <PaneResizer v-if="compactSidebar" v-model:size="bandHeight" :pane="bandPane" />
 
         <div
           class="relative min-h-0 flex-1 overflow-hidden bg-default"

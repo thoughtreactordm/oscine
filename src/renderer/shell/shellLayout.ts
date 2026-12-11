@@ -86,6 +86,13 @@ export const SHELL_BAND_PANE: PaneSpec = {
 }
 
 /**
+ * The same band when `view.stackedBandBelow` puts it under the body. Only the
+ * side changes, so dragging the handle up grows it; the key is shared, so the
+ * operator's band height carries across the swap.
+ */
+export const SHELL_BAND_BELOW_PANE: PaneSpec = { ...SHELL_BAND_PANE, side: 'after' }
+
+/**
  * The Artists half of the Sources split.
  *
  * Only the upper pane has a size: the lower one takes what is left, so there is
