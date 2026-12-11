@@ -5,6 +5,20 @@ All notable changes to Oscine will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.1] - 2024-12-11
+
+### Added
+- **Volume control**: Wheel-nudge volume in small increments and type an exact value directly
+- **Tiling window manager support**: Window controls automatically hide under tiling compositors on Linux
+
+### Changed
+- **UI**: Renamed "Library" tab to "Collections" for clarity
+- **Tools menu**: Widened the Tools menu target and refined split button styling
+
+### Fixed
+- **AppImage updates**: AppImage updates now install in place and relaunch correctly after quit
+- **AppImage paths**: Resolve AppImage paths as POSIX on every host for consistency
+
 ## [1.2.0] - 2024-12-09
 
 ### Added
@@ -57,4 +71,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 See [GitHub Releases](https://github.com/thoughtreactordm/oscine/releases) for earlier versions.
 
+[1.2.1]: https://github.com/thoughtreactordm/oscine/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/thoughtreactordm/oscine/compare/v1.1.4...v1.2.0
