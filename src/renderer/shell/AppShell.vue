@@ -214,7 +214,7 @@ watch(compactSidebar, (compact) => shell.setSidebarCompact(compact), { immediate
  * width, which is everything the sum needs.
  *
  * `SOURCES_MIN` is a *comfortable* floor, not the bare one. The un-shrinkable part
- * of the Library rail is only ~350 (the folder+search row, three section headers,
+ * of the Collections rail is only ~350 (the folder+search row, three section headers,
  * the Albums pane's `min-h-44` and two resizers), but dropping the cover only
  * there leaves a band just above it where the facets are squeezed to nothing and,
  * mid-drag, the cover's collapse overlaps the still-shrinking lists. Reserving well

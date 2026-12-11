@@ -24,7 +24,7 @@ export function homeTabForKind(kind: SearchEntityKind): string {
     case 'album':
     case 'artist':
     case 'track':
-      return 'library'
+      return 'collections'
   }
 }
 
@@ -50,7 +50,7 @@ export function performSelection(selection: PaletteSelection, deps: SelectionDep
 export interface HitActivationDeps {
   /** Play an album, through the same list order Library and Discover use. */
   playAlbum: (albumId: number) => void
-  /** Play an artist, through the same list order the Library facets use. */
+  /** Play an artist, through the same list order the Collections facets use. */
   playArtist: (artistId: number) => void
   /** Play one track now, its own list of one. */
   playTrack: (trackId: number) => void

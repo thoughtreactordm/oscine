@@ -24,7 +24,7 @@ import { useShellStore } from '@renderer/stores/shell'
  * only the drawer, the rows, and the wiring from those verbs to the stores.
  *
  * An island (product rule 9): it imports no sibling pane — not Discover, not the
- * dashboard, not the deck, not the Library facets — only stores and IPC. The
+ * dashboard, not the deck, not the Collections facets — only stores and IPC. The
  * verbs it runs are the ones Library, Discover and the palette already use, so a
  * row here plays or navigates exactly as the same thing does anywhere else.
  */

@@ -194,6 +194,75 @@ describe('NSIS / AppImage', () => {
   })
 })
 
+describe('AppImage install', () => {
+  function appImageHost(
+    updater: FakeUpdater,
+    installAppImage: (downloadedFile: string) => void
+  ): UpdateHost {
+    return host({
+      platform: 'linux',
+      appImagePath: '/home/op/.local/bin/Oscine-1.0.2.AppImage',
+      updater,
+      installAppImage
+    })
+  }
+
+  function emitDownloaded(updater: FakeUpdater): void {
+    updater.downloadImpl = async () => {
+      updater.emit('update-downloaded', {
+        version: '1.0.3',
+        downloadedFile: '/home/op/.cache/oscine-updater/pending/Oscine-1.0.3.AppImage'
+      })
+    }
+  }
+
+  it('hands the downloaded file to the host instead of the driver', async () => {
+    const updater = new FakeUpdater()
+    emitDownloaded(updater)
+    const installAppImage = vi.fn()
+    const service = createUpdateService(appImageHost(updater, installAppImage), () => {})
+
+    await service.check()
+    await service.download()
+    service.install()
+    expect(installAppImage).toHaveBeenCalledWith(
+      '/home/op/.cache/oscine-updater/pending/Oscine-1.0.3.AppImage'
+    )
+    expect(updater.installed).toBe(false)
+  })
+
+  it('reports a failed swap as an error status and keeps running', async () => {
+    silenceErrors()
+    const updater = new FakeUpdater()
+    emitDownloaded(updater)
+    const service = createUpdateService(
+      appImageHost(updater, () => {
+        throw new Error('EACCES: permission denied')
+      }),
+      () => {}
+    )
+
+    await service.check()
+    await service.download()
+    expect(() => service.install()).not.toThrow()
+    expect(service.status()).toMatchObject({
+      kind: 'error',
+      errorDetail: 'EACCES: permission denied'
+    })
+  })
+
+  it('refuses to install when the driver never named the download', async () => {
+    const updater = new FakeUpdater()
+    const installAppImage = vi.fn()
+    const service = createUpdateService(appImageHost(updater, installAppImage), () => {})
+
+    await service.check()
+    await service.download()
+    expect(() => service.install()).toThrow(OscineError)
+    expect(installAppImage).not.toHaveBeenCalled()
+  })
+})
+
 describe('deb / non-AppImage Linux', () => {
   it('offers the releases page instead of an in-app download', async () => {
     const updater = new FakeUpdater()

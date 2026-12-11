@@ -49,7 +49,9 @@ const trailingTabs = computed(() => shellTabs.filter((tab) => tab.trailing))
  * The Tools tab is a split button: the icon goes to the tab as any other does,
  * the chevron beside it opens the title bar's Tools menu — each tool by name and
  * the EQ presets — so a tool is one click from anywhere rather than a tab and a
- * rail away. One builder feeds both menus (`toolsMenu.ts`).
+ * rail away. One builder feeds both menus (`toolsMenu.ts`). The chevron gets a
+ * full-height target of its own and a divider between the halves, so it is easy
+ * to hit and plainly a second button rather than part of the first.
  */
 const toolsMenu = useToolsMenu().items
 </script>
@@ -100,7 +102,7 @@ const toolsMenu = useToolsMenu().items
               variant="ghost"
               square
               :color="shell.activeTab === tab.name ? 'primary' : 'neutral'"
-              class="h-full rounded-none border-b-2 pr-1 pl-2.5 text-sm tracking-wide"
+              class="h-full rounded-none border-b-2 pr-2 pl-2.5 text-sm tracking-wide"
               :class="shell.activeTab === tab.name ? 'border-primary' : 'border-transparent'"
               :ui="{ leadingIcon: shell.activeTab === tab.name ? '' : 'opacity-50' }"
               :aria-pressed="shell.activeTab === tab.name"
@@ -108,6 +110,12 @@ const toolsMenu = useToolsMenu().items
               @click="router.push({ name: tab.name })"
             />
           </UTooltip>
+          <!--
+            The seam between the two halves, so the chevron reads as its own
+            target rather than as decoration on the icon. Inset top and bottom
+            like a toolbar separator; it stops short of the active underline.
+          -->
+          <span aria-hidden="true" class="my-2.5 shrink-0 border-l border-accented" />
           <UDropdownMenu
             :items="toolsMenu"
             :content="{ align: 'end', sideOffset: 0 }"
@@ -118,9 +126,9 @@ const toolsMenu = useToolsMenu().items
               size="xs"
               variant="ghost"
               :color="shell.activeTab === tab.name ? 'primary' : 'neutral'"
-              class="h-full rounded-none border-b-2 px-0.5"
+              class="h-full w-7 justify-center rounded-none border-b-2 px-1.5"
               :class="shell.activeTab === tab.name ? 'border-primary' : 'border-transparent'"
-              :ui="{ leadingIcon: 'size-3 opacity-60' }"
+              :ui="{ leadingIcon: 'size-3.5 opacity-60' }"
               aria-label="Tools menu"
             />
           </UDropdownMenu>

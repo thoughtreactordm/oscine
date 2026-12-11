@@ -5,7 +5,7 @@ import type { Playlist } from '@shared/playlists'
 /**
  * "Add these to a playlist", from wherever the operator is standing.
  *
- * The gesture started life inside `LibraryView`, aimed at track rows, and that
+ * The gesture started life inside `CollectionsView`, aimed at track rows, and that
  * was the whole of it: one menu, one kind of thing to add, one list of targets
  * built inline. It is four surfaces now — the song list, both facet panes, the
  * playlist contents pane — and the fourth is not a track list at all: an artist

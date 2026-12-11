@@ -215,6 +215,13 @@ export interface IpcContract {
    */
   'window.setFullScreen': { request: { on: boolean }; response: boolean }
   'window.isFullScreen': { request: null; response: boolean }
+  /**
+   * The tiling compositor this session runs under (`Hyprland`, `Sway`…), or
+   * null. Read from main's environment, which the sandboxed renderer cannot
+   * see; the title bar hides its window buttons on one when
+   * `interface.windowControls` is Auto (`@shared/windowControls`).
+   */
+  'window.tilingWindowManager': { request: null; response: string | null }
   /** The running application version, for the About dialog. */
   'app.getVersion': { request: null; response: string }
   /**
@@ -1612,6 +1619,7 @@ export const IPC_CHANNELS = [
   'window.close',
   'window.setFullScreen',
   'window.isFullScreen',
+  'window.tilingWindowManager',
   'app.getVersion',
   'app.openExternal',
   'update.status',

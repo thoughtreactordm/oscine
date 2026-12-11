@@ -1,6 +1,7 @@
 import { app, BrowserWindow, shell } from 'electron'
 import { OscineError } from '@shared/errors'
 import { trackUrl } from '@shared/ipc'
+import { detectTilingWindowManager } from '@shared/windowControls'
 import type { FavoriteService } from '../favorites/service'
 import type { PlayHistoryService } from '../history/service'
 import type { LibraryService } from '../library/service'
@@ -198,6 +199,10 @@ export function registerIpcHandlers(
   handle('window.isFullScreen', (_request, event) => {
     return BrowserWindow.fromWebContents(event.sender)?.isFullScreen() ?? false
   })
+
+  handle('window.tilingWindowManager', () =>
+    detectTilingWindowManager(process.env, process.platform)
+  )
 
   handle('app.getVersion', () => app.getVersion())
 

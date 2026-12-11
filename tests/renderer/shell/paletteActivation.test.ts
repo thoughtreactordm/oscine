@@ -17,9 +17,9 @@ describe('homeTabForKind', () => {
   it('routes each kind to its home tab', () => {
     expect(homeTabForKind('playlist')).toBe('curate')
     expect(homeTabForKind('show')).toBe('podcasts')
-    expect(homeTabForKind('album')).toBe('library')
-    expect(homeTabForKind('artist')).toBe('library')
-    expect(homeTabForKind('track')).toBe('library')
+    expect(homeTabForKind('album')).toBe('collections')
+    expect(homeTabForKind('artist')).toBe('collections')
+    expect(homeTabForKind('track')).toBe('collections')
   })
 })
 

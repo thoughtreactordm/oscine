@@ -20,9 +20,12 @@ import { useSettings } from '@renderer/settings'
 import {
   COLOR_MODE_TOGGLE_KEY,
   COMMAND_PALETTE_AFFORDANCE_KEY,
+  WINDOW_CONTROLS_KEY,
   ZEN_MODE_TOGGLE_BUTTON_KEY
 } from '@shared/settings'
 import type { ColorModeToggle } from '@shared/settings'
+import { windowControlsVisible, type WindowControlsMode } from '@shared/windowControls'
+import { HOST_PLATFORM } from '@renderer/platform'
 
 /**
  * The menu reaches the stores directly rather than emitting to a parent. The
@@ -53,6 +56,24 @@ const colorModeToggle = computed(() => settings.get<ColorModeToggle>(COLOR_MODE_
  * palette and Ctrl/Cmd+Shift+Z whether or not this is shown.
  */
 const zenModeButton = computed(() => settings.get<boolean>(ZEN_MODE_TOGGLE_BUTTON_KEY))
+
+/**
+ * Minimize / maximize / close, hidden under a tiling compositor on Auto (see
+ * `@shared/windowControls`). `undefined` until main has answered which one this
+ * session runs under; on Linux the buttons wait for that answer rather than
+ * drawing and then vanishing on Hyprland, a frame of absence being the quieter
+ * of the two. Off Linux they never wait and never hide.
+ */
+const tilingWindowManager = ref<string | null | undefined>(undefined)
+const showWindowControls = computed(() => {
+  if (HOST_PLATFORM !== 'linux') return true
+  if (tilingWindowManager.value === undefined) return false
+  return windowControlsVisible(
+    settings.get<WindowControlsMode>(WINDOW_CONTROLS_KEY),
+    tilingWindowManager.value,
+    HOST_PLATFORM
+  )
+})
 
 /**
  * The About dialog and the Open Source dialog, opened from the Help menu and
@@ -414,6 +435,7 @@ onMounted(async () => {
     maximized.value = value
   })
   maximized.value = await windowControls.isMaximized()
+  tilingWindowManager.value = await windowControls.tilingWindowManager().catch(() => null)
   version.value = await appInfo.getVersion()
 })
 
@@ -570,30 +592,32 @@ async function toggleMaximize(): Promise<void> {
       </UTooltip>
       <UColorModeSwitch v-if="colorModeToggle === 'switch'" />
       <UColorModeButton v-else-if="colorModeToggle === 'button'" color="neutral" variant="ghost" />
-      <UButton
-        icon="i-tabler-minus"
-        color="neutral"
-        variant="ghost"
-        class="h-full w-11 justify-center rounded-none"
-        aria-label="Minimize"
-        @click="windowControls.minimize()"
-      />
-      <UButton
-        :icon="maximized ? 'i-tabler-copy' : 'i-tabler-square'"
-        color="neutral"
-        variant="ghost"
-        class="h-full w-11 justify-center rounded-none"
-        :aria-label="maximized ? 'Restore' : 'Maximize'"
-        @click="toggleMaximize"
-      />
-      <UButton
-        icon="i-tabler-x"
-        color="neutral"
-        variant="ghost"
-        class="h-full w-11 justify-center rounded-none hover:bg-error hover:text-inverted"
-        aria-label="Close"
-        @click="windowControls.close()"
-      />
+      <template v-if="showWindowControls">
+        <UButton
+          icon="i-tabler-minus"
+          color="neutral"
+          variant="ghost"
+          class="h-full w-11 justify-center rounded-none"
+          aria-label="Minimize"
+          @click="windowControls.minimize()"
+        />
+        <UButton
+          :icon="maximized ? 'i-tabler-copy' : 'i-tabler-square'"
+          color="neutral"
+          variant="ghost"
+          class="h-full w-11 justify-center rounded-none"
+          :aria-label="maximized ? 'Restore' : 'Maximize'"
+          @click="toggleMaximize"
+        />
+        <UButton
+          icon="i-tabler-x"
+          color="neutral"
+          variant="ghost"
+          class="h-full w-11 justify-center rounded-none hover:bg-error hover:text-inverted"
+          aria-label="Close"
+          @click="windowControls.close()"
+        />
+      </template>
     </div>
 
     <!--
@@ -743,7 +767,9 @@ async function toggleMaximize(): Promise<void> {
  *   - then the five menus fold into one `☰`, so a bare-minimum window still
  *     reaches every one of them.
  * The window controls never move: they are the last thing that may leave, and on
- * a frameless window they are the only way to close it.
+ * a frameless window they are the only way to close it. (Under a tiling
+ * compositor they are not drawn at all — `showWindowControls` — and the
+ * compositor's keybindings are that way instead.)
  */
 .app-titlebar {
   container-type: inline-size;

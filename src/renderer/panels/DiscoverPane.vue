@@ -49,11 +49,11 @@ import { MAX_TRACK_ID_PAGE } from '@shared/library'
  * at ten, so the strip is never the 100k-track list the invariant is about. A
  * "see all unplayed" is a Library filter, not an unbounded Discover scroller.
  *
- * Play reuses Library's album activation and the song list's `trackActivation`.
+ * Play reuses Collections' album activation and the song list's `trackActivation`.
  * Queue is TrackList's secondary gesture, per card. Save snapshots the last
  * `shelves` result as an ordinary playlist and lands Curate on it.
  *
- * A different idiom from the Library tab on purpose. Library is where a hundred
+ * A different idiom from the Collections tab on purpose. Library is where a hundred
  * thousand tracks are searched, and it is a dense grid of rows because that is
  * what searching wants. Discover is where a few dozen curated things are
  * browsed, and a wall of artwork is what browsing wants.
@@ -146,7 +146,7 @@ async function load(): Promise<void> {
 
 /**
  * Every track on the album, disc/track/id — the same query Library uses when
- * a facet row is queued. Discover does not inherit the Library tab's browse
+ * a facet row is queued. Discover does not inherit the Collections tab's browse
  * predicate; the album id is the whole filter.
  */
 function albumTrackIds(albumId: number): Promise<number[]> {

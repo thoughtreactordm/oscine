@@ -77,7 +77,7 @@ async function revealAlbum(): Promise<void> {
   const facets = await library.trackFacets(trackId)
   if (facets.albumId !== null) browse.revealAlbum(facets.albumId)
   else if (facets.artistId !== null) browse.revealArtist(facets.artistId)
-  await router.push({ name: 'library' })
+  await router.push({ name: 'collections' })
 }
 
 function onYear(value: unknown): void {

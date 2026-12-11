@@ -2,7 +2,7 @@
  * How a live scan is written in the chrome.
  *
  * `useLibraryRootsStore().scan` is the one source of truth (the onboarding
- * scan step, the title-bar chip, and the Library sidebar all read it). These
+ * scan step, the title-bar chip, and the Collections sidebar all read it). These
  * helpers are the wording so those three surfaces cannot drift: a basename
  * here, counts as "found · indexed", and "Reading folders…" when the walker
  * has not named a file yet. `currentFile` is already a basename — main never

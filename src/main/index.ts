@@ -81,6 +81,8 @@ import {
   createGitHubPublishedVersionReader,
   createUpdateService,
   loadAutoUpdater,
+  replaceAppImageInPlace,
+  scheduleAppImageRelaunch,
   type AppUpdateDriver
 } from './update'
 import { readCappedText } from './net/http'
@@ -1041,6 +1043,18 @@ if (!app.requestSingleInstanceLock()) {
         appImagePath: process.env.APPIMAGE,
         currentVersion: app.getVersion(),
         updater,
+        installAppImage: (downloadedFile) => {
+          const appImagePath = process.env.APPIMAGE
+          if (!appImagePath) throw new Error('APPIMAGE is not set.')
+          replaceAppImageInPlace({ downloadedFile, appImagePath, pid: process.pid })
+          scheduleAppImageRelaunch({
+            appImagePath,
+            pid: process.pid,
+            argv: process.argv,
+            env: process.env
+          })
+          app.quit()
+        },
         readPublishedVersion: createGitHubPublishedVersionReader({
           platform: process.platform,
           userAgent: OSCINE_USER_AGENT,

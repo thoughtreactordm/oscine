@@ -1,16 +1,29 @@
 # Oscine
 
+**Own your music. Play it well.**
+
 A local music player for large libraries, for Windows and Linux.
+
+![Oscine library view](docs/images/library-hero.png)
 
 Oscine indexes local music folders into a SQLite library and plays MP3, FLAC, Ogg Vorbis, Opus, AAC (`.m4a`) and WAV. It is designed for libraries of up to 100,000 tracks. There is no streaming integration and no account; the library is the folders on disk.
 
+<div align="center">
+
+| ![Visualizers](docs/images/stage-visualizer.png) | ![Theme customization](docs/images/palette.png) |
+|:---:|:---:|
+| **Visualizers** | **Theme customization** |
+
+</div>
+
 Oscine is open source under the [MIT License](LICENSE) and is distributed as a packaged desktop application.
 
-- [Download](https://github.com/thoughtreactordm/oscine/releases/latest)
-- [User guide](https://oscine.app/learn)
-- [Website](https://oscine.app)
-- [Discord](https://discord.gg/u3npX42WbP)
-- [Issues](https://github.com/thoughtreactordm/oscine/issues)
+**Quick links:**
+- **[Download](https://github.com/thoughtreactordm/oscine/releases/latest)** — Get the latest release
+- [User guide](https://oscine.app/learn) — Learn how to use Oscine
+- [Website](https://oscine.app) — Visit oscine.app
+- [Discord](https://discord.gg/u3npX42WbP) — Join the community
+- [Issues](https://github.com/thoughtreactordm/oscine/issues) — Report bugs
 
 ## Install
 
@@ -140,7 +153,7 @@ The renderer runs with `contextIsolation` and `sandbox` enabled and `nodeIntegra
 
 ## License and trademark
 
-The source code is licensed under the [MIT License](LICENSE).
+The source code is licensed under the [MIT License](LICENSE). See [LICENSE-SCOPE.md](LICENSE-SCOPE.md) for what the MIT License covers.
 
 The Oscine™ name, logo, icon, wordmark and visual identity are trademarks of Thought Reactor and are not covered by the MIT License. Forks distributed as separate products must remove the Oscine name and brand assets. Factual references such as "a fork of Oscine" or "based on Oscine" are permitted.
 
