@@ -36,7 +36,10 @@
 
 import { spawn } from 'node:child_process'
 import { chmodSync, copyFileSync, renameSync, rmSync } from 'node:fs'
-import path from 'node:path'
+// An AppImage only exists on Linux, so `$APPIMAGE` is always a POSIX path.
+// Pinning posix keeps the module's behaviour identical on every host, which is
+// what lets its tests run on the Windows CI leg.
+import { posix as path } from 'node:path'
 
 export interface AppImageInstallFs {
   copyFile(from: string, to: string): void
