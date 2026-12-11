@@ -30,11 +30,11 @@ export const DESKTOP_SETTINGS: readonly SettingDescriptor[] = [
     default: false,
     validate: booleanValue(),
     control: { kind: 'toggle' },
-    category: 'interface',
+    category: 'window',
     label: 'Close to the system tray',
-    help: 'Closing the window hides Oscine to the system tray and playback keeps going. The tray menu has playback controls and shortcuts to each view; quit from the tray or with Ctrl/Cmd+Q. On Linux the desktop needs a system tray (StatusNotifierItem); launching Oscine again always brings the window back.',
+    help: 'Closing the window hides Oscine to the system tray and playback keeps going. The tray menu has playback controls and shortcuts to each view; quit from the tray menu or Library → Quit Oscine. On Linux the desktop needs a system tray (StatusNotifierItem); launching Oscine again always brings the window back.',
     keywords: ['tray', 'system tray', 'notification area', 'close', 'minimize', 'background'],
-    order: 140
+    order: 70
   }),
 
   defineSetting<boolean>({
@@ -44,11 +44,11 @@ export const DESKTOP_SETTINGS: readonly SettingDescriptor[] = [
     default: false,
     validate: booleanValue(),
     control: { kind: 'toggle' },
-    category: 'interface',
+    category: 'window',
     label: 'Open Oscine when you log in',
     help: 'Start Oscine automatically when you sign in to your computer. Has no effect in a development build.',
     keywords: ['startup', 'login', 'autostart', 'boot', 'launch', 'start'],
-    order: 141
+    order: 80
   }),
 
   defineSetting<boolean>({
@@ -58,12 +58,12 @@ export const DESKTOP_SETTINGS: readonly SettingDescriptor[] = [
     default: false,
     validate: booleanValue(),
     control: { kind: 'toggle' },
-    category: 'interface',
+    category: 'window',
     label: 'Start minimized when opened at login',
     help: 'When Oscine opens at login, start without showing the window: hidden in the tray if Close to the system tray is on, otherwise minimized. Opening Oscine yourself always shows the window.',
     keywords: ['startup', 'login', 'minimized', 'hidden', 'tray', 'background'],
     gatedBy: { key: DESKTOP_OPEN_AT_LOGIN, note: 'Turn on “Open Oscine when you log in” first.' },
-    order: 142
+    order: 90
   }),
 
   defineSetting<boolean>({

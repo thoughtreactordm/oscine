@@ -365,11 +365,11 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     default: true,
     validate: booleanValue(),
     control: { kind: 'toggle' },
-    category: 'interface',
+    category: 'window',
     label: 'Reopen last session on launch',
     help: 'Reopen the playlist and podcast tabs that were open when Oscine last closed.',
     keywords: ['session', 'restore', 'tabs', 'startup', 'launch', 'reopen'],
-    order: 80
+    order: 100
   }),
 
   defineSetting<boolean>({
@@ -378,11 +378,11 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     default: false,
     validate: booleanValue(),
     control: { kind: 'toggle' },
-    category: 'interface',
+    category: 'playback',
     label: 'Keep the play queue between sessions',
     help: 'Reload the queue you were playing when Oscine last closed, paused where you left off. Off by default; the queue is remembered only while this is on.',
     keywords: ['queue', 'session', 'restore', 'resume', 'playback', 'startup', 'launch'],
-    order: 85
+    order: 40
   }),
 
   defineSetting<boolean>({
@@ -417,11 +417,11 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     default: true,
     validate: booleanValue(),
     control: { kind: 'toggle' },
-    category: 'interface',
+    category: 'nowPlaying',
     label: 'Waveform ribbon on the Now Playing view',
     help: 'A live trace of the audible track, along the bottom of the view. Off costs nothing; on costs one animation frame while a track is sounding.',
     keywords: ['waveform', 'visualizer', 'visualisation', 'now playing', 'animation', 'ribbon'],
-    order: 110
+    order: 10
   }),
 
   /*
@@ -437,11 +437,11 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     default: false,
     validate: booleanValue(),
     control: { kind: 'toggle' },
-    category: 'interface',
+    category: 'nowPlaying',
     label: 'Visualizer on the Now Playing view',
     help: 'Draw a live visualizer over the Now Playing backdrop and move the record to the corner. Off while the system asks for reduced motion. The stage also carries a toggle for it.',
     keywords: ['visualizer', 'visualiser', 'visualisation', 'spectrum', 'bars', 'now playing'],
-    order: 110.1
+    order: 20
   }),
 
   defineSetting<boolean>({
@@ -450,11 +450,11 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     default: false,
     validate: booleanValue(),
     control: { kind: 'toggle' },
-    category: 'interface',
+    category: 'nowPlaying',
     label: 'Always show the visualizer in Zen mode',
     help: 'Zen shows the visualizer whatever the Now Playing toggle says, and leaving Zen puts the stage back as it was.',
     keywords: ['visualizer', 'visualiser', 'zen', 'kiosk', 'fullscreen'],
-    order: 110.2
+    order: 30
   }),
 
   /*
@@ -470,7 +470,7 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     default: DEFAULT_VISUALIZER_EFFECT,
     validate: stringValue({ maxLength: 64 }),
     internal: true,
-    category: 'interface',
+    category: 'nowPlaying',
     label: 'Visualizer effect',
     help: 'Which effect the Now Playing visualizer shows.'
   }),
@@ -486,7 +486,7 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     default: {},
     validate: visualizerParamsValue(),
     internal: true,
-    category: 'interface',
+    category: 'nowPlaying',
     label: 'Visualizer effect tuning',
     help: 'Each visualizer effect’s knob values, where they differ from its defaults.'
   }),
@@ -504,11 +504,11 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
         { value: 'shuffle', label: 'Random effect on each track' }
       ]
     },
-    category: 'interface',
+    category: 'nowPlaying',
     label: 'Change visualizer on track change',
     help: 'Step through the available effects as the tracks change, in order or at random.',
     keywords: ['visualizer', 'visualiser', 'cycle', 'shuffle', 'rotate', 'effect'],
-    order: 110.3
+    order: 40
   }),
 
   defineSetting<VisualizerQuality>({
@@ -525,11 +525,11 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
         { value: 'high', label: 'High (full resolution, 60 fps)' }
       ]
     },
-    category: 'interface',
+    category: 'nowPlaying',
     label: 'Visualizer quality',
     help: 'How much of this machine’s graphics budget the visualizer may spend. Automatic drops to Low when frames run long. Kept per machine, not in exported settings.',
     keywords: ['visualizer', 'visualiser', 'quality', 'gpu', 'performance', 'fps', 'frame rate'],
-    order: 110.4
+    order: 50
   }),
 
   defineSetting<boolean>({
@@ -538,11 +538,11 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     default: true,
     validate: booleanValue(),
     control: { kind: 'toggle' },
-    category: 'interface',
+    category: 'nowPlaying',
     label: 'Lyrics on the Now Playing view',
     help: 'A lyrics pane beside the record, synced to playback when the track has timed lyrics. Resolved from a sidecar .lrc or the file’s own tags — nothing leaves the machine. The stage also carries a toggle for it.',
     keywords: ['lyrics', 'lrc', 'synced', 'now playing', 'karaoke', 'words'],
-    order: 111
+    order: 60
   }),
 
   /**
@@ -559,11 +559,11 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     default: false,
     validate: booleanValue(),
     control: { kind: 'toggle' },
-    category: 'interface',
+    category: 'nowPlaying',
     label: 'Merge the player into the Now Playing view',
     help: 'On the Now Playing view, hide the bottom player bar and place its controls in the view itself. Every other view keeps the bar.',
     keywords: ['now playing', 'transport', 'player bar', 'stage', 'merge', 'controls', 'zen'],
-    order: 112
+    order: 70
   }),
 
   /**
@@ -588,11 +588,11 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
         { value: '60', label: 'After 60 minutes' }
       ]
     },
-    category: 'interface',
+    category: 'nowPlaying',
     label: 'Show Now Playing when idle',
     help: 'While a track is playing and you have not touched Oscine for this long, switch to the Now Playing view. Off by default.',
     keywords: ['now playing', 'idle', 'auto', 'inactive', 'away', 'switch', 'timeout'],
-    order: 115
+    order: 80
   }),
 
   /**
@@ -607,11 +607,11 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     default: true,
     validate: booleanValue(),
     control: { kind: 'toggle' },
-    category: 'interface',
+    category: 'window',
     label: 'Command Palette search box in the title bar',
     help: 'The search box that opens the Command Palette. Off hides it; Ctrl/Cmd+K still opens the palette.',
     keywords: ['command palette', 'search', 'title bar', 'omnibar', 'affordance', 'chrome'],
-    order: 120
+    order: 10
   }),
 
   /**
@@ -626,11 +626,11 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     default: true,
     validate: booleanValue(),
     control: { kind: 'toggle' },
-    category: 'interface',
+    category: 'window',
     label: 'Tab navigation bar',
     help: 'The row of view tabs under the title bar. Off leaves navigation to keyboard shortcuts, the Command Palette, and the title bar’s View menu.',
     keywords: ['tab bar', 'navigation', 'tabs', 'views', 'nav', 'chrome'],
-    order: 125
+    order: 20
   }),
 
   /**
@@ -646,11 +646,11 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     default: false,
     validate: booleanValue(),
     control: { kind: 'toggle' },
-    category: 'interface',
+    category: 'window',
     label: 'Stacked sidebar layout',
     help: 'Show the browse sidebar as a band above the track list at every window size, instead of only when the window is narrow.',
     keywords: ['layout', 'vertical', 'stacked', 'sidebar', 'band', 'column', 'compact', 'narrow'],
-    order: 126
+    order: 30
   }),
 
   defineSetting<ColorModeToggle>({
@@ -666,11 +666,11 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
         { value: 'button', label: 'Button' }
       ]
     },
-    category: 'interface',
+    category: 'window',
     label: 'Color mode toggle in the title bar',
     help: 'Show a light/dark mode control in the title bar. Switch shows a sliding toggle, Button shows a single icon button, Hidden removes it.',
     keywords: ['color mode', 'dark mode', 'light mode', 'theme', 'toggle', 'title bar', 'chrome'],
-    order: 127
+    order: 40
   }),
 
   /**
@@ -687,11 +687,11 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     default: false,
     validate: booleanValue(),
     control: { kind: 'toggle' },
-    category: 'interface',
+    category: 'window',
     label: 'Zen mode button in the title bar',
     help: 'Show a button in the title bar that enters Zen mode — a minimal, fullscreen Now Playing view for TVs and secondary displays. Zen mode is also on the View menu and Ctrl/Cmd+Shift+Z.',
     keywords: ['zen', 'kiosk', 'fullscreen', 'minimal', 'tv', 'toggle', 'title bar', 'chrome'],
-    order: 129
+    order: 50
   }),
 
   /**
@@ -717,7 +717,7 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
       ]
     },
     platforms: ['linux'],
-    category: 'interface',
+    category: 'window',
     label: 'Window controls in the title bar',
     help: 'The minimize, maximize and close buttons. Automatic hides them on tiling compositors and window managers such as Hyprland, Sway, i3 and niri, which manage windows by keybinding, and shows them everywhere else.',
     keywords: [
@@ -734,7 +734,7 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
       'title bar',
       'chrome'
     ],
-    order: 130
+    order: 60
   }),
 
   /**

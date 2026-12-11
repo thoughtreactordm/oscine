@@ -19,6 +19,7 @@ import {
   GLOBAL_SCOPE,
   getSetting,
   resolveCascade,
+  RESTORE_QUEUE_KEY,
   settingsInCategory,
   type CascadeLayer,
   type StoredSetting
@@ -266,7 +267,9 @@ describe('the playback domain', () => {
     expect(settingsInCategory('playback').map((descriptor) => descriptor.key)).toEqual([
       PLAYBACK_PREVIOUS_BUTTON.key,
       PLAYBACK_REPEAT.key,
-      PLAYBACK_SHUFFLE.key
+      PLAYBACK_SHUFFLE.key,
+      // Moved from Interface when it was split: queue behaviour reads as playback.
+      RESTORE_QUEUE_KEY
     ])
     expect(auditRegistry()).toEqual([])
   })

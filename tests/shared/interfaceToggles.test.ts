@@ -8,21 +8,21 @@ import { COMMAND_PALETTE_AFFORDANCE_KEY, getSetting, TAB_NAV_BAR_KEY } from '@sh
  * asked to lose. Locked here rather than left to the registry's own shape.
  */
 describe('G5 interface toggles', () => {
-  it('registers the Command Palette affordance as an interface toggle, ON by default', () => {
+  it('registers the Command Palette affordance as a Window & Startup toggle, ON by default', () => {
     const descriptor = getSetting(COMMAND_PALETTE_AFFORDANCE_KEY)
     expect(descriptor).not.toBeNull()
     expect(descriptor?.default).toBe(true)
     expect(descriptor?.scope).toBe('durable')
-    expect(descriptor?.category).toBe('interface')
+    expect(descriptor?.category).toBe('window')
     expect(descriptor?.control?.kind).toBe('toggle')
   })
 
-  it('registers the tab navigation bar as an interface toggle, ON by default', () => {
+  it('registers the tab navigation bar as a Window & Startup toggle, ON by default', () => {
     const descriptor = getSetting(TAB_NAV_BAR_KEY)
     expect(descriptor).not.toBeNull()
     expect(descriptor?.default).toBe(true)
     expect(descriptor?.scope).toBe('durable')
-    expect(descriptor?.category).toBe('interface')
+    expect(descriptor?.category).toBe('window')
     expect(descriptor?.control?.kind).toBe('toggle')
   })
 })
