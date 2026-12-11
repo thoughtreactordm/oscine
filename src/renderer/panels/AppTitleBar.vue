@@ -169,7 +169,13 @@ const libraryItems = computed<DropdownMenuItem[][]>(() => {
     ]
   ]
 
-  if (folders.length === 0) return groups
+  // Last in the menu whatever else is in it: with close-to-tray on, the close
+  // button only hides the window, so the app needs a way out that is not the tray.
+  const quit: DropdownMenuItem[] = [
+    { label: 'Quit Oscine', icon: 'i-tabler-power', onSelect: () => void appInfo.quit() }
+  ]
+
+  if (folders.length === 0) return [...groups, quit]
 
   groups.push([
     {
@@ -212,7 +218,7 @@ const libraryItems = computed<DropdownMenuItem[][]>(() => {
     }
   ])
 
-  return groups
+  return [...groups, quit]
 })
 
 /**

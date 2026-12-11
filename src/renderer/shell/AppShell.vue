@@ -14,6 +14,8 @@ import { useGlobalShortcuts } from '@renderer/shell/useGlobalShortcuts'
 import { useIdleAutoShow } from '@renderer/shell/useIdleAutoShow'
 import { useStageTransport } from '@renderer/shell/useStageTransport'
 import { useReplayGainNudge } from '@renderer/shell/useReplayGainNudge'
+import { useTrayBridge } from '@renderer/shell/useTrayBridge'
+import { useUpdateLaunchNotice } from '@renderer/shell/useUpdateLaunchNotice'
 import { useContainerHeight, useContainerWidth } from '@renderer/shell/useContainerWidth'
 import { useZenMode } from '@renderer/shell/useZenMode'
 import { SHELL_BAND_PANE, SIDEBAR_PANE, SIDEBAR_REFLOW_BELOW } from '@renderer/shell/shellLayout'
@@ -64,6 +66,8 @@ const libraryChanges = useLibraryChangesStore()
 // scan may owe the operator a nudge — both outlive any one tab.
 const replayGain = useReplayGainStore()
 useReplayGainNudge()
+useTrayBridge()
+useUpdateLaunchNotice()
 const playback = usePlaybackStore()
 const playlists = usePlaylistsStore()
 const shell = useShellStore()

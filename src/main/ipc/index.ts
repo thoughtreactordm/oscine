@@ -21,6 +21,7 @@ import type { NetService } from '../net'
 import type { ScrobbleAccountsService } from '../scrobble/accounts'
 import type { ScrobbleStatusService } from '../scrobble/status'
 import type { PresenceSink } from '../discord/presenceSink'
+import type { TrayNowPlaying } from '@shared/tray'
 import type { SearchService } from '../search/service'
 import type { PodcastService } from '../podcasts/service'
 import type { SettingsService } from '../settings/service'
@@ -123,6 +124,7 @@ import {
   assertRenameTagRequest,
   assertSuggestTagsRequest,
   assertPresenceSignal,
+  assertTrayNowPlaying,
   assertListAgentChangesetsRequest,
   assertRevertAgentChangesetRequest
 } from './validate'
@@ -164,7 +166,9 @@ export function registerIpcHandlers(
   noctalia: NoctaliaSync,
   agentAccess: AgentAccessService,
   agentJournal: AgentJournal,
-  agentBridgeLaunch: () => AgentBridgeLaunch | null
+  agentBridgeLaunch: () => AgentBridgeLaunch | null,
+  /** The system tray's now-playing sink (`desktop/tray.ts`). */
+  trayNowPlaying: (state: TrayNowPlaying) => void
 ): void {
   handle('window.minimize', (_request, event) => {
     BrowserWindow.fromWebContents(event.sender)?.minimize()
@@ -205,6 +209,19 @@ export function registerIpcHandlers(
   )
 
   handle('app.getVersion', () => app.getVersion())
+
+  // Through `before-quit` like every other exit, so the listen flush and the
+  // orderly shutdown run. Deferred a tick so the reply reaches the renderer
+  // before the window starts going away.
+  handle('app.quit', () => {
+    setImmediate(() => app.quit())
+    return null
+  })
+
+  handle('tray.nowPlaying', (request) => {
+    trayNowPlaying(assertTrayNowPlaying(request))
+    return null
+  })
 
   handle('app.openExternal', (request) => {
     const { url } = assertOpenExternalRequest(request)

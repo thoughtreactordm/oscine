@@ -49,6 +49,10 @@ win:
   extraResources:
     - from: resources/bin/win32-${arch}
       to: bin
+    # The system tray icon (desktop.closeToTray, src/main/desktop/tray.ts). Read
+    # straight from the generated icon set so it cannot drift from the app icon.
+    - from: build/icon.ico
+      to: tray/tray.ico
     # W24-10: the stdio bridge for stdio-only MCP clients, run by this app's
     # own binary under ELECTRON_RUN_AS_NODE (src/main/mcp/bridgeLaunch.ts).
     # Listed per platform, next to the binaries, so neither block can drop it.
@@ -87,6 +91,9 @@ linux:
   extraResources:
     - from: resources/bin/linux-${arch}
       to: bin
+    # The system tray icon (desktop.closeToTray, src/main/desktop/tray.ts).
+    - from: build/icons/64x64.png
+      to: tray/tray.png
     # W24-10: the stdio bridge for stdio-only MCP clients, run by this app's
     # own binary under ELECTRON_RUN_AS_NODE (src/main/mcp/bridgeLaunch.ts).
     # Listed per platform, next to the binaries, so neither block can drop it.

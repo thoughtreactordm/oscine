@@ -42,7 +42,8 @@ import {
   assertRipRequest,
   assertRipResumeRequest,
   assertCdripAbsDirRequest,
-  assertPresenceSignal
+  assertPresenceSignal,
+  assertTrayNowPlaying
 } from '../../../src/main/ipc/validate'
 
 describe('library browse IPC validation', () => {
@@ -755,6 +756,31 @@ describe('presence signal IPC validation (W20-1)', () => {
         paused: false,
         playing: true
       })
+    ).toThrow(OscineError)
+  })
+})
+
+describe('tray now-playing IPC validation', () => {
+  it('accepts a track and the idle report', () => {
+    expect(assertTrayNowPlaying({ title: 'Song', artist: null, playing: true })).toEqual({
+      title: 'Song',
+      artist: null,
+      playing: true
+    })
+    expect(assertTrayNowPlaying({ title: null, artist: null, playing: false })).toEqual({
+      title: null,
+      artist: null,
+      playing: false
+    })
+  })
+
+  it('rejects a wrong shape, a stray key and an oversized string', () => {
+    expect(() => assertTrayNowPlaying({ title: 'x', artist: null })).toThrow(OscineError)
+    expect(() =>
+      assertTrayNowPlaying({ title: 'x', artist: null, playing: true, extra: 1 })
+    ).toThrow(OscineError)
+    expect(() =>
+      assertTrayNowPlaying({ title: 'x'.repeat(1001), artist: null, playing: true })
     ).toThrow(OscineError)
   })
 })

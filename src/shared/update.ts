@@ -129,3 +129,17 @@ function parseVersion(raw: string): { core: [number, number, number]; prerelease
     prerelease
   }
 }
+
+/**
+ * What the launch-time check (`update.notifyOnLaunch`) found worth a toast, or
+ * `null` for silence — only a release newer than this one is news.
+ */
+export function launchUpdateNotice(
+  status: UpdateStatus
+): { kind: 'in-app' | 'external'; version: string } | null {
+  const version = status.availableVersion
+  if (!version) return null
+  if (status.kind === 'available') return { kind: 'in-app', version }
+  if (status.kind === 'available-external') return { kind: 'external', version }
+  return null
+}

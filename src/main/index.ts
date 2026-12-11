@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, nativeTheme, safeStorage, shell } from 'electron'
+import { app, BrowserWindow, dialog, nativeTheme, powerMonitor, safeStorage, shell } from 'electron'
+import { mkdir, rm, writeFile } from 'node:fs/promises'
 import type BetterSqlite3 from 'better-sqlite3'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
@@ -97,6 +98,9 @@ import { createLibraryChangeNotifier } from './library/changes'
 import {
   AUDIO_REPLAY_GAIN_COMPUTE_WHEN_MISSING,
   DISCORD_DISPLAY,
+  DESKTOP_CLOSE_TO_TRAY,
+  DESKTOP_OPEN_AT_LOGIN,
+  DESKTOP_START_MINIMIZED,
   DISCORD_ENABLED,
   DISCORD_SHOW_ALBUM_ART,
   DISCORD_SHOW_TIMESTAMP,
@@ -118,6 +122,8 @@ import { createStageReads } from './mcp/stage/reads'
 import { createAgentTokenStore } from './mcp/tokenStore'
 import { utilityQueryProcess } from './mcp/query/electronProcess'
 import { createQueryHost } from './mcp/query/host'
+import { applyOpenAtLogin, isLoginLaunch, type LoginItemHost } from './desktop/loginItem'
+import { createTrayController, type TrayController } from './desktop/tray'
 
 const isDev = !app.isPackaged
 const rendererDir = join(__dirname, '../renderer')
@@ -133,6 +139,60 @@ const indexHtml = join(rendererDir, 'index.html')
  * that would leave the protocol registered late.
  */
 let mainWindow: BrowserWindow | null = null
+
+/**
+ * The system tray, constructed before the window like the services above —
+ * the renderer reports now-playing over IPC as soon as it loads, and the
+ * settings service reports `desktop.closeToTray` writes from the start.
+ */
+let trayController: TrayController | null = null
+
+/**
+ * Set once a real quit has begun — `before-quit`, the OS ending the session,
+ * or shutdown. Until then, closing the window while the tray is up only hides
+ * it; after, the close has to go through or the quit would hang on it.
+ */
+let quitting = false
+
+/** How the window first appears. Only a login launch with "start minimized" on is not `show`. */
+type WindowStartup = 'show' | 'tray' | 'minimized'
+
+function showMainWindow(): void {
+  if (!mainWindow) return
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
+}
+
+function trayIconPath(): string {
+  const windows = process.platform === 'win32'
+  if (app.isPackaged) return join(process.resourcesPath, 'tray', windows ? 'tray.ico' : 'tray.png')
+  return windows
+    ? join(app.getAppPath(), 'build', 'icon.ico')
+    : join(app.getAppPath(), 'build', 'icons', '64x64.png')
+}
+
+function loginItemHost(): LoginItemHost {
+  return {
+    platform: process.platform,
+    isPackaged: app.isPackaged,
+    execPath: process.execPath,
+    appImage: process.env.APPIMAGE,
+    configHome: process.env.XDG_CONFIG_HOME || join(homedir(), '.config'),
+    setLoginItemSettings: (settings) => app.setLoginItemSettings(settings),
+    mkdir: async (path) => {
+      await mkdir(path, { recursive: true })
+    },
+    writeFile: (path, contents) => writeFile(path, contents, 'utf8'),
+    removeFile: (path) => rm(path, { force: true })
+  }
+}
+
+function syncOpenAtLogin(enabled: boolean): void {
+  void applyOpenAtLogin(enabled, loginItemHost()).catch((error: unknown) => {
+    console.error('[desktop] could not update the login item:', error)
+  })
+}
 
 /** D1's library is folders on disk, so this is the one way tracks get in. */
 async function pickMusicFolder(): Promise<string | null> {
@@ -391,7 +451,7 @@ const rendererUrl =
  * literal in this file was what let the old one drift into claiming to match a
  * token that did not exist.
  */
-function createWindow(backgroundColor: string): BrowserWindow {
+function createWindow(backgroundColor: string, startup: WindowStartup): BrowserWindow {
   const win = new BrowserWindow({
     width: 1280,
     height: 820,
@@ -421,7 +481,17 @@ function createWindow(backgroundColor: string): BrowserWindow {
     }
   })
 
-  win.once('ready-to-show', () => win.show())
+  win.once('ready-to-show', () => {
+    if (startup === 'tray') return
+    if (startup === 'minimized') {
+      // Shown without focus first: minimizing a window that was never mapped is
+      // ignored by some Linux window managers, which would leave no window at all.
+      win.showInactive()
+      win.minimize()
+      return
+    }
+    win.show()
+  })
 
   // A local music player never opens a window on our own origin. Route real
   // external links to the system browser and refuse everything else.
@@ -520,6 +590,9 @@ if (!app.requestSingleInstanceLock()) {
     const [win] = BrowserWindow.getAllWindows()
     if (win) {
       if (win.isMinimized()) win.restore()
+      // `show` as well: with the tray up the window may be hidden, not minimized,
+      // and launching Oscine again is the one way back that needs no tray.
+      win.show()
       win.focus()
     }
   })
@@ -582,6 +655,11 @@ if (!app.requestSingleInstanceLock()) {
         // `mcp.enabled`/`mcp.port` start or stop the listener; a capability
         // switch re-gates every open session's tools (W24-2).
         agentAccessService?.onSettingsChanged(changes)
+        for (const change of changes) {
+          if (change.key === DESKTOP_CLOSE_TO_TRAY)
+            trayController?.setEnabled(change.value === true)
+          if (change.key === DESKTOP_OPEN_AT_LOGIN) syncOpenAtLogin(change.value === true)
+        }
       }
     })
 
@@ -1134,6 +1212,7 @@ if (!app.requestSingleInstanceLock()) {
     let readyToQuit = false
     let quitInProgress = false
     app.on('before-quit', (event) => {
+      quitting = true
       if (readyToQuit) return
       event.preventDefault()
       if (quitInProgress) return
@@ -1153,6 +1232,7 @@ if (!app.requestSingleInstanceLock()) {
       // and database go, so a closed Oscine leaves no stale "Playing" card (W20-4).
       presence.stop()
       noctalia.stop()
+      trayController?.destroy()
       // No agent call may start against a database that is about to close.
       void agentAccess.stop()
       queryHost.close()
@@ -1190,6 +1270,19 @@ if (!app.requestSingleInstanceLock()) {
           readyToQuit = true
           app.quit()
         })
+    })
+
+    trayController = createTrayController({
+      iconPath: trayIconPath(),
+      isWindowVisible: () => mainWindow?.isVisible() === true && !mainWindow.isMinimized(),
+      showWindow: showMainWindow,
+      hideWindow: () => mainWindow?.hide(),
+      send: (command) => {
+        // Going to a view means wanting to see it; the transport items do not.
+        if (command.kind === 'navigate') showMainWindow()
+        if (mainWindow) emit(mainWindow.webContents, 'tray.command', command)
+      },
+      quit: () => app.quit()
     })
 
     setTrustedRendererUrl(rendererUrl)
@@ -1242,7 +1335,8 @@ if (!app.requestSingleInstanceLock()) {
           console.error('[mcp] could not place the stdio bridge:', error)
           return null
         }
-      }
+      },
+      (state) => trayController?.setNowPlaying(state)
     )
 
     // On app start, per W11-2: a queue that filled up while the machine was
@@ -1252,9 +1346,38 @@ if (!app.requestSingleInstanceLock()) {
     // it finds no connected target and goes back to sleep.
     scrobbleDrain.start()
 
+    const closeToTray = settings.get<boolean>(DESKTOP_CLOSE_TO_TRAY)
+    const openAtLogin = settings.get<boolean>(DESKTOP_OPEN_AT_LOGIN)
+    const startHidden =
+      openAtLogin && settings.get<boolean>(DESKTOP_START_MINIMIZED) && isLoginLaunch(process.argv)
     mainWindow = createWindow(
-      resolveWindowBackground(settings, nativeTheme.shouldUseDarkColors, noctalia.palette())
+      resolveWindowBackground(settings, nativeTheme.shouldUseDarkColors, noctalia.palette()),
+      startHidden ? (closeToTray ? 'tray' : 'minimized') : 'show'
     )
+    trayController.setEnabled(closeToTray)
+    // Re-applied every launch so the entry follows a moved AppImage (see loginItem.ts).
+    syncOpenAtLogin(openAtLogin)
+
+    // Close-to-tray: while the icon is up, the close button hides the window and
+    // playback carries on. A real quit (tray, menu, OS) sets `quitting` first.
+    mainWindow.on('close', (event) => {
+      if (quitting || !trayController?.active) return
+      event.preventDefault()
+      mainWindow?.hide()
+    })
+    mainWindow.on('show', () => trayController?.refresh())
+    mainWindow.on('hide', () => trayController?.refresh())
+    mainWindow.on('minimize', () => trayController?.refresh())
+    mainWindow.on('restore', () => trayController?.refresh())
+    // Logging off or shutting down must not be blocked by a close that hides.
+    // `session-end` is Windows-only; `shutdown` covers Linux.
+    mainWindow.on('session-end', () => {
+      quitting = true
+    })
+    powerMonitor.on('shutdown', () => {
+      quitting = true
+      app.quit()
+    })
     // The other way the answer changes: the OS flips while the preference is
     // `system`.
     nativeTheme.on('updated', applyWindowBackground)

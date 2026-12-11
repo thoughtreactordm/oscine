@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { IpcResult } from '@shared/errors'
 import type { AgentAccessStatus } from '@shared/agentAccess'
 import type { LibraryChanged } from '@shared/libraryChanges'
+import type { TrayCommand, TrayNowPlaying } from '@shared/tray'
 import type {
   IpcChannel,
   IpcEventChannel,
@@ -137,7 +138,13 @@ const api = {
     /** The running application version, for the About dialog. */
     getVersion: () => request('app.getVersion', null),
     /** Opens an http/https link in the system browser; main refuses the rest. */
-    openExternal: (url: string) => request('app.openExternal', { url })
+    openExternal: (url: string) => request('app.openExternal', { url }),
+    quit: () => request('app.quit', null)
+  },
+  /** The system tray (main) and the renderer, which owns playback and routing. */
+  tray: {
+    setNowPlaying: (state: TrayNowPlaying) => request('tray.nowPlaying', state),
+    onCommand: (listener: (command: TrayCommand) => void) => subscribe('tray.command', listener)
   },
   /**
    * In-app updates — **W6-6**. Manual check-and-install; the renderer never
