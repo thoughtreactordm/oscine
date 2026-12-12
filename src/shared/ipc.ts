@@ -1030,6 +1030,13 @@ export interface IpcContract {
   'playlists.listExclusions': { request: { playlistId: number }; response: PlaylistExclusion[] }
   'playlists.clearExclusions': { request: ClearPlaylistExclusionsRequest; response: Playlist }
   /**
+   * Save as playlist: a new static playlist holding the source's entries as
+   * they stand right now, named `{name} · {local date}`. Built for smart
+   * playlists — keep today's mix before the agent's next refresh replaces it —
+   * but any playlist can be snapshotted. One transaction; returns the copy.
+   */
+  'playlists.saveSnapshot': { request: { playlistId: number }; response: Playlist }
+  /**
    * D12's interop escape hatch: writes the playlist to a `.m3u8` the operator
    * names in a native save dialog. Resolves `null` when they cancel, following
    * `library.addRoot` — dismissing a dialog is an ordinary outcome and not an
@@ -1741,6 +1748,7 @@ export const IPC_CHANNELS = [
   'playlists.setBrief',
   'playlists.listExclusions',
   'playlists.clearExclusions',
+  'playlists.saveSnapshot',
   'playlists.exportM3u8',
   'discover.shelves',
   'discover.saveShelf',

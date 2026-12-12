@@ -664,6 +664,11 @@ export function registerIpcHandlers(
     playlists.clearExclusions(assertClearPlaylistExclusionsRequest(request))
   )
 
+  handle('playlists.saveSnapshot', (request) => {
+    const { playlistId } = assertRecord(request, 'request')
+    return playlists.saveSnapshot(assertPositiveInt(playlistId, 'playlistId'))
+  })
+
   handle('playlists.exportM3u8', (request) =>
     playlists.exportM3u8(assertExportPlaylistRequest(request))
   )

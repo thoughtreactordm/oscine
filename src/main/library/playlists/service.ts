@@ -2,6 +2,7 @@ import type Database from 'better-sqlite3'
 import { writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { OscineError } from '@shared/errors'
+import { snapshotPlaylistName } from '@shared/playlists'
 import type {
   AddTracksToPlaylistRequest,
   ClearPlaylistExclusionsRequest,
@@ -83,6 +84,8 @@ export interface PlaylistService {
     source: PlaylistExclusionSource
   ): Promise<Playlist>
   clearExclusions(request: ClearPlaylistExclusionsRequest): Promise<Playlist>
+  /** A new static playlist holding the source's current entries (Save as playlist). */
+  saveSnapshot(playlistId: number): Promise<Playlist>
   /** Resolves `null` when the operator dismisses the save dialog. */
   exportM3u8(request: ExportPlaylistRequest): Promise<PlaylistExportResult | null>
 }
@@ -255,6 +258,14 @@ export class SqlitePlaylistService implements PlaylistService {
     this.store.clearExclusions(request.playlistId, request.trackIds ?? null)
     this.changes.notify({ playlists: [request.playlistId] })
     return this.store.get(request.playlistId) ?? notFound()
+  }
+
+  async saveSnapshot(playlistId: number): Promise<Playlist> {
+    const source = this.store.get(playlistId) ?? notFound()
+    const now = this.now()
+    const playlist = this.store.snapshot(playlistId, snapshotPlaylistName(source.name, now), now)
+    this.notifyEntries(playlist.id)
+    return playlist
   }
 
   private isSmart(playlistId: number): boolean {

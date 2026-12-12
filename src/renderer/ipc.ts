@@ -353,6 +353,7 @@ export const playlists = {
   clearExclusions: (payload: ClearPlaylistExclusionsRequest) =>
     unwrap(window.oscine.playlists.clearExclusions(payload)),
   /** Resolves `null` when the operator dismisses the save dialog. */
+  saveSnapshot: (playlistId: number) => unwrap(window.oscine.playlists.saveSnapshot(playlistId)),
   exportM3u8: (payload: ExportPlaylistRequest) =>
     unwrap(window.oscine.playlists.exportM3u8(payload))
 }

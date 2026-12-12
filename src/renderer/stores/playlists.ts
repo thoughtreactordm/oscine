@@ -434,6 +434,22 @@ export const usePlaylistsStore = defineStore('playlists', () => {
    * in flight and skipped us, splice the returned playlist in rather than
    * leaving `openTab` looking at an id the list does not yet know.
    */
+  /**
+   * Save as playlist: freezes a playlist's current entries into a new static
+   * one — keeping today's smart mix before the agent's next refresh replaces
+   * it. Lands Curate on the copy, as Discover's shelf save does.
+   */
+  async function saveSnapshot(playlistId: number): Promise<Playlist | null> {
+    try {
+      const saved = await playlists.saveSnapshot(playlistId)
+      await viewCreated(saved)
+      return saved
+    } catch (cause) {
+      report(cause, 'That playlist could not be saved.')
+      return null
+    }
+  }
+
   async function viewCreated(playlist: Playlist): Promise<void> {
     await refresh()
     if (byId(playlist.id) === null) {
@@ -468,6 +484,7 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     setBrief,
     listExclusions,
     clearExclusions,
+    saveSnapshot,
     exportM3u8,
     refreshAfterChange,
     viewCreated

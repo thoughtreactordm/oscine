@@ -74,6 +74,16 @@ function clearAll(): void {
   void playlists.clearExclusions(props.playlist.id)
 }
 
+const snapshotting = ref(false)
+
+/** Keep today's mix: a static copy the agent's next refresh will not touch. */
+async function saveSnapshot(): Promise<void> {
+  if (snapshotting.value) return
+  snapshotting.value = true
+  await playlists.saveSnapshot(props.playlist.id)
+  snapshotting.value = false
+}
+
 function makeStatic(): void {
   open.value = false
   void playlists.setKind(props.playlist.id, 'static')
@@ -81,123 +91,141 @@ function makeStatic(): void {
 </script>
 
 <template>
-  <UPopover v-model:open="open" :ui="{ content: 'w-96' }">
-    <UTooltip :text="SMART_PLAYLIST_LABEL">
-      <UButton
-        size="xs"
-        color="primary"
-        variant="subtle"
-        :icon="SMART_PLAYLIST_ICON"
-        label="Smart"
-        :aria-label="`${SMART_PLAYLIST_LABEL}. Show brief and exclusions.`"
-      />
-    </UTooltip>
+  <div class="flex items-center gap-1">
+    <UPopover v-model:open="open" :ui="{ content: 'w-96' }">
+      <UTooltip :text="SMART_PLAYLIST_LABEL">
+        <UButton
+          size="xs"
+          color="primary"
+          variant="subtle"
+          :icon="SMART_PLAYLIST_ICON"
+          label="Smart"
+          :aria-label="`${SMART_PLAYLIST_LABEL}. Show brief and exclusions.`"
+        />
+      </UTooltip>
 
-    <template #content>
-      <div class="flex flex-col">
-        <div class="flex flex-col gap-0.5 border-b border-default px-3 py-2">
-          <h3 class="text-sm font-semibold text-highlighted">Smart playlist</h3>
-          <p class="text-xs text-muted">
-            {{ SMART_PLAYLIST_LABEL }}. Ask your agent to refresh it; Oscine never changes it on its
-            own.
-          </p>
-        </div>
-
-        <form
-          class="flex flex-col gap-2 border-b border-default px-3 py-2"
-          @submit.prevent="saveBrief"
-        >
-          <UFormField label="Brief" help="What belongs here, in your own words.">
-            <UTextarea
-              v-model="draft"
-              :rows="3"
-              autoresize
-              :maxrows="8"
-              :maxlength="MAX_PLAYLIST_BRIEF_LENGTH"
-              placeholder="Late-night instrumental hip-hop, no vocals, nothing over 95 BPM"
-              class="w-full"
-            />
-          </UFormField>
-          <div class="flex justify-end">
-            <UButton type="submit" size="xs" :disabled="!canSave" :loading="saving">
-              Save brief
-            </UButton>
+      <template #content>
+        <div class="flex flex-col">
+          <div class="flex flex-col gap-0.5 border-b border-default px-3 py-2">
+            <h3 class="text-sm font-semibold text-highlighted">Smart playlist</h3>
+            <p class="text-xs text-muted">
+              {{ SMART_PLAYLIST_LABEL }}. Ask your agent to refresh it; Oscine never changes it on
+              its own.
+            </p>
           </div>
-        </form>
 
-        <div class="flex flex-col gap-1 border-b border-default px-3 py-2">
-          <div class="flex items-center gap-2">
-            <h4 class="text-xs font-semibold text-highlighted">Agent notes</h4>
-            <span class="ms-auto text-xs text-dimmed">
-              {{ refreshedLabel(playlist.refreshedAt) }}
-            </span>
-          </div>
-          <p
-            v-if="playlist.agentNotes !== null"
-            class="max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-xs text-muted"
+          <form
+            class="flex flex-col gap-2 border-b border-default px-3 py-2"
+            @submit.prevent="saveBrief"
           >
-            {{ playlist.agentNotes }}
-          </p>
-          <p v-else class="text-xs text-dimmed">None yet. Your agent leaves them on a refresh.</p>
-        </div>
+            <UFormField label="Brief" help="What belongs here, in your own words.">
+              <UTextarea
+                v-model="draft"
+                :rows="3"
+                autoresize
+                :maxrows="8"
+                :maxlength="MAX_PLAYLIST_BRIEF_LENGTH"
+                placeholder="Late-night instrumental hip-hop, no vocals, nothing over 95 BPM"
+                class="w-full"
+              />
+            </UFormField>
+            <div class="flex justify-end">
+              <UButton type="submit" size="xs" :disabled="!canSave" :loading="saving">
+                Save brief
+              </UButton>
+            </div>
+          </form>
 
-        <div class="flex flex-col gap-1 px-3 py-2">
-          <div class="flex items-center gap-2">
-            <h4 class="text-xs font-semibold text-highlighted">
-              Kept out ({{ playlist.exclusionCount.toLocaleString() }})
-            </h4>
-            <UButton
-              v-if="playlist.exclusionCount > 0"
-              class="ms-auto"
-              size="xs"
-              color="neutral"
-              variant="ghost"
-              icon="i-tabler-arrow-back-up"
-              @click="clearAll"
-            >
-              Clear all
-            </UButton>
-          </div>
-          <p v-if="playlist.exclusionCount === 0" class="text-xs text-dimmed">
-            Tracks you remove stay out of later refreshes. Adding one back by hand lets it in.
-          </p>
-          <ul v-else class="max-h-48 overflow-y-auto" :aria-busy="loadingExclusions">
-            <li
-              v-for="exclusion in drawn"
-              :key="exclusion.trackId"
-              class="flex items-center gap-2 py-0.5 text-xs"
-            >
-              <span class="min-w-0 flex-1 truncate text-default" :title="exclusionLabel(exclusion)">
-                {{ exclusionLabel(exclusion) }}
+          <div class="flex flex-col gap-1 border-b border-default px-3 py-2">
+            <div class="flex items-center gap-2">
+              <h4 class="text-xs font-semibold text-highlighted">Agent notes</h4>
+              <span class="ms-auto text-xs text-dimmed">
+                {{ refreshedLabel(playlist.refreshedAt) }}
               </span>
-              <span class="shrink-0 text-dimmed">{{ exclusionSourceLabel(exclusion) }}</span>
+            </div>
+            <p
+              v-if="playlist.agentNotes !== null"
+              class="max-h-32 overflow-y-auto whitespace-pre-wrap break-words text-xs text-muted"
+            >
+              {{ playlist.agentNotes }}
+            </p>
+            <p v-else class="text-xs text-dimmed">None yet. Your agent leaves them on a refresh.</p>
+          </div>
+
+          <div class="flex flex-col gap-1 px-3 py-2">
+            <div class="flex items-center gap-2">
+              <h4 class="text-xs font-semibold text-highlighted">
+                Kept out ({{ playlist.exclusionCount.toLocaleString() }})
+              </h4>
               <UButton
+                v-if="playlist.exclusionCount > 0"
+                class="ms-auto"
                 size="xs"
                 color="neutral"
                 variant="ghost"
                 icon="i-tabler-arrow-back-up"
-                :aria-label="`Let ${exclusionLabel(exclusion)} back in`"
-                @click="letBackIn(exclusion.trackId)"
-              />
-            </li>
-            <li v-if="exclusions.length > drawn.length" class="py-0.5 text-xs text-dimmed">
-              and {{ (exclusions.length - drawn.length).toLocaleString() }} more
-            </li>
-          </ul>
-        </div>
+                @click="clearAll"
+              >
+                Clear all
+              </UButton>
+            </div>
+            <p v-if="playlist.exclusionCount === 0" class="text-xs text-dimmed">
+              Tracks you remove stay out of later refreshes. Adding one back by hand lets it in.
+            </p>
+            <ul v-else class="max-h-48 overflow-y-auto" :aria-busy="loadingExclusions">
+              <li
+                v-for="exclusion in drawn"
+                :key="exclusion.trackId"
+                class="flex items-center gap-2 py-0.5 text-xs"
+              >
+                <span
+                  class="min-w-0 flex-1 truncate text-default"
+                  :title="exclusionLabel(exclusion)"
+                >
+                  {{ exclusionLabel(exclusion) }}
+                </span>
+                <span class="shrink-0 text-dimmed">{{ exclusionSourceLabel(exclusion) }}</span>
+                <UButton
+                  size="xs"
+                  color="neutral"
+                  variant="ghost"
+                  icon="i-tabler-arrow-back-up"
+                  :aria-label="`Let ${exclusionLabel(exclusion)} back in`"
+                  @click="letBackIn(exclusion.trackId)"
+                />
+              </li>
+              <li v-if="exclusions.length > drawn.length" class="py-0.5 text-xs text-dimmed">
+                and {{ (exclusions.length - drawn.length).toLocaleString() }} more
+              </li>
+            </ul>
+          </div>
 
-        <div class="flex justify-end border-t border-default px-3 py-2">
-          <UButton
-            size="xs"
-            color="neutral"
-            variant="ghost"
-            icon="i-tabler-playlist"
-            @click="makeStatic"
-          >
-            Make static
-          </UButton>
+          <div class="flex justify-end border-t border-default px-3 py-2">
+            <UButton
+              size="xs"
+              color="neutral"
+              variant="ghost"
+              icon="i-tabler-playlist"
+              @click="makeStatic"
+            >
+              Make static
+            </UButton>
+          </div>
         </div>
-      </div>
-    </template>
-  </UPopover>
+      </template>
+    </UPopover>
+
+    <UTooltip text="Save the current tracks as a new static playlist">
+      <UButton
+        size="xs"
+        color="neutral"
+        variant="ghost"
+        icon="i-tabler-device-floppy"
+        label="Save as playlist"
+        :disabled="playlist.trackCount === 0"
+        :loading="snapshotting"
+        @click="saveSnapshot"
+      />
+    </UTooltip>
+  </div>
 </template>

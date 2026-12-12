@@ -431,6 +431,8 @@ const api = {
     clearExclusions: (payload: ClearPlaylistExclusionsRequest) =>
       request('playlists.clearExclusions', payload),
     /** Opens a native save dialog in main. Resolves `null` if cancelled. */
+    /** Save as playlist: a new static copy of the playlist's current entries. */
+    saveSnapshot: (playlistId: number) => request('playlists.saveSnapshot', { playlistId }),
     exportM3u8: (payload: ExportPlaylistRequest) => request('playlists.exportM3u8', payload)
   },
   /**

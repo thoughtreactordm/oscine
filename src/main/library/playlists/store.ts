@@ -280,6 +280,15 @@ function prepareStatements(db: Database.Database) {
       JOIN tracks t ON t.id = json_extract(pair.value, '$[0]')
       ORDER BY pair.key
     `),
+    // Positions are per-playlist fractions, so the source's are valid as-is in
+    // the copy; copying them keeps the order without a rebalance.
+    copyEntries: db.prepare(`
+      INSERT INTO playlist_entries (playlist_id, track_id, position)
+      SELECT @targetId, track_id, position
+      FROM playlist_entries
+      WHERE playlist_id = @sourceId
+      ORDER BY position ASC, id ASC
+    `),
     moveEntry: db.prepare(
       'UPDATE playlist_entries SET position = ? WHERE id = ? AND playlist_id = ?'
     ),
@@ -437,6 +446,22 @@ export class PlaylistStore {
       id: number
     }
     return this.require(id)
+  }
+
+  /**
+   * A new static playlist holding `sourceId`'s entries in their current order.
+   * One transaction, so a failure never leaves a half-filled copy in the rail.
+   * Kind, brief, notes and exclusions are not carried: the copy is a plain
+   * playlist that no agent will refresh.
+   */
+  snapshot(sourceId: number, name: string, now: number): Playlist {
+    this.require(sourceId)
+    const write = this.db.transaction(() => {
+      const created = this.create(name, now)
+      this.statements.copyEntries.run({ targetId: created.id, sourceId })
+      return created.id
+    })
+    return this.require(write())
   }
 
   rename(playlistId: number, name: string, now: number): Playlist {
