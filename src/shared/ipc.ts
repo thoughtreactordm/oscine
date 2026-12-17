@@ -185,6 +185,7 @@ import type {
 } from './agentChangesets'
 import type { LibraryChanged } from './libraryChanges'
 import type { TrayCommand, TrayNowPlaying } from './tray'
+import type { GpuCapability } from './visualEffects'
 
 /**
  * The single source of truth for the main/renderer seam.
@@ -225,6 +226,12 @@ export interface IpcContract {
   'window.tilingWindowManager': { request: null; response: string | null }
   /** The running application version, for the About dialog. */
   'app.getVersion': { request: null; response: string }
+  /**
+   * Whether this machine's GPU path can afford Oscine's full visual look.
+   * Main reads `app.getGPUFeatureStatus()`; the renderer resolves Auto against
+   * the answer (`@shared/visualEffects`).
+   */
+  'app.getGpuCapability': { request: null; response: GpuCapability }
   /**
    * Opens an `http`/`https` URL in the system browser. Any other scheme is
    * refused in main — the renderer has no path to the shell of its own, and the
@@ -1641,6 +1648,7 @@ export const IPC_CHANNELS = [
   'window.isFullScreen',
   'window.tilingWindowManager',
   'app.getVersion',
+  'app.getGpuCapability',
   'app.openExternal',
   'app.quit',
   'update.status',

@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { WAVEFORM_SAMPLE_COUNT } from '@renderer/audio'
 import { useSettings } from '@renderer/settings'
 import { onThemeChange } from '@renderer/theme'
+import { visualEffectsState } from '@renderer/visualEffects/state'
 import { usePlaybackStore } from '@renderer/stores/playback'
 import { NOW_PLAYING_WAVEFORM_KEY } from '@shared/settings'
 import { createWaveformShaper, type WaveformShaper } from './waveformRibbon'
@@ -50,6 +51,9 @@ const HEADROOM = 0.92
 const canvas = ref<HTMLCanvasElement | null>(null)
 
 const reducedMotion = ref(false)
+const windowHidden = ref(false)
+/** Wave 1: Reduced drops the live CSS blur; the canvas still draws a crisp ribbon. */
+const effectsReduced = computed(() => visualEffectsState.mode.value === 'reduced')
 const enabled = computed(
   () => settings.get<boolean>(NOW_PLAYING_WAVEFORM_KEY) && !reducedMotion.value
 )
@@ -198,6 +202,12 @@ function draw(): void {
 function tick(now: number): void {
   frame = requestAnimationFrame(tick)
 
+  // Close-to-tray / minimized: stop spending frames on a ribbon nobody sees.
+  if (windowHidden.value) {
+    stop()
+    return
+  }
+
   if (now - lastFrameMs < FRAME_MS) return
   lastFrameMs = now
 
@@ -222,7 +232,7 @@ function tick(now: number): void {
 }
 
 function start(): void {
-  if (frame !== null || !enabled.value) return
+  if (frame !== null || !enabled.value || windowHidden.value) return
   lastFrameMs = 0
   frame = requestAnimationFrame(tick)
 }
@@ -235,6 +245,12 @@ function stop(): void {
 
 function clear(): void {
   context?.clearRect(0, 0, cssWidth, cssHeight)
+}
+
+function onVisibilityChange(): void {
+  windowHidden.value = document.hidden
+  if (windowHidden.value) stop()
+  else if (playback.isPlaying) start()
 }
 
 onMounted(() => {
@@ -251,6 +267,9 @@ onMounted(() => {
   }
   motion.addEventListener('change', onMotionChange)
 
+  windowHidden.value = document.hidden
+  document.addEventListener('visibilitychange', onVisibilityChange)
+
   observer = new ResizeObserver(() => {
     measure()
     if (frame === null) clear()
@@ -260,6 +279,7 @@ onMounted(() => {
   const disposeTheme = onThemeChange(() => readAccent())
   releaseTheme = () => {
     motion.removeEventListener('change', onMotionChange)
+    document.removeEventListener('visibilitychange', onVisibilityChange)
     disposeTheme()
   }
 
@@ -306,6 +326,7 @@ onBeforeUnmount(() => {
     ref="canvas"
     aria-hidden="true"
     class="waveform-ribbon pointer-events-none absolute inset-x-0 w-full"
+    :class="{ 'waveform-ribbon--reduced': effectsReduced }"
   />
 </template>
 
@@ -346,5 +367,14 @@ onBeforeUnmount(() => {
   */
   opacity: var(--waveform-ribbon-opacity, 0.4);
   filter: blur(var(--waveform-ribbon-blur, 24px));
+}
+
+/*
+ * Wave 1 Reduced: drop the live CSS blur. The ribbon stays a soft accent wash
+ * via opacity alone — crisp pixels, no filter compositing on every frame.
+ */
+.waveform-ribbon--reduced {
+  filter: none;
+  opacity: var(--waveform-ribbon-opacity, 0.28);
 }
 </style>

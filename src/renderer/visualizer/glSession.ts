@@ -15,11 +15,34 @@ import { createGlAvailability } from './glAvailability'
  * the stage has already replaced that element with a 2D one.
  */
 
-const availability = createGlAvailability(probeWebGl2)
+/**
+ * Wave 1: refuse the WebGL tier when main reports software compositing / WebGL.
+ * `failIfMajorPerformanceCaveat` usually catches SwiftShader on its own; this
+ * is the belt that uses `app.getGPUFeatureStatus()` so Auto never hands a
+ * software context to an effect that would burn a core drawing it.
+ */
+let hardwareGate = true
+
+const availability = createGlAvailability(() => hardwareGate && probeWebGl2())
 const version = shallowRef(availability.version)
 
 function publish(): void {
   version.value = availability.version
+}
+
+/**
+ * Called once the GPU capability IPC answers. A false value takes the WebGL
+ * tier out for the session (hardware does not come back mid-run). True is a
+ * no-op — the probe still has to pass on its own.
+ */
+export function setWebGlHardwareGate(allowed: boolean): void {
+  if (hardwareGate === allowed) return
+  hardwareGate = allowed
+  if (allowed) return
+  if (availability.state === 'unavailable') return
+  availability.markTierFailed()
+  console.warn('[visualizer] GPU compositing/WebGL is software-only; WebGL effects are unavailable')
+  publish()
 }
 
 let cachedFor: readonly VisualizerEffect[] | null = null

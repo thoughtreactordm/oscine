@@ -14,6 +14,7 @@ import { GROOVE } from './effects/groove'
 import { MURMURATION } from './effects/murmuration'
 import { GL_WASH_TEST } from './effects/glWashTest'
 import { createPhase, PHASE_KNOBS } from './effects/phase'
+import { visualEffectsMode } from '@renderer/visualEffects/state'
 import { availableOf } from './glSession'
 import { stereoSupported, withStereoSupport } from './stereoFeed'
 import { usePlaybackStore } from '@renderer/stores/playback'
@@ -101,9 +102,22 @@ export const VISUALIZER_EFFECTS: readonly VisualizerEffect[] = [
 export function availableEffects(): readonly VisualizerEffect[] {
   const tier = availableOf(VISUALIZER_EFFECTS)
   const stereo = stereoSupported(usePlaybackStore())
+  // Wave 1: Reduced drops WebGL effects even on a capable GPU — 2D at the low
+  // quality budget is the floor that still looks intentional.
+  const reduced = visualEffectsMode() === 'reduced'
   // The same array while nothing changes, as `availableOf` promises.
-  if (tier !== stereoCache.tier || stereo !== stereoCache.stereo) {
-    stereoCache = { tier, stereo, result: withStereoSupport(tier, stereo) }
+  if (
+    tier !== stereoCache.tier ||
+    stereo !== stereoCache.stereo ||
+    reduced !== stereoCache.reduced
+  ) {
+    const supported = withStereoSupport(tier, stereo)
+    stereoCache = {
+      tier,
+      stereo,
+      reduced,
+      result: reduced ? supported.filter((effect) => effect.surface === '2d') : supported
+    }
   }
   return stereoCache.result
 }
@@ -111,5 +125,6 @@ export function availableEffects(): readonly VisualizerEffect[] {
 let stereoCache: {
   tier: readonly VisualizerEffect[] | null
   stereo: boolean
+  reduced: boolean
   result: readonly VisualizerEffect[]
-} = { tier: null, stereo: false, result: [] }
+} = { tier: null, stereo: false, reduced: false, result: [] }

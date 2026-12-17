@@ -8,6 +8,7 @@ import {
   NOW_PLAYING_WAVEFORM_KEY,
   resolveSettings,
   settingsInCategory,
+  VISUAL_EFFECTS_KEY,
   VISUALIZER_CYCLE_KEY,
   VISUALIZER_EFFECT_KEY,
   VISUALIZER_IN_ZEN_KEY,
@@ -58,6 +59,7 @@ describe('the stage visualizer descriptors', () => {
 
   it('sits after the ribbon and before lyrics on the settings surface', () => {
     const rows = settingsInCategory('nowPlaying').map((descriptor) => descriptor.key)
+    expect(rows.indexOf(VISUAL_EFFECTS_KEY)).toBeLessThan(rows.indexOf(NOW_PLAYING_WAVEFORM_KEY))
     const ribbon = rows.indexOf(NOW_PLAYING_WAVEFORM_KEY)
     expect(rows.slice(ribbon, ribbon + 5)).toEqual([
       NOW_PLAYING_WAVEFORM_KEY,

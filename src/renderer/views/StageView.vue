@@ -33,6 +33,8 @@ import {
 } from '@renderer/panels/transport/transportLayout'
 import VolumeControl from '@renderer/panels/transport/VolumeControl.vue'
 import WaveformRibbon from '@renderer/panels/WaveformRibbon.vue'
+import { useSoftCover } from '@renderer/visualEffects/useSoftCover'
+import { visualEffectsState } from '@renderer/visualEffects/state'
 
 /**
  * The Now Playing tab: one record, as large as the window allows.
@@ -523,6 +525,20 @@ const contentBottomReserve = computed(() =>
 
 const cover = computed(() => playback.nowPlaying?.artwork.large ?? null)
 
+/**
+ * Wave 1: under Reduced effects the wash drops its live CSS blur and paints a
+ * once-downscaled soft cover plus a warm primary glow, matching the transport
+ * bleed. Full keeps the filtered `<img>` path unchanged.
+ */
+const effectsReduced = computed(() => visualEffectsState.mode.value === 'reduced')
+const softCover = useSoftCover(cover)
+const washSrc = computed(() => {
+  if (!cover.value) return null
+  // Wait for the soft stand-in rather than flashing the sharp full-size cover.
+  if (effectsReduced.value) return softCover.value
+  return cover.value
+})
+
 /** Alt text describes the record, not the file: an empty alt for no record. */
 const label = computed(() => {
   const track = playback.nowPlaying
@@ -563,16 +579,27 @@ const byline = computed(() => {
       this one is faded out under it (D35.12) — opacity only, never its filter.
     -->
     <Transition name="stage-wash">
-      <img
+      <div
         v-if="cover"
         :key="cover"
-        :src="cover"
-        alt=""
+        class="stage-wash pointer-events-none absolute inset-0"
+        :class="{
+          'stage-wash--reduced': effectsReduced,
+          'stage-wash-handed-off': canvasOwnsWash,
+          'stage-wash-instant': washInstant
+        }"
         aria-hidden="true"
-        class="stage-wash-img pointer-events-none absolute inset-0 size-full object-cover"
-        :class="{ 'stage-wash-handed-off': canvasOwnsWash, 'stage-wash-instant': washInstant }"
-        draggable="false"
-      />
+      >
+        <div v-if="effectsReduced" class="stage-wash-glow" />
+        <img
+          v-if="washSrc"
+          :src="washSrc"
+          alt=""
+          class="stage-wash-img size-full object-cover"
+          :class="{ 'stage-wash-img--reduced': effectsReduced }"
+          draggable="false"
+        />
+      </div>
     </Transition>
 
     <!--
@@ -1334,11 +1361,36 @@ section:hover .stage-lyrics-toggle,
  * opacity ever moves; the filter is never animated. A cover change still uses
  * the `stage-wash` transition below, whose rules come later and take over.
  */
+.stage-wash {
+  transition: opacity var(--oscine-motion-duration) linear;
+}
+
 .stage-wash-img {
   filter: blur(var(--stage-wash-blur)) saturate(var(--stage-wash-saturate));
   opacity: var(--stage-wash-opacity);
   transform: scale(var(--stage-wash-scale));
-  transition: opacity var(--oscine-motion-duration) linear;
+}
+
+.stage-wash-img--reduced {
+  filter: none;
+  opacity: calc(var(--stage-wash-opacity) * 1.35);
+  transform: scale(1.15);
+}
+
+.stage-wash-glow {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      ellipse 85% 70% at 30% 35%,
+      color-mix(in oklab, var(--ui-primary) 38%, transparent),
+      transparent 72%
+    ),
+    radial-gradient(
+      ellipse 75% 80% at 75% 70%,
+      color-mix(in oklab, var(--ui-primary) 24%, transparent),
+      transparent 68%
+    );
 }
 
 .stage-wash-handed-off {

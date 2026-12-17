@@ -551,6 +551,8 @@ export const windowControls = {
 
 export const appInfo = {
   getVersion: () => unwrap(window.oscine.appInfo.getVersion()),
+  /** GPU compositing / WebGL capability for Auto visual effects (Wave 1). */
+  getGpuCapability: () => unwrap(window.oscine.appInfo.getGpuCapability()),
   /** Opens an http/https link in the system browser; main refuses the rest. */
   openExternal: (url: string) => unwrap(window.oscine.appInfo.openExternal(url)),
   quit: () => unwrap(window.oscine.appInfo.quit())
