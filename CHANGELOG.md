@@ -9,6 +9,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 ## [Unreleased]
 
 ### Added
+- **Visual effects**: Automatic, Full or Reduced atmosphere for the cover wash and waveform ribbon. Automatic drops to Reduced when hardware acceleration is unavailable or the system asks for reduced motion, so unaccelerated machines keep a warm look without burning a core on live CSS blur.
 - **Close to tray**: Closing the window can keep Oscine running in the system tray.
 - **Open at login**: Oscine can start when you log in.
 - A notice on launch when a newer version is available.
