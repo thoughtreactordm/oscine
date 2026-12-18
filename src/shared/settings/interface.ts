@@ -50,6 +50,7 @@ import {
   type SettingValidator
 } from './kernel'
 import type { WindowControlsMode } from '../windowControls'
+import type { VisualEffectsPreference } from '../visualEffects'
 
 export type AlbumArtSize = 'small' | 'medium' | 'large'
 
@@ -104,6 +105,7 @@ export const TRACK_ACTIVATION_KEY = 'interface.trackActivation'
 export const FACET_ACTIVATION_KEY = 'interface.facetActivation'
 export const CONFIRM_PLAYLIST_DELETE_KEY = 'interface.confirmPlaylistDelete'
 export const CONFIRM_ENTRY_REMOVAL_KEY = 'interface.confirmEntryRemoval'
+export const VISUAL_EFFECTS_KEY = 'interface.visualEffects'
 export const NOW_PLAYING_WAVEFORM_KEY = 'interface.nowPlayingWaveform'
 export const NOW_PLAYING_LYRICS_KEY = 'interface.nowPlayingLyrics'
 export const NOW_PLAYING_STAGE_TRANSPORT_KEY = 'interface.nowPlayingStageTransport'
@@ -410,6 +412,45 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     help: 'Removing entries never touches the files on disk either way.',
     keywords: ['confirm', 'remove', 'playlist', 'entries', 'prompt'],
     order: 100
+  }),
+
+  /*
+   * Wave 1: how much of the GPU Oscine may spend on atmosphere. Portable false
+   * like visualizer quality — one machine's SwiftShader budget must not ride a
+   * settings profile onto another. Auto reads `app.getGPUFeatureStatus()` in
+   * main and `prefers-reduced-motion` in the renderer; Full and Reduced are the
+   * operator's override on any machine.
+   */
+  defineSetting<VisualEffectsPreference>({
+    key: VISUAL_EFFECTS_KEY,
+    scope: 'durable',
+    portable: false,
+    default: 'auto',
+    validate: enumValue<VisualEffectsPreference>(['auto', 'full', 'reduced']),
+    control: {
+      kind: 'select',
+      options: [
+        { value: 'auto', label: 'Automatic' },
+        { value: 'full', label: 'Full' },
+        { value: 'reduced', label: 'Reduced' }
+      ]
+    },
+    category: 'nowPlaying',
+    label: 'Visual effects',
+    help: 'How much of this machine’s graphics budget Oscine may spend on the cover wash, waveform ribbon and related atmosphere. Automatic drops to Reduced when hardware acceleration is unavailable or the system asks for reduced motion. Kept per machine, not in exported settings.',
+    keywords: [
+      'visual effects',
+      'effects',
+      'gpu',
+      'performance',
+      'blur',
+      'animation',
+      'reduced',
+      'software',
+      'acceleration',
+      'now playing'
+    ],
+    order: 5
   }),
 
   defineSetting<boolean>({

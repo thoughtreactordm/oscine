@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import MarqueeText from '@renderer/panels/MarqueeText.vue'
 import QuickMenu from '@renderer/panels/QuickMenu.vue'
 import NowPlayingActions from '@renderer/panels/transport/NowPlayingActions.vue'
@@ -14,6 +14,8 @@ import {
   transportIsCompact
 } from '@renderer/panels/transport/transportLayout'
 import { useContainerWidth } from '@renderer/shell/useContainerWidth'
+import { useSoftCover } from '@renderer/visualEffects/useSoftCover'
+import { visualEffectsState } from '@renderer/visualEffects/state'
 import { hasArtwork } from '@shared/ipc'
 import { usePlaybackStore } from '@renderer/stores/playback'
 import { useShellStore } from '@renderer/stores/shell'
@@ -54,6 +56,42 @@ const onNowPlayingScreen = computed(() => shell.activeTab === 'now-playing')
 const backdrop = computed(() => {
   const url = playback.nowPlaying?.artwork.large
   return url && hasArtwork(url) ? url : null
+})
+
+/**
+ * Wave 1: Full keeps the live blur + drift; Reduced swaps in a once-downscaled
+ * soft cover and a warm primary wash so the bar still feels intentional under
+ * software rendering. The soft URL is null until the downscale lands.
+ */
+const effectsReduced = computed(() => visualEffectsState.mode.value === 'reduced')
+const softBackdrop = useSoftCover(backdrop)
+const bleedImage = computed(() => {
+  if (!backdrop.value) return null
+  if (effectsReduced.value) return softBackdrop.value ?? null
+  return backdrop.value
+})
+
+/**
+ * Pause the infinite drift when nothing is sounding *or* the window is not
+ * visible (minimized / close-to-tray). `document.hidden` is what Chromium
+ * reports for both; without this the GPU process keeps recompositing a
+ * filtered layer nobody can see.
+ */
+const windowHidden = ref(false)
+const driftRunning = computed(
+  () => playback.isPlaying && !windowHidden.value && !effectsReduced.value
+)
+
+function onVisibilityChange(): void {
+  windowHidden.value = document.hidden
+}
+
+onMounted(() => {
+  windowHidden.value = document.hidden
+  document.addEventListener('visibilitychange', onVisibilityChange)
+})
+onBeforeUnmount(() => {
+  document.removeEventListener('visibilitychange', onVisibilityChange)
 })
 
 /**
@@ -124,12 +162,25 @@ const barBody = computed(() =>
       element owns the crossfade, the inner owns the drift.
     -->
     <Transition name="cover">
-      <div v-if="backdrop" :key="backdrop" class="cover-bleed" aria-hidden="true">
+      <div
+        v-if="backdrop"
+        :key="backdrop"
+        class="cover-bleed"
+        :class="{ 'cover-bleed--reduced': effectsReduced }"
+        aria-hidden="true"
+      >
+        <!--
+          Reduced: a warm primary glow always, plus the soft cover once it is
+          ready. Full: the live filtered art alone, as before.
+        -->
+        <div v-if="effectsReduced" class="cover-bleed-glow" />
         <div
+          v-if="bleedImage"
           class="cover-bleed-art"
+          :class="{ 'cover-bleed-art--reduced': effectsReduced }"
           :style="{
-            backgroundImage: `url('${backdrop}')`,
-            animationPlayState: playback.isPlaying ? 'running' : 'paused'
+            backgroundImage: `url('${bleedImage}')`,
+            animationPlayState: driftRunning ? 'running' : 'paused'
           }"
         />
       </div>
@@ -255,6 +306,36 @@ const barBody = computed(() =>
 }
 
 /*
+ * Wave 1 Reduced: no live filter, no infinite drift. The soft cover is already
+ * a 24px JPEG stretched large; the glow is a couple of primary radials. Together
+ * they read as atmosphere without asking the GPU process for a 40px blur.
+ */
+.cover-bleed-art--reduced {
+  filter: none;
+  animation: none;
+  will-change: auto;
+  background-size: cover;
+  transform: scale(1.2);
+  opacity: 0.55;
+}
+
+.cover-bleed-glow {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      ellipse 80% 70% at 28% 40%,
+      color-mix(in oklab, var(--ui-primary) 42%, transparent),
+      transparent 70%
+    ),
+    radial-gradient(
+      ellipse 70% 80% at 78% 65%,
+      color-mix(in oklab, var(--ui-primary) 28%, transparent),
+      transparent 65%
+    );
+}
+
+/*
  * Deliberately tiny. Over 42s a 10% scale swing is below the threshold where the
  * eye reads it as animation — it reads as the bar being alive.
  */
@@ -366,7 +447,7 @@ const barBody = computed(() =>
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .cover-bleed-art {
+  .cover-bleed-art:not(.cover-bleed-art--reduced) {
     animation: none;
   }
 

@@ -2,6 +2,7 @@ import { app, BrowserWindow, shell } from 'electron'
 import { OscineError } from '@shared/errors'
 import { trackUrl } from '@shared/ipc'
 import { detectTilingWindowManager } from '@shared/windowControls'
+import { gpuCapabilityFromFeatureStatus } from '@shared/visualEffects'
 import type { FavoriteService } from '../favorites/service'
 import type { PlayHistoryService } from '../history/service'
 import type { LibraryService } from '../library/service'
@@ -209,6 +210,17 @@ export function registerIpcHandlers(
   )
 
   handle('app.getVersion', () => app.getVersion())
+
+  // Wave 1: Auto visual effects reads this once per window. Chromium's feature
+  // map is the source of truth for whether compositing / WebGL are software.
+  handle('app.getGpuCapability', () => {
+    const status = app.getGPUFeatureStatus()
+    return gpuCapabilityFromFeatureStatus({
+      gpu_compositing: status.gpu_compositing,
+      webgl: status.webgl,
+      webgl2: status.webgl2
+    })
+  })
 
   // Through `before-quit` like every other exit, so the listen flush and the
   // orderly shutdown run. Deferred a tick so the reply reaches the renderer

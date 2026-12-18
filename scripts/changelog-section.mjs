@@ -3,9 +3,11 @@
  * missing, undated or empty. The version defaults to package.json's.
  *
  * The release gate in ci.yml runs it with `--out` to produce the GitHub release
- * body. The same check runs on every pull request through
- * tests/tooling/changelog.test.ts, so a version bump without release notes fails
- * review rather than release. See scripts/lib/changelog.mjs.
+ * body. It always demands a dated section — including for a prerelease tag —
+ * so a cut cannot ship without release notes. Pull requests use the softer
+ * `assertChangelogForPackageVersion` check in tests/tooling/changelog.test.ts
+ * (Unreleased is enough for an integration-branch alpha). See
+ * scripts/lib/changelog.mjs.
  *
  *   node scripts/changelog-section.mjs                    # check current version
  *   node scripts/changelog-section.mjs 1.1.0              # print another version

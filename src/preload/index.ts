@@ -137,6 +137,8 @@ const api = {
   appInfo: {
     /** The running application version, for the About dialog. */
     getVersion: () => request('app.getVersion', null),
+    /** GPU compositing / WebGL capability for Auto visual effects (Wave 1). */
+    getGpuCapability: () => request('app.getGpuCapability', null),
     /** Opens an http/https link in the system browser; main refuses the rest. */
     openExternal: (url: string) => request('app.openExternal', { url }),
     quit: () => request('app.quit', null)

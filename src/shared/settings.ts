@@ -67,6 +67,7 @@ export {
   TRACK_DENSITY_KEY,
   ZEN_MODE_TOGGLE_BUTTON_KEY,
   WINDOW_CONTROLS_KEY,
+  VISUAL_EFFECTS_KEY,
   NOW_PLAYING_VISUALIZER_KEY,
   VISUALIZER_IN_ZEN_KEY,
   VISUALIZER_EFFECT_KEY,
@@ -90,6 +91,7 @@ export type {
   VisualizerParamValues,
   VisualizerQuality
 } from './settings/interface'
+export type { VisualEffectsPreference } from './visualEffects'
 export {
   AUDIO_CROSSFADE_MS,
   AUDIO_CROSSFADE_MS_KEY,

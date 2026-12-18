@@ -2,6 +2,7 @@
 import { useNoctaliaSync } from '@renderer/theme/useNoctaliaSync'
 import { useReactiveAccent } from '@renderer/theme/useReactiveAccent'
 import { useThemeStore } from '@renderer/stores/theme'
+import { useVisualEffects } from '@renderer/visualEffects/useVisualEffects'
 
 /*
  * Mounted here and used nowhere in the template on purpose: the store's job is
@@ -28,6 +29,13 @@ useReactiveAccent()
  * stays out of the store because it is observed state, like the seed.
  */
 useNoctaliaSync()
+
+/*
+ * Wave 1: resolve Auto/Full/Reduced against the GPU capability IPC and
+ * prefers-reduced-motion. The cover bleed, waveform ribbon and stage wash all
+ * read the same answer from `visualEffectsState`.
+ */
+useVisualEffects()
 </script>
 
 <template>
