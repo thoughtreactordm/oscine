@@ -167,17 +167,24 @@ jobs:
           if gh release view "$TAG" --json isDraft --jq '.isDraft' 2>/dev/null | grep -qx 'false'; then
             echo "Release ${TAG} is already published; no version bump on this push."
             echo "publish=false" >> "$GITHUB_OUTPUT"
-          elif gh release view "$TAG" >/dev/null 2>&1; then
+            exit 0
+          fi
+          # The release body is the CHANGELOG.md section for this version, never
+          # generated notes (those are PR titles, and the website renders the
+          # body). The script fails the gate if the section is missing, undated
+          # or empty, so nothing is built or drafted without release notes.
+          node scripts/changelog-section.mjs "$VERSION" --out release-notes.md
+          if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Reusing existing draft ${TAG} from a prior run."
-            echo "publish=true" >> "$GITHUB_OUTPUT"
+            gh release edit "$TAG" --notes-file release-notes.md
           else
-            echo "publish=true" >> "$GITHUB_OUTPUT"
             gh release create "$TAG" \
               --draft \
               --title "$TAG" \
               --target "$GITHUB_SHA" \
-              --generate-notes
+              --notes-file release-notes.md
           fi
+          echo "publish=true" >> "$GITHUB_OUTPUT"
 
   # Each platform packages itself (electron-builder.yml explains why there is no
   # cross-build): the win runner produces the NSIS installer, the linux runner the
@@ -255,3 +262,16 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release edit "${{ needs.release-gate.outputs.tag }}" --draft=false
+      # The website reads releases from the GitHub API at build time, so it
+      # only shows a new release (download links, changelog) after a rebuild.
+      # VERCEL_DEPLOY_HOOK is the Vercel deploy hook URL for oscine-web's main
+      # branch; until that secret exists this step is a no-op.
+      - name: Rebuild website
+        env:
+          VERCEL_DEPLOY_HOOK: ${{ secrets.VERCEL_DEPLOY_HOOK }}
+        run: |
+          if [ -z "$VERCEL_DEPLOY_HOOK" ]; then
+            echo "VERCEL_DEPLOY_HOOK is not set; redeploy the website by hand."
+            exit 0
+          fi
+          curl --fail --silent --show-error -X POST "$VERCEL_DEPLOY_HOOK"

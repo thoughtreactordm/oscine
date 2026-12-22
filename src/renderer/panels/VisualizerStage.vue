@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { useSettings } from '@renderer/settings'
 import { onThemeChange } from '@renderer/theme'
+import { visualEffectsState } from '@renderer/visualEffects/state'
 import { usePlaybackStore } from '@renderer/stores/playback'
 import { hasArtwork } from '@shared/ipc'
 import {
@@ -169,7 +170,16 @@ const HOLD_EMERGENCE = import.meta.env.DEV
 const washCanvas = ref<HTMLCanvasElement | null>(null)
 const canvas = ref<HTMLCanvasElement | null>(null)
 
-const quality = computed(() => settings.get<VisualizerQuality>(VISUALIZER_QUALITY_KEY))
+/**
+ * Wave 1: Reduced visual effects force the low quality budget (30 fps, capped
+ * pixels) even when the operator left visualizer quality on Automatic/High —
+ * atmosphere must not burn a core under software rendering or an explicit
+ * Reduced choice.
+ */
+const quality = computed<VisualizerQuality>(() => {
+  if (visualEffectsState.mode.value === 'reduced') return 'low'
+  return settings.get<VisualizerQuality>(VISUALIZER_QUALITY_KEY)
+})
 const storedParams = computed(() => settings.get<VisualizerParamValues>(VISUALIZER_PARAMS_KEY))
 /**
  * The stored id resolved against what can run. An unknown id falls back to the

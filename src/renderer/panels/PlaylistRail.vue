@@ -235,6 +235,18 @@ function menu(playlist: Playlist): ContextMenuItem[] {
           icon: SMART_PLAYLIST_ICON,
           onSelect: () => void playlists.setKind(playlist.id, 'smart')
         },
+    // A smart playlist changes whenever the agent refreshes it; this keeps
+    // what it holds right now as a plain static playlist.
+    ...(playlist.kind === 'smart'
+      ? [
+          {
+            label: 'Save as playlist',
+            icon: 'i-tabler-device-floppy',
+            disabled: playlist.trackCount === 0,
+            onSelect: () => void playlists.saveSnapshot(playlist.id)
+          }
+        ]
+      : []),
     { type: 'separator' },
     // W19-6: assign an EQ preset to this playlist — it applies while a track from
     // the playlist plays.

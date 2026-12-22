@@ -5,10 +5,13 @@ import {
   createShellLayout,
   tabDirection,
   MAX_REMEMBERED_SCROLLS,
+  SHELL_BAND_BELOW_PANE,
+  SHELL_BAND_PANE,
   SHELL_PANE_SIZES_KEY,
   SIDEBAR_PANE,
   SOURCES_ARTISTS_PANE
 } from '../../../src/renderer/shell/shellLayout'
+import { draggedPaneSize } from '../../../src/renderer/shell/paneResizer'
 import { viewSettingsFixture } from '../settings/fixture'
 
 /**
@@ -184,5 +187,14 @@ describe('the direction the tab row moved', () => {
 
   it('is none for the tab already showing', () => {
     expect(tabDirection(1, 1)).toBe('none')
+  })
+})
+
+describe('the band below the body', () => {
+  it('shares the band’s stored size and grows when its handle is dragged up', () => {
+    expect(SHELL_BAND_BELOW_PANE.key).toBe(SHELL_BAND_PANE.key)
+    const drag = { startSize: 224, startPosition: 500, position: 460, containerPx: 900 }
+    expect(draggedPaneSize(SHELL_BAND_BELOW_PANE, drag)).toBe(264)
+    expect(draggedPaneSize(SHELL_BAND_PANE, drag)).toBe(184)
   })
 })

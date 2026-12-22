@@ -2,6 +2,7 @@ import { app, BrowserWindow, shell } from 'electron'
 import { OscineError } from '@shared/errors'
 import { trackUrl } from '@shared/ipc'
 import { detectTilingWindowManager } from '@shared/windowControls'
+import { gpuCapabilityFromFeatureStatus } from '@shared/visualEffects'
 import type { FavoriteService } from '../favorites/service'
 import type { PlayHistoryService } from '../history/service'
 import type { LibraryService } from '../library/service'
@@ -21,6 +22,7 @@ import type { NetService } from '../net'
 import type { ScrobbleAccountsService } from '../scrobble/accounts'
 import type { ScrobbleStatusService } from '../scrobble/status'
 import type { PresenceSink } from '../discord/presenceSink'
+import type { TrayNowPlaying } from '@shared/tray'
 import type { SearchService } from '../search/service'
 import type { PodcastService } from '../podcasts/service'
 import type { SettingsService } from '../settings/service'
@@ -123,6 +125,7 @@ import {
   assertRenameTagRequest,
   assertSuggestTagsRequest,
   assertPresenceSignal,
+  assertTrayNowPlaying,
   assertListAgentChangesetsRequest,
   assertRevertAgentChangesetRequest
 } from './validate'
@@ -164,7 +167,9 @@ export function registerIpcHandlers(
   noctalia: NoctaliaSync,
   agentAccess: AgentAccessService,
   agentJournal: AgentJournal,
-  agentBridgeLaunch: () => AgentBridgeLaunch | null
+  agentBridgeLaunch: () => AgentBridgeLaunch | null,
+  /** The system tray's now-playing sink (`desktop/tray.ts`). */
+  trayNowPlaying: (state: TrayNowPlaying) => void
 ): void {
   handle('window.minimize', (_request, event) => {
     BrowserWindow.fromWebContents(event.sender)?.minimize()
@@ -205,6 +210,30 @@ export function registerIpcHandlers(
   )
 
   handle('app.getVersion', () => app.getVersion())
+
+  // Wave 1: Auto visual effects reads this once per window. Chromium's feature
+  // map is the source of truth for whether compositing / WebGL are software.
+  handle('app.getGpuCapability', () => {
+    const status = app.getGPUFeatureStatus()
+    return gpuCapabilityFromFeatureStatus({
+      gpu_compositing: status.gpu_compositing,
+      webgl: status.webgl,
+      webgl2: status.webgl2
+    })
+  })
+
+  // Through `before-quit` like every other exit, so the listen flush and the
+  // orderly shutdown run. Deferred a tick so the reply reaches the renderer
+  // before the window starts going away.
+  handle('app.quit', () => {
+    setImmediate(() => app.quit())
+    return null
+  })
+
+  handle('tray.nowPlaying', (request) => {
+    trayNowPlaying(assertTrayNowPlaying(request))
+    return null
+  })
 
   handle('app.openExternal', (request) => {
     const { url } = assertOpenExternalRequest(request)
@@ -646,6 +675,11 @@ export function registerIpcHandlers(
   handle('playlists.clearExclusions', (request) =>
     playlists.clearExclusions(assertClearPlaylistExclusionsRequest(request))
   )
+
+  handle('playlists.saveSnapshot', (request) => {
+    const { playlistId } = assertRecord(request, 'request')
+    return playlists.saveSnapshot(assertPositiveInt(playlistId, 'playlistId'))
+  })
 
   handle('playlists.exportM3u8', (request) =>
     playlists.exportM3u8(assertExportPlaylistRequest(request))

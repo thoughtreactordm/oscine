@@ -275,6 +275,21 @@ export interface PlaylistExportResult {
 
 export const MAX_PLAYLIST_NAME_LENGTH = 200
 
+/**
+ * `{name} · {YYYY-MM-DD}` in local time — a dated snapshot, the same shape
+ * Discover's shelf save uses. Local rather than UTC because this is the date
+ * the operator saved it on, not a recipe key. The source name is trimmed (by
+ * code point) so the result never exceeds `MAX_PLAYLIST_NAME_LENGTH`.
+ */
+export function snapshotPlaylistName(name: string, nowMs: number): string {
+  const at = new Date(nowMs)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  const suffix = ` · ${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`
+  const room = MAX_PLAYLIST_NAME_LENGTH - [...suffix].length
+  const base = [...name].slice(0, room).join('').trimEnd()
+  return `${base}${suffix}`
+}
+
 /** Mirrors `MAX_TRACK_PAGE`; the contents pane is the same kind of list. */
 export const MAX_PLAYLIST_ENTRY_PAGE = 1000
 

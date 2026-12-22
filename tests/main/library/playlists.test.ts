@@ -7,7 +7,11 @@ import { openDatabase } from '../../../src/main/db'
 import { PlaylistStore } from '../../../src/main/library/playlists/store'
 import { spread } from '../../../src/main/library/playlists/positions'
 import { isOscineError } from '../../../src/shared/errors'
-import type { PlaylistInsertion } from '../../../src/shared/playlists'
+import {
+  MAX_PLAYLIST_NAME_LENGTH,
+  snapshotPlaylistName,
+  type PlaylistInsertion
+} from '../../../src/shared/playlists'
 
 let dir: string
 let db: Database.Database
@@ -428,6 +432,48 @@ describe('cascades', () => {
 
     expect(trackOrder(first)).toEqual([tracks[0], tracks[2]])
     expect(store.get(second)?.trackCount).toBe(0)
+  })
+})
+
+describe('save as playlist (snapshot)', () => {
+  it('copies the entries, in order and with duplicates, into a new static playlist', () => {
+    const tracks = seedTracks(4)
+    const source = newPlaylist('Daily Mix')
+    store.setKind(source, 'smart', tick())
+    store.setBrief(source, 'chill', tick())
+    store.addTracks(source, [tracks[2], tracks[0], tracks[2], tracks[3]], { at: 'end' }, tick())
+    store.removeEntries(source, [entryIds(source)[3]], tick(), { excludeOnRemove: 'operator' })
+
+    const copy = store.snapshot(source, 'Daily Mix · 2026-12-11', tick())
+
+    expect(copy.id).not.toBe(source)
+    expect(copy.name).toBe('Daily Mix · 2026-12-11')
+    expect(copy.kind).toBe('static')
+    expect(copy.brief).toBeNull()
+    expect(copy.exclusionCount).toBe(0)
+    expect(trackOrder(copy.id)).toEqual([tracks[2], tracks[0], tracks[2]])
+    // The copy owns its rows: editing it leaves the source alone.
+    store.removeEntries(copy.id, entryIds(copy.id), tick())
+    expect(trackOrder(source)).toEqual([tracks[2], tracks[0], tracks[2]])
+  })
+
+  it('snapshots an empty playlist as an empty one', () => {
+    const copy = store.snapshot(newPlaylist(), 'Empty · 2026-12-11', tick())
+    expect(copy.trackCount).toBe(0)
+  })
+
+  it('fails as not-found for a missing source and creates nothing', () => {
+    const before = store.list().length
+    expect(() => store.snapshot(9999, 'Ghost', tick())).toThrow()
+    expect(store.list().length).toBe(before)
+  })
+
+  it('names the copy with the local date and keeps within the name limit', () => {
+    const at = new Date(2026, 11, 3, 23, 30).getTime()
+    expect(snapshotPlaylistName('Weekly', at)).toBe('Weekly · 2026-12-03')
+    const long = snapshotPlaylistName('x'.repeat(MAX_PLAYLIST_NAME_LENGTH), at)
+    expect([...long].length).toBe(MAX_PLAYLIST_NAME_LENGTH)
+    expect(long.endsWith(' · 2026-12-03')).toBe(true)
   })
 })
 

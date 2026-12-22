@@ -257,10 +257,15 @@ export default defineConfig({
               'i-tabler-player-play',
               'i-tabler-library',
               'i-tabler-layout-2',
+              'i-tabler-vinyl',
               'i-tabler-palette',
+              'i-tabler-app-window',
               'i-tabler-microphone',
               'i-tabler-world',
+              'i-tabler-plug-connected',
               'i-tabler-info-circle'
+              // `tests/tooling/settingsCategoryIcons.test.ts` fails when a
+              // category's icon is missing from this list.
             ]
           }
         }

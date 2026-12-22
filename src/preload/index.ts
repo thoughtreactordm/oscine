@@ -2,6 +2,7 @@ import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { IpcResult } from '@shared/errors'
 import type { AgentAccessStatus } from '@shared/agentAccess'
 import type { LibraryChanged } from '@shared/libraryChanges'
+import type { TrayCommand, TrayNowPlaying } from '@shared/tray'
 import type {
   IpcChannel,
   IpcEventChannel,
@@ -136,8 +137,16 @@ const api = {
   appInfo: {
     /** The running application version, for the About dialog. */
     getVersion: () => request('app.getVersion', null),
+    /** GPU compositing / WebGL capability for Auto visual effects (Wave 1). */
+    getGpuCapability: () => request('app.getGpuCapability', null),
     /** Opens an http/https link in the system browser; main refuses the rest. */
-    openExternal: (url: string) => request('app.openExternal', { url })
+    openExternal: (url: string) => request('app.openExternal', { url }),
+    quit: () => request('app.quit', null)
+  },
+  /** The system tray (main) and the renderer, which owns playback and routing. */
+  tray: {
+    setNowPlaying: (state: TrayNowPlaying) => request('tray.nowPlaying', state),
+    onCommand: (listener: (command: TrayCommand) => void) => subscribe('tray.command', listener)
   },
   /**
    * In-app updates — **W6-6**. Manual check-and-install; the renderer never
@@ -424,6 +433,8 @@ const api = {
     clearExclusions: (payload: ClearPlaylistExclusionsRequest) =>
       request('playlists.clearExclusions', payload),
     /** Opens a native save dialog in main. Resolves `null` if cancelled. */
+    /** Save as playlist: a new static copy of the playlist's current entries. */
+    saveSnapshot: (playlistId: number) => request('playlists.saveSnapshot', { playlistId }),
     exportM3u8: (payload: ExportPlaylistRequest) => request('playlists.exportM3u8', payload)
   },
   /**

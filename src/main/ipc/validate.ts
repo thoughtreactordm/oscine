@@ -47,6 +47,7 @@ import {
 import { PLAY_HISTORY_CAP, type ListPlayHistoryQuery } from '@shared/history'
 import type { RecordListenRequest } from '@shared/listens'
 import type { PresenceSignal, PresenceTrack } from '@shared/presence'
+import type { TrayNowPlaying } from '@shared/tray'
 import {
   MAX_WRITEBACK_TRACKS,
   WRITEBACK_FIELDS,
@@ -1298,6 +1299,18 @@ export function assertPresenceSignal(value: unknown): PresenceSignal {
     track: raw.track === null ? null : assertPresenceTrack(raw.track),
     positionMs: assertPresenceMs(raw.positionMs, 'positionMs'),
     paused: raw.paused,
+    playing: raw.playing
+  }
+}
+
+/** The tray's now-playing line. Display strings capped like presence's. */
+export function assertTrayNowPlaying(value: unknown): TrayNowPlaying {
+  const raw = assertRecord(value, 'request')
+  assertOnlyKeys(raw, ['title', 'artist', 'playing'])
+  if (typeof raw.playing !== 'boolean') invalid('playing must be a boolean.')
+  return {
+    title: raw.title === null ? null : assertPresenceString(raw.title, 'title'),
+    artist: raw.artist === null ? null : assertPresenceString(raw.artist, 'artist'),
     playing: raw.playing
   }
 }

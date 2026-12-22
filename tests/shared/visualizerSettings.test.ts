@@ -8,6 +8,7 @@ import {
   NOW_PLAYING_WAVEFORM_KEY,
   resolveSettings,
   settingsInCategory,
+  VISUAL_EFFECTS_KEY,
   VISUALIZER_CYCLE_KEY,
   VISUALIZER_EFFECT_KEY,
   VISUALIZER_IN_ZEN_KEY,
@@ -36,9 +37,9 @@ function descriptorFor(key: string): SettingDescriptor {
 }
 
 describe('the stage visualizer descriptors', () => {
-  it('registers all five as durable interface keys with D35.5 defaults', () => {
+  it('registers all five as durable Now Playing keys with D35.5 defaults', () => {
     for (const key of KEYS) {
-      expect(descriptorFor(key).category).toBe('interface')
+      expect(descriptorFor(key).category).toBe('nowPlaying')
       expect(descriptorFor(key).scope).toBe('durable')
     }
     expect(descriptorFor(NOW_PLAYING_VISUALIZER_KEY).default).toBe(false)
@@ -57,7 +58,8 @@ describe('the stage visualizer descriptors', () => {
   })
 
   it('sits after the ribbon and before lyrics on the settings surface', () => {
-    const rows = settingsInCategory('interface').map((descriptor) => descriptor.key)
+    const rows = settingsInCategory('nowPlaying').map((descriptor) => descriptor.key)
+    expect(rows.indexOf(VISUAL_EFFECTS_KEY)).toBeLessThan(rows.indexOf(NOW_PLAYING_WAVEFORM_KEY))
     const ribbon = rows.indexOf(NOW_PLAYING_WAVEFORM_KEY)
     expect(rows.slice(ribbon, ribbon + 5)).toEqual([
       NOW_PLAYING_WAVEFORM_KEY,

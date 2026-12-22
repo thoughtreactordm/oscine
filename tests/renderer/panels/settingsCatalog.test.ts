@@ -123,11 +123,11 @@ describe('generated from descriptors', () => {
     expect(withFixture.category).toBe('network')
   })
 
-  it('keeps the About section on the live registry even though it holds no keys', () => {
+  it('keeps the About section on the live registry, beside the updater island', () => {
     const catalog = buildSettingsCatalog(SETTINGS_REGISTRY, { category: 'about' })
     expect(catalog.category).toBe('about')
-    expect(catalog.rows).toEqual([])
-    expect(catalog.sections.find((section) => section.id === 'about')?.total).toBe(0)
+    expect(catalog.rows.map((row) => row.key)).toEqual(['update.notifyOnLaunch'])
+    expect(catalog.sections.find((section) => section.id === 'about')?.total).toBe(1)
   })
 
   it('keeps internal keys off the surface', () => {
@@ -159,9 +159,10 @@ describe('generated from descriptors', () => {
     const categories = catalog.sections.map((section) => section.id)
 
     expect(categories.indexOf('audio')).toBeLessThan(categories.indexOf('library'))
-    // Agent access (W24-2) sorts after Network; About holds no stored keys.
-    expect(categories.indexOf('network')).toBe(categories.length - 2)
-    expect(categories[categories.length - 1]).toBe('integrations')
+    // Agent access (W24-2) sorts after Network, and About closes the rail.
+    expect(categories.indexOf('network')).toBe(categories.length - 3)
+    expect(categories[categories.length - 2]).toBe('integrations')
+    expect(categories[categories.length - 1]).toBe('about')
 
     const network = buildSettingsCatalog(FIXTURE, {
       category: 'network',

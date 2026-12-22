@@ -59,6 +59,7 @@ import type {
   SearchPodcastCatalogQuery
 } from '@shared/podcasts'
 import type { UpdateStatus } from '@shared/update'
+import type { TrayCommand, TrayNowPlaying } from '@shared/tray'
 import type { NoctaliaStatus, NoctaliaVersion } from '@shared/theme'
 
 /**
@@ -352,6 +353,7 @@ export const playlists = {
   clearExclusions: (payload: ClearPlaylistExclusionsRequest) =>
     unwrap(window.oscine.playlists.clearExclusions(payload)),
   /** Resolves `null` when the operator dismisses the save dialog. */
+  saveSnapshot: (playlistId: number) => unwrap(window.oscine.playlists.saveSnapshot(playlistId)),
   exportM3u8: (payload: ExportPlaylistRequest) =>
     unwrap(window.oscine.playlists.exportM3u8(payload))
 }
@@ -549,8 +551,22 @@ export const windowControls = {
 
 export const appInfo = {
   getVersion: () => unwrap(window.oscine.appInfo.getVersion()),
+  /** GPU compositing / WebGL capability for Auto visual effects (Wave 1). */
+  getGpuCapability: () => unwrap(window.oscine.appInfo.getGpuCapability()),
   /** Opens an http/https link in the system browser; main refuses the rest. */
-  openExternal: (url: string) => unwrap(window.oscine.appInfo.openExternal(url))
+  openExternal: (url: string) => unwrap(window.oscine.appInfo.openExternal(url)),
+  quit: () => unwrap(window.oscine.appInfo.quit())
+}
+
+/**
+ * The system tray. Now-playing is fire-and-forget: a dropped update costs a
+ * stale tooltip until the next transition, never an error worth surfacing.
+ */
+export const tray = {
+  setNowPlaying: (state: TrayNowPlaying): void => {
+    void window.oscine.tray.setNowPlaying(state).catch(() => {})
+  },
+  onCommand: (listener: (command: TrayCommand) => void) => window.oscine.tray.onCommand(listener)
 }
 
 /**

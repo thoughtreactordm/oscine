@@ -14,9 +14,16 @@ import { useGlobalShortcuts } from '@renderer/shell/useGlobalShortcuts'
 import { useIdleAutoShow } from '@renderer/shell/useIdleAutoShow'
 import { useStageTransport } from '@renderer/shell/useStageTransport'
 import { useReplayGainNudge } from '@renderer/shell/useReplayGainNudge'
+import { useTrayBridge } from '@renderer/shell/useTrayBridge'
+import { useUpdateLaunchNotice } from '@renderer/shell/useUpdateLaunchNotice'
 import { useContainerHeight, useContainerWidth } from '@renderer/shell/useContainerWidth'
 import { useZenMode } from '@renderer/shell/useZenMode'
-import { SHELL_BAND_PANE, SIDEBAR_PANE, SIDEBAR_REFLOW_BELOW } from '@renderer/shell/shellLayout'
+import {
+  SHELL_BAND_BELOW_PANE,
+  SHELL_BAND_PANE,
+  SIDEBAR_PANE,
+  SIDEBAR_REFLOW_BELOW
+} from '@renderer/shell/shellLayout'
 import ShellSidebar from '@renderer/shell/ShellSidebar.vue'
 import ShellTabs from '@renderer/shell/ShellTabs.vue'
 import Tunedeck from '@renderer/panels/Tunedeck.vue'
@@ -33,7 +40,7 @@ import { useTunedeckStore } from '@renderer/stores/tunedeck'
 import { useZenStore } from '@renderer/stores/zen'
 import { useSettings } from '@renderer/settings'
 import { maybeOpenOnboardingWizard } from '@renderer/shell/onboardingGate'
-import { TAB_NAV_BAR_KEY } from '@shared/settings'
+import { STACKED_BAND_BELOW_KEY, STACKED_SIDEBAR_KEY, TAB_NAV_BAR_KEY } from '@shared/settings'
 
 /**
  * The frame.
@@ -64,6 +71,8 @@ const libraryChanges = useLibraryChangesStore()
 // scan may owe the operator a nudge — both outlive any one tab.
 const replayGain = useReplayGainStore()
 useReplayGainNudge()
+useTrayBridge()
+useUpdateLaunchNotice()
 const playback = usePlaybackStore()
 const playlists = usePlaylistsStore()
 const shell = useShellStore()
@@ -188,18 +197,27 @@ const hasSidebar = computed(() => route.meta.sidebar === true)
  */
 const regionRef = ref<HTMLElement | null>(null)
 const { width: regionWidth } = useContainerWidth(regionRef)
+// `view.stackedSidebar` holds the band at every width; the width test is then moot.
+const stackedSidebar = computed(() => settings.get<boolean>(STACKED_SIDEBAR_KEY))
 const compactSidebar = computed(
   () =>
     hasSidebar.value &&
     route.meta.reflow === true &&
-    regionWidth.value > 0 &&
-    regionWidth.value < SIDEBAR_REFLOW_BELOW
+    (stackedSidebar.value || (regionWidth.value > 0 && regionWidth.value < SIDEBAR_REFLOW_BELOW))
 )
 
 // The transport reads this so it can stand the cover thumbnail down while the
 // band has taken the full-size pane off screen — see the shell store. The bar
 // may still hide the thumbnail on its own width; this flag is only about the pane.
 watch(compactSidebar, (compact) => shell.setSidebarCompact(compact), { immediate: true })
+
+// `view.stackedBandBelow`: in the stacked layout only, the body on top and the
+// band beneath. A reversed flex column rather than reordered markup, so the body
+// stays the stable sibling it is meant to be and never remounts on the swap.
+const bandBelow = computed(
+  () => compactSidebar.value && settings.get<boolean>(STACKED_BAND_BELOW_KEY) === true
+)
+const bandPane = computed(() => (bandBelow.value ? SHELL_BAND_BELOW_PANE : SHELL_BAND_PANE))
 
 /**
  * The height twin of the width reflow above: when the rail is a left column, the
@@ -332,7 +350,7 @@ onUnmounted(() => {
       <div
         ref="regionRef"
         class="flex min-h-0 min-w-0 flex-1 overflow-hidden"
-        :class="compactSidebar ? 'flex-col' : 'flex-row'"
+        :class="compactSidebar ? (bandBelow ? 'flex-col-reverse' : 'flex-col') : 'flex-row'"
       >
         <!--
           Wide: the rail as a left column, its width dragged and animated as
@@ -415,7 +433,7 @@ onUnmounted(() => {
           parent — for the height it has to divide, exactly as the sidebar handle
           measures it for width.
         -->
-        <PaneResizer v-if="compactSidebar" v-model:size="bandHeight" :pane="SHELL_BAND_PANE" />
+        <PaneResizer v-if="compactSidebar" v-model:size="bandHeight" :pane="bandPane" />
 
         <div
           class="relative min-h-0 flex-1 overflow-hidden bg-default"

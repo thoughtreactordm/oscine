@@ -14,6 +14,7 @@
 
 import { AUDIO_SETTINGS } from './settings/audio'
 import { DISCORD_SETTINGS } from './settings/discord'
+import { DESKTOP_SETTINGS } from './settings/desktop'
 import { INTERFACE_SETTINGS } from './settings/interface'
 import { LIBRARY_SETTINGS } from './settings/library'
 import { MCP_SETTINGS } from './settings/mcp'
@@ -37,6 +38,13 @@ export * from './settings/scope'
 export * from './settings/cascade'
 export * from './settings/profile'
 export {
+  DESKTOP_CLOSE_TO_TRAY,
+  DESKTOP_OPEN_AT_LOGIN,
+  DESKTOP_START_MINIMIZED,
+  LOGIN_LAUNCH_ARG,
+  UPDATE_NOTIFY_ON_LAUNCH
+} from './settings/desktop'
+export {
   COLOR_MODE_TOGGLE_KEY,
   COMMAND_PALETTE_AFFORDANCE_KEY,
   CONFIRM_ENTRY_REMOVAL_KEY,
@@ -52,11 +60,14 @@ export {
   ONBOARDING_COMPLETED_KEY,
   RESTORE_QUEUE_KEY,
   RESTORE_SESSION_KEY,
+  STACKED_BAND_BELOW_KEY,
+  STACKED_SIDEBAR_KEY,
   TAB_NAV_BAR_KEY,
   TRACK_ACTIVATION_KEY,
   TRACK_DENSITY_KEY,
   ZEN_MODE_TOGGLE_BUTTON_KEY,
   WINDOW_CONTROLS_KEY,
+  VISUAL_EFFECTS_KEY,
   NOW_PLAYING_VISUALIZER_KEY,
   VISUALIZER_IN_ZEN_KEY,
   VISUALIZER_EFFECT_KEY,
@@ -80,6 +91,7 @@ export type {
   VisualizerParamValues,
   VisualizerQuality
 } from './settings/interface'
+export type { VisualEffectsPreference } from './visualEffects'
 export {
   AUDIO_CROSSFADE_MS,
   AUDIO_CROSSFADE_MS_KEY,
@@ -173,6 +185,7 @@ export const SETTINGS_REGISTRY: readonly SettingDescriptor[] = Object.freeze([
   ...AUDIO_SETTINGS,
   ...LIBRARY_SETTINGS,
   ...INTERFACE_SETTINGS,
+  ...DESKTOP_SETTINGS,
   ...THEME_SETTINGS,
   ...NETWORK_SETTINGS,
   ...SCROBBLING_SETTINGS,

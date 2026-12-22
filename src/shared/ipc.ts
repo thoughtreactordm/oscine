@@ -184,6 +184,8 @@ import type {
   RevertAgentChangesetRequest
 } from './agentChangesets'
 import type { LibraryChanged } from './libraryChanges'
+import type { TrayCommand, TrayNowPlaying } from './tray'
+import type { GpuCapability } from './visualEffects'
 
 /**
  * The single source of truth for the main/renderer seam.
@@ -225,11 +227,19 @@ export interface IpcContract {
   /** The running application version, for the About dialog. */
   'app.getVersion': { request: null; response: string }
   /**
+   * Whether this machine's GPU path can afford Oscine's full visual look.
+   * Main reads `app.getGPUFeatureStatus()`; the renderer resolves Auto against
+   * the answer (`@shared/visualEffects`).
+   */
+  'app.getGpuCapability': { request: null; response: GpuCapability }
+  /**
    * Opens an `http`/`https` URL in the system browser. Any other scheme is
    * refused in main — the renderer has no path to the shell of its own, and the
    * Help and Open Source links are the only reason this exists.
    */
   'app.openExternal': { request: { url: string }; response: null }
+  /** Quits the application — the explicit way out once close-to-tray makes the close button a hide. */
+  'app.quit': { request: null; response: null }
   /**
    * In-app updates — **W6-6**. Manual check-and-install over GitHub Releases.
    *
@@ -1027,6 +1037,13 @@ export interface IpcContract {
   'playlists.listExclusions': { request: { playlistId: number }; response: PlaylistExclusion[] }
   'playlists.clearExclusions': { request: ClearPlaylistExclusionsRequest; response: Playlist }
   /**
+   * Save as playlist: a new static playlist holding the source's entries as
+   * they stand right now, named `{name} · {local date}`. Built for smart
+   * playlists — keep today's mix before the agent's next refresh replaces it —
+   * but any playlist can be snapshotted. One transaction; returns the copy.
+   */
+  'playlists.saveSnapshot': { request: { playlistId: number }; response: Playlist }
+  /**
    * D12's interop escape hatch: writes the playlist to a `.m3u8` the operator
    * names in a native save dialog. Resolves `null` when they cancel, following
    * `library.addRoot` — dismissing a dialog is an ordinary outcome and not an
@@ -1342,6 +1359,14 @@ export interface IpcContract {
   'presence.update': { request: PresenceSignal; response: null }
 
   /**
+   * What is playing, for the system tray's tooltip and its Play/Pause label.
+   * Sent on transitions only (track or play state), never per frame, and
+   * always — the tray can be switched on at any moment and should be right
+   * the moment it appears.
+   */
+  'tray.nowPlaying': { request: TrayNowPlaying; response: null }
+
+  /**
    * Who is playing, as an identity rather than as a tag string (**R5**).
    *
    * `null` when the track has no artist credit, or has left the library while
@@ -1524,6 +1549,8 @@ export interface IpcEventContract {
   'window.maximizedChange': boolean
   /** OS fullscreen entered or left — including out-of-band (F11, Esc), so Zen mode can follow. */
   'window.fullScreenChange': boolean
+  /** A system-tray menu item the renderer carries out: a transport gesture or a jump to a view. */
+  'tray.command': TrayCommand
   'library.scanProgress': ScanProgress
   'library.notice': LibraryNotice
   'library.replayGainProgress': ReplayGainJobProgress
@@ -1621,7 +1648,9 @@ export const IPC_CHANNELS = [
   'window.isFullScreen',
   'window.tilingWindowManager',
   'app.getVersion',
+  'app.getGpuCapability',
   'app.openExternal',
+  'app.quit',
   'update.status',
   'update.check',
   'update.download',
@@ -1727,6 +1756,7 @@ export const IPC_CHANNELS = [
   'playlists.setBrief',
   'playlists.listExclusions',
   'playlists.clearExclusions',
+  'playlists.saveSnapshot',
   'playlists.exportM3u8',
   'discover.shelves',
   'discover.saveShelf',
@@ -1773,6 +1803,7 @@ export const IPC_CHANNELS = [
   'scrobble.disconnect',
   'scrobble.retry',
   'presence.update',
+  'tray.nowPlaying',
   'artist.resolve',
   'artist.searchCandidates',
   'artist.setMbid',
@@ -1793,6 +1824,7 @@ export const IPC_CHANNELS = [
 export const IPC_EVENT_CHANNELS = [
   'window.maximizedChange',
   'window.fullScreenChange',
+  'tray.command',
   'library.scanProgress',
   'library.notice',
   'library.replayGainProgress',
