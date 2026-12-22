@@ -8,10 +8,14 @@ This file is the source of the GitHub release notes and the website changelog. A
 
 ## [Unreleased]
 
+## [1.2.2] - 2026-12-21
+
 ### Added
 - **Visual effects**: Automatic, Full or Reduced atmosphere for the cover wash and waveform ribbon. Automatic drops to Reduced when hardware acceleration is unavailable or the system asks for reduced motion, so unaccelerated machines keep a warm look without burning a core on live CSS blur.
 - **Close to tray**: Closing the window can keep Oscine running in the system tray.
-- **Open at login**: Oscine can start when you log in.
+- **Open at login**: Oscine can start when you log in, optionally minimized.
+- **Save as playlist**: A smart playlist's menu and header can copy its current tracks into a new, dated static playlist, so you can keep a mix before the next refresh changes it.
+- **Quit Oscine** in the Library menu, for quitting while close to tray is on.
 - A notice on launch when a newer version is available.
 - A stacked sidebar layout setting, with an option to put the sidebar band below the main view.
 
@@ -266,7 +270,8 @@ First tagged release. Oscine is a desktop music player for large local libraries
 - **Theming**: Light, dark and system modes, built-in Oscine, Nocturne and High Contrast themes, a token editor for colours, fonts, radius and spacing, and an optional accent colour taken from album art.
 - **Platforms**: Windows installer, Linux AppImage and deb.
 
-[Unreleased]: https://github.com/thoughtreactordm/oscine/compare/v1.2.1...HEAD
+[Unreleased]: https://github.com/thoughtreactordm/oscine/compare/v1.2.2...HEAD
+[1.2.2]: https://github.com/thoughtreactordm/oscine/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/thoughtreactordm/oscine/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/thoughtreactordm/oscine/compare/v1.1.4...v1.2.0
 [1.1.4]: https://github.com/thoughtreactordm/oscine/compare/v1.1.3...v1.1.4
