@@ -284,9 +284,13 @@ function indicatorFor(row: UpNextRow): DropSide | null {
             @drop.prevent="reorder.drop()"
             @dragend="onDragEnd()"
             @dblclick="activate(row)"
-            @keydown.enter="activate(row)"
+            @keydown.enter.self="activate(row)"
           >
             <!--
+            Enter is the row's only while the row has the focus, and the Remove
+            button keeps its double-clicks: both bubble, and removing a row must
+            not also jump playback to it.
+
             A tier label is a row like any other, which is what keeps one set of
             virtualization arithmetic over both tiers.
           -->
@@ -350,6 +354,7 @@ function indicatorFor(row: UpNextRow): DropSide | null {
                 class="shrink-0 opacity-0 group-focus-within:opacity-100 group-hover:opacity-100"
                 :aria-label="`Remove ${row.entry.track.title} from the queue`"
                 @click="commands.remove(row.entry.id)"
+                @dblclick.stop
               />
             </template>
           </li>

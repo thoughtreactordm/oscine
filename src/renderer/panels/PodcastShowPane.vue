@@ -279,7 +279,9 @@ function remove(podcastId: number, kind: PodcastRemoval): Promise<void> {
               <span> · {{ statusLabel(episode) }}</span>
             </p>
           </div>
-          <div class="flex shrink-0 items-center gap-1">
+          <!-- The buttons' own double-clicks, or a quick second press on the
+               trash would play the episode and download it again. -->
+          <div class="flex shrink-0 items-center gap-1" @dblclick.stop>
             <UButton
               size="xs"
               color="neutral"
