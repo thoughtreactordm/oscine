@@ -18,13 +18,16 @@ import { basename, dirname, extname, join } from 'node:path'
  * (`tmp`) from the original-preserving backup (`bak`); both carry the shared
  * `oscine-wb-` infix so a crash-orphaned sibling is recognisable and the
  * atomicity tests can assert none was left behind.
+ *
+ * `writtenExt` is the extension the file is known by when that is a link to a
+ * target named otherwise, which only the staging copy needs.
  */
-export function hiddenSibling(absPath: string, role: 'tmp' | 'bak'): string {
+export function hiddenSibling(absPath: string, role: 'tmp' | 'bak', writtenExt?: string): string {
   const ext = extname(absPath)
   const base = basename(absPath, ext)
   return join(
     dirname(absPath),
-    `.${base}.oscine-wb-${role}-${randomBytes(6).toString('hex')}${ext}`
+    `.${base}.oscine-wb-${role}-${randomBytes(6).toString('hex')}${writtenExt ?? ext}`
   )
 }
 

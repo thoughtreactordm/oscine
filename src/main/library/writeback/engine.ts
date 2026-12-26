@@ -1,5 +1,16 @@
 import type { Stats } from 'node:fs'
-import { copyFile, link, open, rename, stat, unlink, utimes } from 'node:fs/promises'
+import {
+  chown,
+  copyFile,
+  link,
+  lstat,
+  open,
+  realpath,
+  rename,
+  stat,
+  unlink,
+  utimes
+} from 'node:fs/promises'
 import { dirname, extname } from 'node:path'
 import { File as TagFile } from 'node-taglib-sharp'
 import { splitGenres } from '@shared/genre'
@@ -67,6 +78,15 @@ import {
  * recoverable too. This engine reports a per-file outcome and never throws for a
  * per-file problem, so one file's failure cannot abort a batch.
  *
+ * ## What the new file keeps
+ *
+ * The write lands on the file a symlink points at, not on the link, so a library
+ * of links into a collection corrects the collection. Permissions carry over, and
+ * the owner and group do as far as the user running the app may set them. Extended
+ * attributes and ACLs do not: Node has no way to read them. A file with other hard
+ * links is replaced under this name alone; the other names keep the old bytes, so
+ * a copy being seeded or snapshotted elsewhere is never altered behind its back.
+ *
  * Cross-platform throughout: paths go through `node:path`, the temp sibling keeps
  * the original extension so the container is detected the same way, and the one
  * durability step the platforms disagree on (a directory `fsync`) is best-effort.
@@ -127,6 +147,23 @@ function applyViaTaglib(tempPath: string, desired: WritableTags): void {
   }
 }
 
+/** The file a write must land on: a link's target, or the path itself. */
+async function writeTarget(absPath: string): Promise<string> {
+  return (await lstat(absPath)).isSymbolicLink() ? realpath(absPath) : absPath
+}
+
+/**
+ * Gives a copy the group of the file it stands in for.
+ *
+ * `copyFile` carries the permissions, and the owner and group together. It cannot
+ * carry them when the file belongs to someone else, but the group alone may still
+ * be ours to set, and on a shared collection the group is what keeps it shared.
+ */
+async function matchGroup(path: string, original: Stats): Promise<void> {
+  const { uid, gid } = await stat(path)
+  if (gid !== original.gid) await chown(path, uid, original.gid).catch(() => {})
+}
+
 /**
  * Keeps the original under a second name without ever taking it off its own.
  *
@@ -146,6 +183,7 @@ async function keepOriginal(
     // No hard links here, whatever errno this filesystem says it with.
   }
   await copyFile(target, backup)
+  await matchGroup(backup, original)
   await fsyncPath(backup)
   await utimes(backup, original.atime, original.mtime)
 }
@@ -353,21 +391,29 @@ export async function writeTags(
     path: absPath
   })
 
-  const target = absPath
+  let target: string
   let original: Stats
   try {
+    target = await writeTarget(absPath)
     original = await stat(target)
   } catch (error) {
     return fail('write-failed', message(error))
   }
-  const temp = hiddenSibling(target, 'tmp')
+  const temp = hiddenSibling(target, 'tmp', extname(absPath))
   const backup = hiddenSibling(target, 'bak')
 
   // Stage the write on a temp copy. Any failure here leaves the original intact.
   try {
     await copyFile(target, temp)
     apply(temp, desired)
+    await matchGroup(temp, original)
     await fsyncPath(temp)
+    // Another program saved the file while the copy was being edited. Swapping now
+    // would undo what it wrote, so leave the file to the next review.
+    const now = await stat(target)
+    if (now.mtimeMs !== original.mtimeMs || now.size !== original.size) {
+      throw new Error('the file changed while its tags were being written')
+    }
   } catch (error) {
     await safeUnlink(temp)
     return fail('write-failed', message(error))

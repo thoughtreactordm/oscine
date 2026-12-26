@@ -1,11 +1,17 @@
 import { spawnSync } from 'node:child_process'
 import {
+  chmodSync,
+  chownSync,
   linkSync,
+  lstatSync,
+  mkdirSync,
   mkdtempSync,
   readdirSync,
   readFileSync,
   renameSync,
   rmSync,
+  statSync,
+  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -189,6 +195,78 @@ describe('writeTags — atomic mechanics (injected seams)', () => {
     expect(reason).toContain('disk went read-only')
     expect(reason).toContain(backup)
     expect(readFileSync(backup, 'utf8')).toBe('ORIGINAL')
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'writes through a symlink, keeping the link and the permissions of the real file',
+    async () => {
+      const store = join(dir, 'store')
+      mkdirSync(store)
+      // Named without an extension, as content-addressed stores do.
+      const real = join(store, 'a1b2c3')
+      writeFileSync(real, 'ORIGINAL')
+      chmodSync(real, 0o664)
+      const path = join(dir, 'song.flac')
+      symlinkSync(real, path)
+
+      let edited = ''
+      const outcome = await writeTags(path, A_TAGS, {
+        applyTags: (temp) => {
+          edited = temp
+          writeFileSync(temp, 'WRITTEN')
+        },
+        read: async () => matchingRead()
+      })
+
+      expect(outcome).toEqual({ ok: true, codec: 'flac', path })
+      expect(edited.endsWith('.flac')).toBe(true)
+      expect(lstatSync(path).isSymbolicLink()).toBe(true)
+      expect(readFileSync(real, 'utf8')).toBe('WRITTEN')
+      expect(statSync(real).mode & 0o777).toBe(0o664)
+      expect(readdirSync(store)).toEqual(['a1b2c3'])
+      expect(readdirSync(dir).sort()).toEqual(['song.flac', 'store'])
+    }
+  )
+
+  it.skipIf(process.getuid?.() !== 0)(
+    'keeps the owner and group it is allowed to set',
+    async () => {
+      const path = join(dir, 'song.flac')
+      writeFileSync(path, 'ORIGINAL')
+      chownSync(path, 1234, 2345)
+      chmodSync(path, 0o660)
+      const outcome = await writeTags(path, A_TAGS, {
+        applyTags: stamp('WRITTEN'),
+        read: async () => matchingRead()
+      })
+      expect(outcome).toMatchObject({ ok: true })
+      expect(statSync(path)).toMatchObject({ uid: 1234, gid: 2345 })
+      expect(statSync(path).mode & 0o777).toBe(0o660)
+    }
+  )
+
+  it('leaves another hard link to the file as it was', async () => {
+    const path = join(dir, 'song.flac')
+    writeFileSync(path, 'ORIGINAL')
+    linkSync(path, join(dir, 'seeding.flac'))
+    await writeTags(path, A_TAGS, { applyTags: stamp('WRITTEN'), read: async () => matchingRead() })
+    expect(readFileSync(path, 'utf8')).toBe('WRITTEN')
+    expect(readFileSync(join(dir, 'seeding.flac'), 'utf8')).toBe('ORIGINAL')
+  })
+
+  it('leaves a file another program saved during the write alone', async () => {
+    const path = join(dir, 'song.flac')
+    writeFileSync(path, 'ORIGINAL')
+    const outcome = await writeTags(path, A_TAGS, {
+      applyTags: (temp) => {
+        writeFileSync(temp, 'WRITTEN')
+        writeFileSync(path, 'SAVED BY ANOTHER TAGGER')
+      },
+      read: async () => matchingRead()
+    })
+    expect(outcome).toMatchObject({ ok: false, code: 'write-failed' })
+    expect(readFileSync(path, 'utf8')).toBe('SAVED BY ANOTHER TAGGER')
+    expect(readdirSync(dir)).toEqual(['song.flac'])
   })
 
   it('refuses an out-of-set format without touching the file', async () => {
