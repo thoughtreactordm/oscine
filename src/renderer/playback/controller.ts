@@ -5,13 +5,12 @@ import { computed, ref, watch, type Ref } from 'vue'
 // Reaching for the barrel here would drag `AudioContext` and `window` into
 // every project that compiles this module, and `tests/` compiles under the node
 // config, which has no DOM. Same reason `trackWindow.ts` names no alias.
-import {
-  AudioEngineError,
-  type AudioEngine,
-  type NormalizationMode,
-  type NormalizationPolicy,
-  type PlaybackStatus,
-  type WaveformBuffer
+import type {
+  AudioEngine,
+  NormalizationMode,
+  NormalizationPolicy,
+  PlaybackStatus,
+  WaveformBuffer
 } from '../audio/AudioEngine'
 import type { R1AdmissionDecision } from '../audio/r1Admission'
 // A pure type from the shared layer — no DOM, so it is safe under the node
@@ -561,10 +560,14 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
    * autoplay policy only resumes the context during one. So the actual start is
    * deferred to the first `resume`, which finds this set and starts the order at
    * the saved index and elapsed rather than resuming an engine that was never
-   * built. Cleared the moment it is consumed, and by any real play or stop that
-   * overtakes it.
+   * built. Held until the track has loaded and been moved to that position —
+   * until then this, and not the engine, is where the track has reached — and
+   * cleared by any real play or stop that overtakes it.
    */
   let pendingResume: { index: number; elapsedMs: number } | null = null
+
+  /** The first play of a restored queue, while it is loading. */
+  let resuming: Promise<void> | null = null
 
   /** Guards the one place a shuffle toggle awaits before it mutates state. */
   let shuffleToken = 0
@@ -588,6 +591,9 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
 
   function clampTime(seconds: number): number {
     if (!Number.isFinite(seconds)) return 0
+    // A restored queue may not know its track's length until the engine has
+    // loaded it. Clamping to a length of zero would throw the position away.
+    if (pendingResume && duration.value <= 0) return Math.max(seconds, 0)
     return Math.min(Math.max(seconds, 0), Math.max(0, duration.value))
   }
 
@@ -622,7 +628,7 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
       }),
       created.on('timeupdate', (position) => {
         duration.value = position.duration
-        if (!scrubbing.value) currentTime.value = position.currentTime
+        if (!scrubbing.value && !pendingResume) currentTime.value = position.currentTime
         // The *engine's* position, not `currentTime` — which a drag in progress
         // deliberately holds still, and which during that drag is the scrub
         // handle rather than what is audible. Feeding the handle would credit
@@ -653,6 +659,10 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
         endedNaturally.value += 1
       }),
       created.on('playstart', ({ track }) => {
+        // The engine reports nothing until the track has loaded, and until then
+        // this would still be where the outgoing one had reached — which is what
+        // a queue saved in that window would record against the new track.
+        if (!scrubbing.value && !pendingResume) currentTime.value = 0
         deps.onPlayStarted?.(track)
         // Departs the outgoing track before the incoming one begins. This is
         // the skip, the Next, the jump-back and the ordinary boundary, all of
@@ -675,20 +685,21 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
    * Loads and starts a track, unless a newer request has taken over.
    *
    * Both awaits are followed by a token check because either can lose the race:
-   * a slow decode can outlive two more clicks.
+   * a slow decode can outlive two more clicks. Answers whether it was this
+   * request that ended up playing.
    */
-  async function startAt(index: number, track?: Track): Promise<void> {
+  async function startAt(index: number, track?: Track): Promise<boolean> {
     const active = ensureScheduler()
-    if (!order) return
+    if (!order) return false
 
     try {
-      await active.start(order, index, track)
-    } catch (err) {
+      return Boolean(await active.start(order, index, track))
+    } catch {
       // `load` rejects *and* emits `error`, and the subscription above already
       // turned that into a notice — handling both would double-report. The one
-      // case worth swallowing outright is `aborted`, which is not a fault: it
-      // means a newer track superseded this one mid-decode.
-      if (err instanceof AudioEngineError && err.code === 'aborted') return
+      // code that is not a fault, `aborted`, means a newer track superseded this
+      // one mid-decode, and needs nothing said about it either.
+      return false
     }
   }
 
@@ -842,6 +853,11 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
     // started yet.
     if (options?.autostart === false) {
       pendingResume = { index, elapsedMs: Math.max(0, options.resumeElapsedMs ?? 0) }
+      // Shown before anything is loaded, so the transport says where Play will
+      // carry on from and the handle can be moved. The length is the tag's until
+      // the engine has its own.
+      duration.value = opener?.durationSec ?? 0
+      currentTime.value = pendingResume.elapsedMs / 1000
       void fillSession(index)
       return
     }
@@ -1169,7 +1185,9 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
       intent,
       baseIndex: Math.max(0, baseIndex ?? orderIdx),
       trackId: track.id,
-      elapsedMs: Math.max(0, Math.round(currentTime.value * 1000))
+      // Not the transport's clock while a restore is waiting to be played: that
+      // one is the engine's, and the engine has not been there yet.
+      elapsedMs: Math.max(0, pendingResume?.elapsedMs ?? Math.round(currentTime.value * 1000))
     }
   }
 
@@ -1463,22 +1481,34 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
     // now-playing row but no engine yet. This first resume is the user gesture
     // finally allowed to build one, so it starts the order at the saved index
     // rather than resuming a device that was never opened.
-    if (pendingResume && !scheduler) {
-      const target = pendingResume
-      pendingResume = null
-      await startAt(target.index, nowPlaying.value ?? undefined)
-      if (target.elapsedMs > 0) {
-        const seconds = target.elapsedMs / 1000
-        currentTime.value = seconds
-        // Straight to the engine `startAt` has now built, which clamps to the
-        // real track length: `seek` would clamp to `duration.value`, and the
-        // first `timeupdate` that sets it has not arrived yet.
-        ensureScheduler().seek(seconds)
-      }
-      return
+    if (pendingResume) {
+      resuming ??= startRestored(pendingResume.index).finally(() => {
+        resuming = null
+      })
+      return resuming
     }
     if (!nowPlaying.value || status.value === 'playing') return
     await ensureScheduler().play()
+  }
+
+  /**
+   * Starts a restored queue at the row and position it was saved at.
+   *
+   * `pendingResume` is read again once the track has loaded rather than captured
+   * up front: a seek made meanwhile has moved it, and a play that overtook this
+   * one has cleared it. A load that failed leaves it in place, so pressing Play
+   * again tries from the same position instead of from the top.
+   */
+  async function startRestored(index: number): Promise<void> {
+    if (!(await startAt(index, nowPlaying.value ?? undefined)) || !pendingResume) return
+    const seconds = pendingResume.elapsedMs / 1000
+    pendingResume = null
+    if (seconds <= 0) return
+    currentTime.value = seconds
+    // Straight to the engine, which clamps to the real track length: `seek`
+    // would clamp to `duration.value`, and the `timeupdate` that sets it may not
+    // have arrived yet.
+    ensureScheduler().seek(seconds)
   }
 
   /** Pause, and only pause. Idempotent for the same reason as `resume`. */
@@ -1516,6 +1546,7 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
         index: pendingResume.index,
         elapsedMs: Math.round(currentTime.value * 1000)
       }
+      return
     }
     scheduler?.seek(currentTime.value)
   }
@@ -1524,13 +1555,14 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
   function seek(seconds: number): void {
     currentTime.value = clampTime(seconds)
     // A restored queue that has not opened a device yet still has a resume
-    // position. Previous-to-restart (and a scrub) have to move that too, or
-    // the first play would jump back to wherever the snapshot was taken.
+    // position. Previous-to-restart (and a scrub) have to move that instead: it
+    // is what the first play seeks to once there is a track loaded to seek in.
     if (pendingResume) {
       pendingResume = {
         index: pendingResume.index,
         elapsedMs: Math.round(currentTime.value * 1000)
       }
+      return
     }
     scheduler?.seek(currentTime.value)
   }

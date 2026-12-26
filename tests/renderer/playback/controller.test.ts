@@ -3180,6 +3180,98 @@ describe('createPlaybackController', () => {
       expect(restored.engine.seeks).toContain(5)
     })
 
+    /** A library queue saved partway into row 3, not yet played. */
+    async function restoredQueue(
+      options: Parameters<typeof harness>[0] = {},
+      baseIndex = 3
+    ): Promise<ReturnType<typeof harness>> {
+      const restored = harness(options)
+      await restored.controller.hydrateSession({
+        intent: { kind: 'list', sort: 'artist', direction: 'asc' },
+        baseIndex,
+        trackId: baseIndex,
+        elapsedMs: 45_000
+      })
+      await settle()
+      return restored
+    }
+
+    it('shows the saved position, and keeps it if the app closes before Play', async () => {
+      const restored = await restoredQueue()
+
+      expect(restored.controller.currentTime.value).toBe(45)
+      expect(restored.controller.duration.value).toBe(120)
+      expect(await restored.controller.snapshotSession()).toMatchObject({
+        baseIndex: 3,
+        trackId: 3,
+        elapsedMs: 45_000
+      })
+    })
+
+    it('keeps the saved position while the first play is still loading', async () => {
+      const restored = await restoredQueue({ manualLoad: true })
+      const resumed = restored.controller.resume()
+      await settle()
+      restored.engine.emit('timeupdate', { currentTime: 0, duration: 200 })
+
+      expect(restored.controller.currentTime.value).toBe(45)
+      expect((await restored.controller.snapshotSession()).elapsedMs).toBe(45_000)
+
+      // A second press is the same request, not a second start of the track.
+      const again = restored.controller.resume()
+      restored.engine.settleLoad(0)
+      await Promise.all([resumed, again])
+      expect(restored.engine.loaded).toEqual([3])
+      expect(restored.engine.seeks).toEqual([45])
+      restored.engine.emit('timeupdate', { currentTime: 46, duration: 200 })
+      expect(restored.controller.currentTime.value).toBe(46)
+    })
+
+    it('tries again from the saved position when the first play fails', async () => {
+      const restored = await restoredQueue({ manualLoad: true })
+      const failed = restored.controller.resume()
+      await settle()
+      restored.engine.settleLoad(0, new AudioEngineError('io-error', 'gone'))
+      await failed
+      expect((await restored.controller.snapshotSession()).elapsedMs).toBe(45_000)
+
+      const retried = restored.controller.resume()
+      await settle()
+      const engine = restored.engines.find(
+        (one) => one.loaded.length > 0 && one !== restored.engine
+      )
+      ;(engine ?? restored.engine).settleLoad(engine ? 0 : 1)
+      await retried
+      expect((engine ?? restored.engine).seeks).toEqual([45])
+    })
+
+    it('seeks a restored queue before its first play', async () => {
+      const restored = await restoredQueue()
+      restored.controller.seek(80)
+      expect(restored.controller.currentTime.value).toBe(80)
+
+      restored.controller.beginScrub()
+      restored.controller.scrubTo(90)
+      restored.controller.endScrub()
+      expect((await restored.controller.snapshotSession()).elapsedMs).toBe(90_000)
+
+      await restored.controller.resume()
+      expect(restored.engine.seeks).toEqual([90])
+    })
+
+    it('does not carry one track’s position onto the next while it loads', async () => {
+      const slow = harness({ manualLoad: true })
+      const playing = slow.controller.playFromList({ sort: 'artist', direction: 'asc', index: 0 })
+      await settle()
+      slow.engine.settleLoad(0)
+      await playing
+      slow.engine.emit('timeupdate', { currentTime: 100, duration: 120 })
+
+      void slow.controller.next()
+      await settle()
+      expect(await slow.controller.snapshotSession()).toMatchObject({ trackId: 1, elapsedMs: 0 })
+    })
+
     it('drops the restore when the saved track has left the library', async () => {
       const restored = harness({ total: 3 })
       await restored.controller.hydrateSession({

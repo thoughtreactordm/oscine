@@ -78,6 +78,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Agent access**: Reverting an agent's changes no longer puts anything else you do at that moment at risk. A playlist made, a favorite or a finished listen could be lost if you quit, or if the revert failed, while it was still reading files. Quitting now waits for the change being reverted, and the rest can be reverted later.
 - **Metadata**: Pressing Escape in the editor with a value half typed in a list field, such as Composers, now asks before discarding it.
 - **Up next**: Removing or reordering a track in the Continuing list now sticks. Pressing Next used to bring removed tracks back and drop the ones a moved track had been placed above.
+- **Restored queue**: The queue Oscine reopens now shows the position it was saved at, lets you seek before you press Play, and keeps that position if you close the app without playing or if the track fails to load the first time.
 
 ## [1.2.2] - 2026-12-21
 
