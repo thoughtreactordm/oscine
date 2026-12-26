@@ -775,6 +775,10 @@ function prepareStatements(db: Database.Database) {
       SELECT DISTINCT p.artwork_hash AS artworkHash
       FROM podcasts p
       WHERE p.artwork_hash IS NOT NULL
+      UNION
+      SELECT DISTINCT awo.image_hash AS artworkHash
+      FROM artwork_overrides awo
+      WHERE awo.image_hash IS NOT NULL
     `),
     listAlbumsUnderDirectory: db.prepare(`
       SELECT DISTINCT t.album_id AS albumId

@@ -424,6 +424,49 @@ describe('artwork override reconciliation', () => {
     expect(await originals.has(coverHash)).toBe(true)
   })
 
+  it('keeps a pending cover’s thumbnail through a prune, and restores a lost one', async () => {
+    const abs = addTrack('Album/01.flac', 'Album', 'Artist')
+    const track = trackIdOf('Album/01.flac')
+    const originals = createArtworkOriginalsStore({ dir: join(dir, 'originals') })
+    const coverHash = await originals.put(Buffer.from('chosen-cover'))
+    store.setArtworkOverride(track, coverHash, 'image/png', Date.now())
+    const processor = new FakeProcessor()
+    await processor.generate(cacheDir, coverHash, Buffer.from('chosen-cover'))
+
+    const service = new ArtworkCacheService({
+      store,
+      cacheDir,
+      originals,
+      processor,
+      readArtwork: reader(new Map([[abs, [picture('the-old-cover')]]]))
+    })
+    await service.sweep()
+    expect(await processor.validate(cacheDir, coverHash)).toBe(true)
+
+    rmSync(cacheDir, { recursive: true, force: true })
+    await service.reconcile(undefined, true)
+    expect(await processor.validate(cacheDir, coverHash)).toBe(true)
+  })
+
+  it('does not retire a cover chosen while the file was being read', async () => {
+    addTrack('Album/01.flac', 'Album', 'Artist')
+    const track = trackIdOf('Album/01.flac')
+    store.setArtworkOverride(track, hash('first-choice'), 'image/png', Date.now())
+
+    const service = new ArtworkCacheService({
+      store,
+      cacheDir,
+      originals: createArtworkOriginalsStore({ dir: join(dir, 'originals') }),
+      processor: new FakeProcessor(),
+      readArtwork: async () => {
+        store.setArtworkOverride(track, hash('second-choice'), 'image/png', Date.now())
+        return [picture('first-choice')]
+      }
+    })
+    await service.reconcile([])
+    expect(store.getArtworkOverride(track)?.imageHash).toBe(hash('second-choice'))
+  })
+
   it('retires a clear once the file has no front cover, but keeps it while one remains', async () => {
     const cleared = addTrack('A/01.flac', 'A', 'Artist')
     const stillCovered = addTrack('B/01.flac', 'B', 'Artist')

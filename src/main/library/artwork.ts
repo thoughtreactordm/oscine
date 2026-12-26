@@ -96,6 +96,8 @@ export class ArtworkCacheService {
   private readonly originals: ArtworkOriginalsStore | null
   private readonly now: () => number
   private readonly externalReferences: () => Iterable<string>
+  /** The tail of the queue {@link exclusive} keeps. */
+  private turn: Promise<unknown> = Promise.resolve()
 
   constructor(deps: ArtworkCacheDeps) {
     this.store = deps.store
@@ -173,6 +175,16 @@ export class ArtworkCacheService {
   }
 
   /**
+   * Keeps a prune from deleting the thumbnail of a cover being chosen: between
+   * the thumbnail landing and the override row naming it, nothing references it.
+   */
+  private exclusive<T>(work: () => Promise<T>): Promise<T> {
+    const next = this.turn.then(work)
+    this.turn = next.catch(() => {})
+    return next
+  }
+
+  /**
    * Ingests operator-supplied cover bytes as a `set` override — **W16-10**,
    * design authority Decision A/B/C.
    *
@@ -186,7 +198,8 @@ export class ArtworkCacheService {
    * its `hash`.
    */
   async setCover(trackIds: readonly number[], bytes: Uint8Array): Promise<ArtworkRef> {
-    if (!this.originals) {
+    const { originals } = this
+    if (!originals) {
       throw new OscineError('internal', 'Artwork overrides are unavailable on this library.')
     }
     if (bytes.byteLength === 0) {
@@ -206,16 +219,18 @@ export class ArtworkCacheService {
     // it doubles as the decodability gate and is what makes the cover visible
     // before any flush. `null` is sharp refusing the bytes — a corrupt file
     // wearing a valid magic number — and nothing has been stored yet.
-    const stored = await this.derived.store(bytes, 'operator-supplied cover')
-    if (!stored) {
-      throw new OscineError('invalid-request', 'That image could not be read.')
-    }
-    // The originals store keys on the same SHA-256 the thumbnail did, so the
-    // full-res bytes, their thumbnail and every override row agree on one hash.
-    const hash = await this.originals.put(bytes, (stored) =>
-      this.store.setArtworkOverrides(trackIds, stored, mime, this.now())
-    )
-    return { present: true, hash, mime }
+    return this.exclusive(async () => {
+      const stored = await this.derived.store(bytes, 'operator-supplied cover')
+      if (!stored) {
+        throw new OscineError('invalid-request', 'That image could not be read.')
+      }
+      // The originals store keys on the same SHA-256 the thumbnail did, so the
+      // full-res bytes, their thumbnail and every override row agree on one hash.
+      const hash = await originals.put(bytes, (kept) =>
+        this.store.setArtworkOverrides(trackIds, kept, mime, this.now())
+      )
+      return { present: true, hash, mime }
+    })
   }
 
   /**
@@ -300,9 +315,13 @@ export class ArtworkCacheService {
    * gone. The originals GC then releases every hash no surviving override names
    * (R8), so a set-cover → flush → wipe → re-scan round trip ends with both
    * `artwork_overrides` and the originals store empty.
+   *
+   * A cover still pending gets its thumbnail back here if the cache lost it, from
+   * the original, because no album is holding the picture it could come from.
    */
   private async reconcileArtworkOverrides(): Promise<{ retired: number; pruned: number }> {
-    if (!this.originals) return { retired: 0, pruned: 0 }
+    const { originals } = this
+    if (!originals) return { retired: 0, pruned: 0 }
 
     let retired = 0
     for (const target of this.store.listArtworkOverrideTargets()) {
@@ -317,14 +336,22 @@ export class ArtworkCacheService {
         )
         continue
       }
-      if (overrideSatisfied(target, pictures)) {
-        this.store.removeArtworkOverride(target.trackId)
-        retired++
+      // Asked again after the read: a cover chosen while the file was being read
+      // is a new choice, and this file says nothing about it.
+      const standing = this.store.getArtworkOverride(target.trackId)
+      if (standing !== null && standing.imageHash === target.imageHash) {
+        if (overrideSatisfied(target, pictures)) {
+          this.store.removeArtworkOverride(target.trackId)
+          retired++
+        } else if (target.imageHash !== null && !(await this.derived.has(target.imageHash))) {
+          const original = await originals.read(target.imageHash)
+          if (original) await this.derived.store(original, 'pending cover')
+        }
       }
       await yieldToEventLoop()
     }
 
-    const pruned = await this.originals.gc(() => this.store.listReferencedOverrideImageHashes())
+    const pruned = await originals.gc(() => this.store.listReferencedOverrideImageHashes())
     return { retired, pruned }
   }
 
@@ -353,7 +380,11 @@ export class ArtworkCacheService {
    * photograph as long as the `cache.db` row that names it — three independent
    * lifetimes, none of which can shorten another's.
    */
-  private async prune(): Promise<number> {
+  private prune(): Promise<number> {
+    return this.exclusive(() => this.pruneUnreferenced())
+  }
+
+  private async pruneUnreferenced(): Promise<number> {
     const referenced = this.store.listReferencedArtworkHashes()
     for (const hash of this.externalReferences()) referenced.add(hash)
     let entries
