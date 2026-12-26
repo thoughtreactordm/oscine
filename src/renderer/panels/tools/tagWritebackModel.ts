@@ -132,6 +132,60 @@ export function initialSelection(
   return map
 }
 
+/** What the operator last had a field at, and the diff they were looking at. */
+interface FieldChoice {
+  readonly checked: boolean
+  readonly reviewed: string
+}
+
+/** Every choice the review has shown, by track and field, for the life of the store. */
+export type ReviewChoices = Map<number, Map<WritebackField, FieldChoice>>
+
+/** Writes down how each field on screen is checked, before the rows are replaced. */
+export function rememberChoices(
+  choices: ReviewChoices,
+  pendings: readonly PendingWrite[],
+  selection: SelectionMap
+): void {
+  for (const pending of pendings) {
+    const row = choices.get(pending.trackId) ?? new Map<WritebackField, FieldChoice>()
+    for (const field of changedFields(pending)) {
+      row.set(field, {
+        checked: selection.get(pending.trackId)?.has(field) ?? false,
+        reviewed: reviewedDiff(pending, field)
+      })
+    }
+    choices.set(pending.trackId, row)
+  }
+}
+
+/**
+ * The selection for freshly loaded rows: {@link initialSelection}, except where the
+ * operator has already chosen.
+ *
+ * A field they unchecked stays unchecked, whatever its value is by now. Checking it
+ * again for them would write a correction they turned down. One they checked stays
+ * checked while it shows the same diff; a new diff starts from the default, which
+ * is what keeps a row that is offered but not pre-checked from slipping in on an
+ * older yes.
+ */
+export function carriedSelection(
+  pendings: readonly PendingWrite[],
+  choices: ReviewChoices
+): SelectionMap {
+  const selection = initialSelection(pendings)
+  for (const pending of pendings) {
+    const fields = selection.get(pending.trackId)
+    for (const [field, choice] of choices.get(pending.trackId) ?? []) {
+      if (!choice.checked) fields?.delete(field)
+      else if (fieldChanged(pending, field) && choice.reviewed === reviewedDiff(pending, field)) {
+        fields?.add(field)
+      }
+    }
+  }
+  return selection
+}
+
 /**
  * Whether a row would overwrite an album gain the file already carries with a
  * measured one that differs by more than

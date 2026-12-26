@@ -10,19 +10,21 @@ import type {
 } from '@shared/tagWriteback'
 import {
   buildSelections,
+  carriedSelection,
   changedFields,
   filterByProvenance,
-  initialSelection,
   isAgentRow,
   overallState,
   partialAlbumsAfterApply,
+  rememberChoices,
   selectionSummary,
   splitAlbums,
   stageNotice,
   type CheckState,
-  type SplitAlbum,
   type ProvenanceFilter,
-  type SelectionMap
+  type ReviewChoices,
+  type SelectionMap,
+  type SplitAlbum
 } from '../panels/tools/tagWritebackModel'
 
 /**
@@ -66,6 +68,19 @@ export function createTagWritebackState(deps: TagWritebackDeps) {
   const staging = ref(false)
   /** Albums the last flush left with mixed album gains (W25-6, R21). */
   const partialAlbums = ref<SplitAlbum[]>([])
+
+  /**
+   * What was checked and what was not, kept while the tool is closed and across
+   * every reload. The rows are replaced each time, and a field the operator turned
+   * down must not come back checked. Not reactive: nothing draws it.
+   */
+  const choices: ReviewChoices = new Map()
+
+  /** Swaps in freshly loaded rows, with every earlier choice still standing. */
+  function showRows(pendings: PendingWrite[]): void {
+    pendingWrites.value = pendings
+    selection.value = carriedSelection(pendings, choices)
+  }
 
   // A review opened while an earlier one is still resolving must not have its
   // slower predecessor land on top of it — each carries its own sequence.
@@ -115,13 +130,12 @@ export function createTagWritebackState(deps: TagWritebackDeps) {
     report.value = null
     progress.value = null
     partialAlbums.value = []
-    pendingWrites.value = []
-    selection.value = new Map()
+    rememberChoices(choices, pendingWrites.value, selection.value)
+    showRows([])
     try {
       const pendings = await bridge.pending()
       if (seq !== reviewSeq) return
-      pendingWrites.value = pendings
-      selection.value = initialSelection(pendings)
+      showRows(pendings)
       status.value = 'reviewing'
     } catch (error) {
       if (seq !== reviewSeq) return
@@ -195,7 +209,9 @@ export function createTagWritebackState(deps: TagWritebackDeps) {
     // R21: the partial-album summary is judged against the batch as sent, so
     // hold it before the reload below replaces the rows and the selection.
     const sentWrites = pendingWrites.value
-    const sentSelection = selection.value
+    const sentSelection = new Map(
+      [...selection.value].map(([trackId, fields]) => [trackId, new Set(fields)])
+    )
     partialAlbums.value = []
     status.value = 'applying'
     report.value = null
@@ -214,8 +230,8 @@ export function createTagWritebackState(deps: TagWritebackDeps) {
       // clear the "modified" marks this flush resolved.
       markChanged()
       const remaining = await bridge.pending()
-      pendingWrites.value = remaining
-      selection.value = initialSelection(remaining)
+      rememberChoices(choices, pendingWrites.value, selection.value)
+      showRows(remaining)
     } catch (error) {
       status.value = 'error'
       errorMessage.value =
@@ -247,8 +263,8 @@ export function createTagWritebackState(deps: TagWritebackDeps) {
   function reset(): void {
     status.value = 'idle'
     errorMessage.value = null
-    pendingWrites.value = []
-    selection.value = new Map()
+    choices.clear()
+    showRows([])
     progress.value = null
     report.value = null
     provenanceFilter.value = 'all'

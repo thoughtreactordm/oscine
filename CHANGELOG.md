@@ -62,6 +62,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Tag write-back**: Correcting the artist or album artist of a file that lists several changes the first and keeps the others. The review shows all of them, and the full date when a year replaces one.
 - **Tag write-back**: Only values you reviewed are written. A track whose tags or corrections changed after the review was drawn is skipped, marked, and shown again with its current values.
 - **Tag write-back**: A correction you change while its file is being written is kept instead of being cleared with the one that was written.
+- **Tag write-back**: Corrections you uncheck stay unchecked when the review reloads, after a write, or when you leave the tool and come back. Before, they were checked again and the next write included them.
 
 ## [1.2.2] - 2026-12-21
 
