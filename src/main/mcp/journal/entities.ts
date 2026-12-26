@@ -78,6 +78,11 @@ export interface JournalEntity {
   /** The capability an agent needs to change (or revert) this kind (D36.7). */
   capability: AgentCapability
   read(entityId: number, field: string): JournalValue
+  /**
+   * Whether the entity is still there to restore. Only for a kind whose `read`
+   * cannot tell: a track that is gone reads as one with nothing staged on it.
+   */
+  exists?(entityId: number): boolean
   /** Resolves with the write that puts `value` back, ready to run. */
   restore(entityId: number, field: string, value: JournalValue): Promise<() => void>
 }
@@ -162,6 +167,7 @@ export function createJournalEntities(deps: JournalEntityDeps): JournalEntities 
     entries: db.prepare(
       'SELECT id, track_id AS trackId FROM playlist_entries WHERE playlist_id = ? ORDER BY position ASC, id ASC'
     ),
+    track: db.prepare('SELECT 1 FROM tracks WHERE id = ?'),
     tagOverride: db.prepare(
       'SELECT value FROM track_tag_overrides WHERE track_id = ? AND field = ?'
     ),
@@ -314,8 +320,11 @@ export function createJournalEntities(deps: JournalEntityDeps): JournalEntities 
     })
   }
 
+  const trackExists = (trackId: number): boolean => statements.track.get(trackId) !== undefined
+
   const override: JournalEntity = {
     kind: 'override',
+    exists: trackExists,
     capability: 'stage',
     read(trackId, field) {
       const row = overrideReads.get(overrideField(field))!.get(trackId) as
@@ -339,6 +348,7 @@ export function createJournalEntities(deps: JournalEntityDeps): JournalEntities 
 
   const tagOverride: JournalEntity = {
     kind: 'tagOverride',
+    exists: trackExists,
     capability: 'stage',
     read(trackId, field) {
       const row = statements.tagOverride.get(trackId, tagOverrideKey(field)) as
@@ -369,6 +379,7 @@ export function createJournalEntities(deps: JournalEntityDeps): JournalEntities 
 
   const tags: JournalEntity = {
     kind: 'tags',
+    exists: trackExists,
     capability: 'organize',
     read(trackId, field) {
       if (field !== 'labels') throw new JournalFieldError(`"${field}" is not a tags field.`)

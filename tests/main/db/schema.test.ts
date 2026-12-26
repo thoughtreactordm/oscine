@@ -88,7 +88,8 @@ describe('openDatabase', () => {
         'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
-        'scrobble-accounts'
+        'scrobble-accounts',
+        'lost-tracks'
       ])
       expect(db.pragma('user_version', { simple: true })).toBe(HEAD)
     } finally {
@@ -155,7 +156,8 @@ describe('openDatabase', () => {
         'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
-        'scrobble-accounts'
+        'scrobble-accounts',
+        'lost-tracks'
       ])
       expect(db.prepare('SELECT id FROM tracks').get()).toEqual({ id: seeded.trackId })
     } finally {
@@ -211,7 +213,8 @@ describe('openDatabase', () => {
         'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
-        'scrobble-accounts'
+        'scrobble-accounts',
+        'lost-tracks'
       ])
       expect(
         db.prepare("SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH 'hemian'").get()
@@ -832,7 +835,8 @@ describe('migration 023 rip sessions', () => {
         'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
-        'scrobble-accounts'
+        'scrobble-accounts',
+        'lost-tracks'
       ])
       expect(db.prepare('SELECT id FROM tracks').get()).toEqual({ id: seeded.trackId })
     } finally {
@@ -867,7 +871,8 @@ describe('migration 025 track_overrides.album_artist_name (W16-14)', () => {
         'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
-        'scrobble-accounts'
+        'scrobble-accounts',
+        'lost-tracks'
       ])
       expect(
         db
@@ -905,7 +910,8 @@ describe('migration 026 track_tag_overrides (W16-15)', () => {
         'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
-        'scrobble-accounts'
+        'scrobble-accounts',
+        'lost-tracks'
       ])
       expect(db.prepare('SELECT count(*) AS n FROM track_tag_overrides').get()).toEqual({ n: 0 })
       expect(
@@ -953,7 +959,8 @@ describe('migration 027 album year order', () => {
         'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
-        'scrobble-accounts'
+        'scrobble-accounts',
+        'lost-tracks'
       ])
       expect(db.prepare('SELECT title, year FROM albums').all()).toEqual([
         { title: 'Kind of Blue', year: 1959 }
@@ -1000,7 +1007,8 @@ describe('migration 028 track scan facts', () => {
         'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
-        'scrobble-accounts'
+        'scrobble-accounts',
+        'lost-tracks'
       ])
       expect(db.prepare('SELECT tag_album_artist, tag_year FROM tracks').all()).toEqual([
         { tag_album_artist: null, tag_year: null }
@@ -1058,7 +1066,8 @@ describe('migration 031 smart playlists (W24-9)', () => {
         'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
-        'scrobble-accounts'
+        'scrobble-accounts',
+        'lost-tracks'
       ])
       expect(
         db
@@ -1125,7 +1134,8 @@ describe('migration 032 forced ReplayGain jobs (W25-7)', () => {
         'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
-        'scrobble-accounts'
+        'scrobble-accounts',
+        'lost-tracks'
       ])
       expect(db.prepare('SELECT state, forced FROM replaygain_jobs').get()).toEqual({
         state: 'paused',
@@ -1151,7 +1161,8 @@ describe('migration 033 root mounts', () => {
         'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
-        'scrobble-accounts'
+        'scrobble-accounts',
+        'lost-tracks'
       ])
       expect(db.prepare('SELECT id FROM tracks').get()).toEqual({ id: seeded.trackId })
       expect(db.prepare('SELECT mounts_known AS known FROM roots').get()).toEqual({ known: 0 })

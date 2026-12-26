@@ -124,6 +124,7 @@ function survivingOverridePatch(
 }
 import type { RelatedQueries, RelatedSeed } from './related'
 import { fileStem, type AudioFile } from './walk'
+import { LostTracks } from './lostTracks'
 
 /**
  * Every SQL statement the library layer issues. `./playlists` owns the
@@ -644,8 +645,6 @@ function prepareStatements(db: Database.Database) {
       FROM tracks
       WHERE root_id = ?
     `),
-    deleteTrack: db.prepare('DELETE FROM tracks WHERE root_id = ? AND rel_path = ?'),
-
     // Removing a root removes its tracks by cascade, and their history and
     // playlist entries by cascade from those. What no cascade reaches is the
     // two shared dimension tables: `albums` and `artists` are keyed by name
@@ -717,7 +716,7 @@ function prepareStatements(db: Database.Database) {
     `),
     clearIdentity: db.prepare('UPDATE artists SET mbid = NULL, mbid_source = NULL WHERE id = ?'),
     findTrackAlbum: db.prepare(
-      'SELECT album_id AS albumId FROM tracks WHERE root_id = ? AND rel_path = ?'
+      'SELECT id, album_id AS albumId FROM tracks WHERE root_id = ? AND rel_path = ?'
     ),
 
     findArtist: db.prepare('SELECT id FROM artists WHERE name = ?'),
@@ -779,6 +778,10 @@ function prepareStatements(db: Database.Database) {
       SELECT DISTINCT awo.image_hash AS artworkHash
       FROM artwork_overrides awo
       WHERE awo.image_hash IS NOT NULL
+      UNION
+      SELECT DISTINCT lt.image_hash AS artworkHash
+      FROM lost_tracks lt
+      WHERE lt.image_hash IS NOT NULL
     `),
     listAlbumsUnderDirectory: db.prepare(`
       SELECT DISTINCT t.album_id AS albumId
@@ -854,7 +857,8 @@ function prepareStatements(db: Database.Database) {
     // rest of the scan hot loop — one indexed probe per row that returns nothing
     // for the overwhelming majority of tracks that carry no override.
     findOverrideRow: db.prepare(
-      `SELECT title, artist_name, album_artist_name, album_title, track_no, disc_no, genre, year
+      `SELECT title, artist_name, album_artist_name, album_title, track_no, disc_no, genre, year,
+              updated_at
        FROM track_overrides WHERE track_id = ?`
     ),
     deleteEmptyOverride: db.prepare(
@@ -891,7 +895,9 @@ function prepareStatements(db: Database.Database) {
     // The refcount source for the originals-store GC: the hashes a live override
     // still names. A clear row (NULL hash) references nothing.
     listReferencedOverrideImageHashes: db.prepare(
-      'SELECT DISTINCT image_hash AS imageHash FROM artwork_overrides WHERE image_hash IS NOT NULL'
+      `SELECT image_hash AS imageHash FROM artwork_overrides WHERE image_hash IS NOT NULL
+       UNION
+       SELECT image_hash FROM lost_tracks WHERE image_hash IS NOT NULL`
     ),
 
     resolveTrack: db.prepare(`
@@ -1221,6 +1227,7 @@ function idsOf(rows: unknown[]): number[] {
 
 export class LibraryStore {
   private readonly statements: ReturnType<typeof prepareStatements>
+  private readonly lost: LostTracks
 
   /**
    * Memoised id lookups, valid for the life of the process.
@@ -1234,6 +1241,7 @@ export class LibraryStore {
 
   constructor(private readonly db: Database.Database) {
     this.statements = prepareStatements(db)
+    this.lost = new LostTracks(db)
   }
 
   listRoots(): RootRow[] {
@@ -1405,26 +1413,40 @@ export class LibraryStore {
   }
 
   /**
-   * Deletes a set of vanished logical files atomically.
+   * Deletes a set of vanished logical files atomically, which ends a scan.
    *
    * The schema's track-delete triggers remove the corresponding FTS rows in
    * this same transaction, so a watcher deletion cannot leave stale search
    * results behind.
+   *
+   * What the operator attached to them is set aside, and whatever belongs to a
+   * file that has turned up is handed to it, so this is called when nothing
+   * vanished too. See {@link LostTracks}. `since` is when the scan began.
    */
-  deleteTracks(rootId: number, relPaths: readonly string[]): Set<number> {
+  deleteTracks(
+    rootId: number,
+    relPaths: readonly string[],
+    since: number = Date.now()
+  ): Set<number> {
     const albumIds = new Set<number>()
-    if (relPaths.length === 0) return albumIds
-
-    this.db.transaction((paths: readonly string[]) => {
-      for (const relPath of paths) {
-        const previous = this.statements.findTrackAlbum.get(rootId, relPath) as
-          { albumId: number | null } | undefined
-        if (previous?.albumId !== null && previous?.albumId !== undefined) {
-          albumIds.add(previous.albumId)
-        }
-        this.statements.deleteTrack.run(rootId, relPath)
+    const noteAlbum = (albumId: number | null): void => {
+      if (albumId !== null) albumIds.add(albumId)
+    }
+    this.writeWithIds(() => {
+      const gone: number[] = []
+      for (const relPath of relPaths) {
+        const track = this.statements.findTrackAlbum.get(rootId, relPath) as
+          { id: number; albumId: number | null } | undefined
+        if (track === undefined) continue
+        gone.push(track.id)
+        noteAlbum(track.albumId)
       }
-    })(relPaths)
+      for (const trackId of this.lost.settle(gone, since)) {
+        noteAlbum(this.trackAlbumId(trackId))
+        this.materialiseOverride(trackId)
+        noteAlbum(this.trackAlbumId(trackId))
+      }
+    })
     return albumIds
   }
 
@@ -1587,8 +1609,22 @@ export class LibraryStore {
     for (const column of redundant) this.clearOverrideColumn(trackId, column, now)
     if (redundant.size > 0) this.statements.deleteEmptyOverride.run(trackId)
 
-    const survivors = survivingOverridePatch(override, redundant)
-    if (survivors !== null) this.applyOverride(trackId, survivors, now)
+    this.materialiseOverride(trackId, redundant)
+  }
+
+  /**
+   * Stamps a track's standing corrections onto its display row again. They keep
+   * the time they were made, being the same corrections and not new ones.
+   */
+  private materialiseOverride(
+    trackId: number,
+    except: ReadonlySet<OverrideColumn> = new Set()
+  ): void {
+    const override = this.statements.findOverrideRow.get(trackId) as
+      (TrackOverrideRow & { updated_at: number }) | undefined
+    if (override === undefined) return
+    const patch = survivingOverridePatch(override, except)
+    if (patch !== null) this.applyOverride(trackId, patch, override.updated_at)
   }
 
   private upsertArtist(name: string): number {

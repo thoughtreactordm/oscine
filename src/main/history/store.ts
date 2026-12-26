@@ -1,5 +1,6 @@
 import type Database from 'better-sqlite3'
 import { PLAY_HISTORY_CAP, type PlayEntry } from '@shared/history'
+import { FORGET_LOST_PLAYS_SQL } from '../library/lostTracks'
 import { TRACK_JOINS, TRACK_PROJECTION, toTrack, type TrackRow } from '../library/store'
 
 /**
@@ -27,10 +28,11 @@ export class PlayHistoryStore {
     evict: Database.Statement
     read: Database.Statement<[number]>
     clear: Database.Statement
+    clearLost: Database.Statement
   }
 
   constructor(
-    db: Database.Database,
+    private readonly db: Database.Database,
     /** Overridable so a test can drive eviction without five hundred inserts. */
     private readonly cap: number = PLAY_HISTORY_CAP
   ) {
@@ -60,7 +62,8 @@ export class PlayHistoryStore {
         ORDER BY h.id DESC
         LIMIT ?
       `),
-      clear: db.prepare('DELETE FROM play_history')
+      clear: db.prepare('DELETE FROM play_history'),
+      clearLost: db.prepare(FORGET_LOST_PLAYS_SQL)
     }
   }
 
@@ -96,6 +99,9 @@ export class PlayHistoryStore {
   }
 
   clear(): void {
-    this.statements.clear.run()
+    this.db.transaction(() => {
+      this.statements.clear.run()
+      this.statements.clearLost.run()
+    })()
   }
 }

@@ -247,7 +247,7 @@ export async function scanRoot(
       relPaths,
       known: mounts.known || unseen.length === vanished.length
     })
-    const changedAlbums = store.deleteTracks(root.id, vanished)
+    const changedAlbums = store.deleteTracks(root.id, vanished, startedAtMs)
     deps.onAlbumsChanged?.(changedAlbums)
 
     const finishedAtMs = now()
@@ -400,7 +400,7 @@ export async function reconcilePaths(
     await yieldToEventLoop()
   }
 
-  const changedAlbums = store.deleteTracks(root.id, vanished)
+  const changedAlbums = store.deleteTracks(root.id, vanished, startedAtMs)
   deps.onAlbumsChanged?.(changedAlbums)
 
   const finishedAtMs = now()

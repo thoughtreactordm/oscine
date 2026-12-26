@@ -360,6 +360,24 @@ describe('agent change journal', () => {
       expect(title(tracks[1]!)).toBe('Operator')
     })
 
+    it('leaves a change open while its track is gone', async () => {
+      const cs = open()
+      await journal.record(cs, {
+        targets: [{ kind: 'override', entityId: tracks[0]!, field: 'title' }],
+        apply: () =>
+          library.overrideEdits.setOverrides({
+            trackIds: [tracks[0]!],
+            patch: { title: 'Agent' }
+          })
+      })
+      db.prepare('DELETE FROM tracks WHERE id = ?').run(tracks[0])
+
+      // It reads as a track with nothing staged, which is what it was before.
+      const result = await journal.revert(cs)
+      expect(result).toMatchObject({ restored: 0, skipped: 1 })
+      expect(db.prepare('SELECT reverted_at FROM agent_changes').pluck().get()).toBeNull()
+    })
+
     it('skips a change a later changeset overwrote', async () => {
       const first = open()
       const playlist = await playlists.create('A')

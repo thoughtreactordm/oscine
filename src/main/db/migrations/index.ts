@@ -35,6 +35,7 @@ import { rootMounts } from './033-root-mounts'
 import { entitySettingsCleanup } from './034-entity-settings-cleanup'
 import { mcpViewsLiveRows } from './035-mcp-views-live-rows'
 import { scrobbleAccounts } from './036-scrobble-accounts'
+import { lostTracks } from './037-lost-tracks'
 
 /**
  * Every migration, in order.
@@ -81,5 +82,6 @@ export const MIGRATIONS: readonly Migration[] = [
   rootMounts,
   entitySettingsCleanup,
   mcpViewsLiveRows,
-  scrobbleAccounts
+  scrobbleAccounts,
+  lostTracks
 ]

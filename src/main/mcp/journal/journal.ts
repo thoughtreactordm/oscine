@@ -339,6 +339,11 @@ export function createAgentJournal(deps: AgentJournalDeps): AgentJournal {
               skip(row, 'capability')
               continue
             }
+            if (handler.exists?.(row.entityId) === false) {
+              // Kept open: a track whose file comes back can still be reverted.
+              skip(row, 'conflict')
+              continue
+            }
             try {
               // Asked before the restore is prepared, which may read a file for it.
               const write =
