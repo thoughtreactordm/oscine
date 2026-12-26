@@ -98,6 +98,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Playlists**: Opening another playlist no longer keeps the keyboard's place from the last one, so Enter and the arrow keys start from the top.
 - **Track menus**: Choosing Remove, Add to queue, Edit metadata or any other item always acts on the track you right-clicked. If the list refreshed while the menu was open, such as a smart playlist updating, it could act on a different track.
 - **Track lists**: A triple click no longer counts as two double clicks, which added the track to a queue or playlist twice.
+- **Smart playlists**: A brief you are writing is kept when its popover closes, until you save it, and right after saving the field shows what you saved.
 
 ## [1.2.2] - 2026-12-21
 

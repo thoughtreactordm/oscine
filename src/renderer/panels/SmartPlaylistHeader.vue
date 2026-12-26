@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { briefDrafts } from '@renderer/panels/briefDrafts'
 import {
-  briefChanged,
   exclusionLabel,
   exclusionSourceLabel,
   normalizeBrief,
@@ -28,12 +28,18 @@ const playlists = usePlaylistsStore()
 const MAX_DRAWN_EXCLUSIONS = 200
 
 const open = ref(false)
-const draft = ref('')
+/** Held outside the popover, which a click anywhere else closes. */
+const draft = computed({
+  get: () => briefDrafts.text(props.playlist.id, props.playlist.brief),
+  set: (text: string) => briefDrafts.edit(props.playlist.id, text, props.playlist.brief)
+})
 const saving = ref(false)
 const exclusions = ref<PlaylistExclusion[]>([])
 const loadingExclusions = ref(false)
 
-const canSave = computed(() => !saving.value && briefChanged(draft.value, props.playlist.brief))
+const canSave = computed(
+  () => !saving.value && briefDrafts.changed(props.playlist.id, props.playlist.brief)
+)
 const drawn = computed(() => exclusions.value.slice(0, MAX_DRAWN_EXCLUSIONS))
 
 async function loadExclusions(): Promise<void> {
@@ -43,11 +49,8 @@ async function loadExclusions(): Promise<void> {
   if (rows !== null) exclusions.value = rows
 }
 
-// Opening starts from what is stored; an agent may have changed it since.
 watch(open, (isOpen) => {
-  if (!isOpen) return
-  draft.value = props.playlist.brief ?? ''
-  void loadExclusions()
+  if (isOpen) void loadExclusions()
 })
 
 // A removal, a Clear or an agent's write while the popover is open.
@@ -60,10 +63,12 @@ watch(
 
 async function saveBrief(): Promise<void> {
   if (!canSave.value) return
+  const { id } = props.playlist
+  const brief = normalizeBrief(draft.value)
   saving.value = true
-  const saved = await playlists.setBrief(props.playlist.id, normalizeBrief(draft.value))
+  const saved = await playlists.setBrief(id, brief)
   saving.value = false
-  if (saved) draft.value = props.playlist.brief ?? ''
+  if (saved) briefDrafts.saved(id, brief)
 }
 
 function letBackIn(trackId: number): void {
