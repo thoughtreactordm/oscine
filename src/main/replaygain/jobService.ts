@@ -79,6 +79,7 @@ export class ReplayGainJobService {
 
   async start(request: ReplayGainStartRequest = {}): Promise<ReplayGainJobProgress> {
     this.assertComputeAllowed()
+    await this.assertIdle()
     const replaced = this.store.latestProgress()
     const progress = this.store.createJob(request)
     // A paused job that this one retires will never reach its own end.
@@ -118,6 +119,7 @@ export class ReplayGainJobService {
 
   async resume(jobId: number): Promise<ReplayGainJobProgress> {
     this.assertComputeAllowed()
+    await this.assertIdle()
     const state = this.store.state(jobId)
     if (state !== 'paused' && state !== 'cancelled') {
       throw new OscineError('conflict', 'Only a paused or canceled ReplayGain job can resume.')
@@ -155,10 +157,21 @@ export class ReplayGainJobService {
     }
   }
 
-  private launch(jobId: number): void {
-    if (this.running) {
+  /**
+   * Asked before a job is written down, so a refusal cannot leave one behind
+   * that says it is running and never will.
+   *
+   * A finished job's row is closed a moment before its analyzers are, and a
+   * start in that moment is a fair one. It waits for them.
+   */
+  private async assertIdle(): Promise<void> {
+    if (this.running && !this.store.hasActiveJob()) await this.running.catch(() => undefined)
+    if (this.running || this.closing) {
       throw new OscineError('conflict', 'A ReplayGain job is already running.')
     }
+  }
+
+  private launch(jobId: number): void {
     const abort = new AbortController()
     this.abort = abort
     const run = this.run(jobId, abort.signal).finally(() => {

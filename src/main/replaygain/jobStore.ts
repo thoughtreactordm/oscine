@@ -136,6 +136,14 @@ export class ReplayGainJobStore {
     return this.progress(id)
   }
 
+  hasActiveJob(): boolean {
+    return (
+      this.db
+        .prepare("SELECT 1 FROM replaygain_jobs WHERE state IN ('running', 'cancelling') LIMIT 1")
+        .get() !== undefined
+    )
+  }
+
   latestProgress(): ReplayGainJobProgress | null {
     const row = this.db
       .prepare(`${PROGRESS_SQL} GROUP BY j.id ORDER BY j.id DESC LIMIT 1`)

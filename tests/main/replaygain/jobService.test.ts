@@ -285,6 +285,26 @@ describe('ReplayGainJobService', () => {
     expect(rows[1].albumPeak).toBe(0.95)
   })
 
+  it('starts the next job when asked while the last one is still putting its tools away', async () => {
+    const first = addTrack('first.flac')
+    let closeTools!: () => void
+    const toolsClosed = new Promise<void>((resolve) => {
+      closeTools = resolve
+    })
+    const job = service(() => ({ analyze: async () => result(), close: () => toolsClosed }))
+    await job.start()
+    await waitFor(job, (state) => state?.state === 'completed')
+
+    const again = job.start({ trackIds: [first], force: true })
+    setTimeout(closeTools, 10)
+    const started = await again
+    const done = await waitFor(
+      job,
+      (state) => state?.jobId === started.jobId && state.state === 'completed'
+    )
+    expect(done.completed).toBe(1)
+  })
+
   describe('an album measured by a job that did not run to its end', () => {
     /** Album `a`+`b`, plus a track that never finishes and keeps the job alive. */
     function seed(): { albumId: number; other: number } {
