@@ -55,6 +55,21 @@ export function createArtistIdentityState(artists: ArtistIdentityBridge) {
    */
   let issued = 0
 
+  /** Supersedes whatever is out. Its reply is dropped, so its spinner stops here. */
+  function issue(): number {
+    searching.value = false
+    return ++issued
+  }
+
+  /**
+   * The artist the picker may act on. Until a track change has been answered the
+   * resolution on screen is still the previous artist's, and a picker opened on it
+   * would bring that artist back and take the correction for the wrong one.
+   */
+  function subject(): number | null {
+    return loading.value ? null : (resolution.value?.artistId ?? null)
+  }
+
   /** True once there is an accepted MusicBrainz identity to show. */
   const resolved = computed(() => resolution.value?.status === 'resolved')
 
@@ -62,7 +77,7 @@ export function createArtistIdentityState(artists: ArtistIdentityBridge) {
   const corrected = computed(() => resolution.value?.source === 'manual')
 
   async function load(trackId: number | null): Promise<void> {
-    const request = ++issued
+    const request = issue()
 
     if (trackId === null) {
       resolution.value = null
@@ -110,12 +125,12 @@ export function createArtistIdentityState(artists: ArtistIdentityBridge) {
    * runs, so the picker opens populated and then fills in.
    */
   async function openPicker(): Promise<void> {
-    const artistId = resolution.value?.artistId
-    if (artistId === undefined) return
+    const artistId = subject()
+    if (artistId === null) return
 
     pickerOpen.value = true
+    const request = issue()
     searching.value = true
-    const request = issued
     try {
       const next = await artists.searchCandidates(artistId)
       if (request !== issued) return
@@ -139,10 +154,10 @@ export function createArtistIdentityState(artists: ArtistIdentityBridge) {
    * here means the choice was not stored and closing would look like it was.
    */
   async function choose(mbid: string | null): Promise<void> {
-    const artistId = resolution.value?.artistId
-    if (artistId === undefined) return
+    const artistId = subject()
+    if (artistId === null) return
 
-    const request = issued
+    const request = issue()
     try {
       const next = await artists.setMbid(artistId, mbid)
       if (request !== issued) return
@@ -155,10 +170,10 @@ export function createArtistIdentityState(artists: ArtistIdentityBridge) {
 
   /** Drops the correction and lets the matcher decide again. */
   async function matchAutomatically(): Promise<void> {
-    const artistId = resolution.value?.artistId
-    if (artistId === undefined) return
+    const artistId = subject()
+    if (artistId === null) return
 
-    const request = issued
+    const request = issue()
     searching.value = true
     try {
       const next = await artists.clearMbid(artistId)
