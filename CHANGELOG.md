@@ -56,6 +56,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Covers**: A cover you chose but have not written to its file keeps its picture after a rescan instead of turning blank, and one chosen during a rescan is not dropped.
 - **Covers in tag write-back**: A chosen cover that matches the album's picture, but is not in the file yet, is now offered and written. Before, it was dropped without being saved to the file.
 - **Covers in tag write-back**: Writing a new cover to an M4A file that holds several pictures replaces only the first one.
+- **Tag write-back**: A crash or a quit while tags are being written can no longer make a song disappear. A song that an earlier version left hidden this way is put back at the next scan, and a failed write that could not be undone now tells you where the original is.
 
 ## [1.2.2] - 2026-12-21
 

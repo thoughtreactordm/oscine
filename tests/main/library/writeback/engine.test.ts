@@ -1,5 +1,13 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  linkSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -119,6 +127,68 @@ describe('writeTags — atomic mechanics (injected seams)', () => {
     expect(outcome).toEqual({ ok: true, codec: 'flac', path })
     expect(readFileSync(path, 'utf8')).toBe('WRITTEN')
     expect(readdirSync(dir)).toEqual(['song.flac'])
+  })
+
+  it('never leaves the song’s path empty, with or without hard links', async () => {
+    for (const links of [true, false]) {
+      const path = join(dir, 'song.flac')
+      writeFileSync(path, 'ORIGINAL')
+      const seen: string[] = []
+
+      const outcome = await writeTags(path, A_TAGS, {
+        applyTags: stamp('WRITTEN'),
+        read: async () => matchingRead({ title: 'Something Else' }),
+        link: async (existing, name) => {
+          if (!links) throw Object.assign(new Error('no links here'), { code: 'EPERM' })
+          linkSync(existing, name)
+        },
+        rename: async (from, to) => {
+          // Both the swap and the rollback replace a file that is still there.
+          seen.push(readFileSync(path, 'utf8'))
+          renameSync(from, to)
+        }
+      })
+
+      expect(outcome).toMatchObject({ ok: false, code: 'verify-failed' })
+      expect(seen).toEqual(['ORIGINAL', 'WRITTEN'])
+      expect(readFileSync(path, 'utf8')).toBe('ORIGINAL')
+      expect(readdirSync(dir)).toEqual(['song.flac'])
+    }
+  })
+
+  it('keeps the original in place, and nothing else, when the swap fails', async () => {
+    const path = join(dir, 'song.flac')
+    writeFileSync(path, 'ORIGINAL')
+    const outcome = await writeTags(path, A_TAGS, {
+      applyTags: stamp('WRITTEN'),
+      read: async () => matchingRead(),
+      rename: async () => {
+        throw new Error('file is open elsewhere')
+      }
+    })
+    expect(outcome).toMatchObject({ ok: false, code: 'write-failed' })
+    expect(readFileSync(path, 'utf8')).toBe('ORIGINAL')
+    expect(readdirSync(dir)).toEqual(['song.flac'])
+  })
+
+  it('says so, and names the original, when a rollback fails', async () => {
+    const path = join(dir, 'song.flac')
+    writeFileSync(path, 'ORIGINAL')
+    let moves = 0
+    const outcome = await writeTags(path, A_TAGS, {
+      applyTags: stamp('BAD'),
+      read: async () => matchingRead({ title: 'Something Else' }),
+      rename: async (from, to) => {
+        moves += 1
+        if (moves > 1) throw new Error('disk went read-only')
+        renameSync(from, to)
+      }
+    })
+    expect(outcome).toMatchObject({ ok: false, code: 'not-restored' })
+    const { backup, reason } = outcome as { backup: string; reason: string }
+    expect(reason).toContain('disk went read-only')
+    expect(reason).toContain(backup)
+    expect(readFileSync(backup, 'utf8')).toBe('ORIGINAL')
   })
 
   it('refuses an out-of-set format without touching the file', async () => {

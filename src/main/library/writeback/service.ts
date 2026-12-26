@@ -1,3 +1,4 @@
+import { basename } from 'node:path'
 import type Database from 'better-sqlite3'
 import { OscineError } from '@shared/errors'
 import {
@@ -364,6 +365,11 @@ export class TagWritebackService {
     if (outcome.ok) return { trackId, status: 'written' }
 
     console.warn(`[writeback] track ${trackId} failed (${outcome.code}): ${outcome.reason}`)
-    return { trackId, status: 'failed', code: outcome.code }
+    return {
+      trackId,
+      status: 'failed',
+      code: outcome.code,
+      ...(outcome.backup === undefined ? {} : { keptAs: basename(outcome.backup) })
+    }
   }
 }

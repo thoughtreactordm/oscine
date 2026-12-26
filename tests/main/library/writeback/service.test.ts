@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type {
   FieldDiff,
@@ -236,6 +237,36 @@ describe('TagWritebackService.apply — selection', () => {
 })
 
 describe('TagWritebackService.apply — outcomes never leak a path', () => {
+  it('names the hidden original beside the song when a rollback failed, without its folder', async () => {
+    const { source } = differFrom(new Map([[1, makePending(1, { title: changed('a', 'b') })]]))
+    const { write } = recordingWrite((path) => ({
+      ok: false,
+      code: 'not-restored',
+      reason: 'kept elsewhere',
+      path,
+      backup: join('/home/op/Music', '.song.oscine-wb-bak-0123456789ab.flac')
+    }))
+    const retired: number[] = []
+    const service = new TagWritebackService({
+      differ: source,
+      resolvePath: resolveSimple,
+      write,
+      retire: (trackId) => void retired.push(trackId)
+    })
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const report = await service.apply([{ trackId: 1, fields: ['title'] }], noProgress)
+    warn.mockRestore()
+
+    expect(report.outcomes[0]).toEqual({
+      trackId: 1,
+      status: 'failed',
+      code: 'not-restored',
+      keptAs: '.song.oscine-wb-bak-0123456789ab.flac'
+    })
+    expect(retired).toEqual([])
+  })
+
   it('maps an engine failure to a bare { trackId, status, code }', async () => {
     const pending = makePending(1, { title: changed('a', 'b') })
     const { source } = differFrom(new Map([[1, pending]]))

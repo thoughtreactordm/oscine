@@ -19,6 +19,7 @@ import {
   formatArtwork,
   initialSelection,
   isMixedAlbumOverwrite,
+  notRestoredFiles,
   overallState,
   partialAlbumsAfterApply,
   splitAlbums,
@@ -484,5 +485,17 @@ describe('ReplayGain review (W25-6)', () => {
     it('omits the album clause for singles only', () => {
       expect(stageNotice({ stagedTracks: 1, stagedAlbums: 0, skipped: [] })).toBe('Staged 1 track')
     })
+  })
+})
+
+describe('notRestoredFiles', () => {
+  it('names each hidden original a flush could not put back', () => {
+    expect(
+      notRestoredFiles([
+        { trackId: 1, status: 'written' },
+        { trackId: 2, status: 'failed', code: 'write-failed' },
+        { trackId: 3, status: 'failed', code: 'not-restored', keptAs: '.song.bak.flac' }
+      ])
+    ).toEqual(['.song.bak.flac'])
   })
 })

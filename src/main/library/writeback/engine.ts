@@ -1,6 +1,6 @@
-import { randomBytes } from 'node:crypto'
-import { copyFile, open, rename, unlink } from 'node:fs/promises'
-import { basename, dirname, extname, join } from 'node:path'
+import type { Stats } from 'node:fs'
+import { copyFile, link, open, rename, stat, unlink, utimes } from 'node:fs/promises'
+import { dirname, extname } from 'node:path'
 import { File as TagFile } from 'node-taglib-sharp'
 import { splitGenres } from '@shared/genre'
 import type { TagFieldKey } from '@shared/tagFields'
@@ -21,6 +21,7 @@ import {
   verifyTagFields,
   type TagFieldReader
 } from './genericFields'
+import { exists, hiddenSibling } from './siblings'
 import {
   applyWritableTags,
   resolveCodecWriter,
@@ -44,10 +45,12 @@ import {
  *   2. Apply the tags to the *copy* — the container library rewrites the tag
  *      region of the temp, never the original, and never a byte of audio.
  *   3. `fsync` the temp so its bytes are on disk before it becomes the original.
- *   4. Move the original aside to a backup sibling, then atomic-`rename` the temp
- *      into its place. The backup is a same-directory rename — metadata moves, so
- *      a large FLAC is never copied a second time — and the untouched original
- *      survives there byte-identical until the verify clears or restores it.
+ *   4. Give the original a second name, a backup sibling, then atomic-`rename` the
+ *      temp over it. There is no moment without a complete file at the song's
+ *      path, so a crash or a quit in the middle cannot make the song vanish. The
+ *      backup is a hard link, which copies nothing; a filesystem without hard
+ *      links (FAT, exFAT, some network shares) pays for a full copy instead. The
+ *      untouched original survives there until the verify clears or restores it.
  *   5. Re-read the file and verify the tags read back as intended. A `set` or
  *      `clear` artwork intent extends that check to the front-cover bytes,
  *      compared by hash (R6's binary payload), and every written generic field
@@ -57,12 +60,12 @@ import {
  *      drop the backup.
  *
  * The backup-and-rollback in steps 4–5 is the recoverability half of R6's
- * mitigation (**W16-4**). Any failure *before* the original is moved aside removes
- * the temp and returns the original byte-identical — the copy-then-swap shape gives
- * that for free. Once the swap has happened a failed verify is no longer a dead
- * end: the preserved backup is rolled back over the bad write, so a *post*-rename
- * failure is recoverable too. This engine reports a per-file outcome and never
- * throws for a per-file problem, so one file's failure cannot abort a batch.
+ * mitigation (**W16-4**). Any failure *before* the swap removes the temp and
+ * leaves the original byte-identical — the copy-then-swap shape gives that for
+ * free. Once the swap has happened a failed verify is no longer a dead end: the
+ * preserved backup is rolled back over the bad write, so a *post*-rename failure is
+ * recoverable too. This engine reports a per-file outcome and never throws for a
+ * per-file problem, so one file's failure cannot abort a batch.
  *
  * Cross-platform throughout: paths go through `node:path`, the temp sibling keeps
  * the original extension so the container is detected the same way, and the one
@@ -85,6 +88,8 @@ export type WriteOutcome =
       readonly code: WriteFailureCode
       readonly reason: string
       readonly path: string
+      /** With `not-restored`: where the untouched original is. */
+      readonly backup?: string
     }
 
 /**
@@ -98,14 +103,17 @@ export type WriteOutcome =
  * `set` or `clear` — an `unchanged` flush must not pay to decode covers.
  * `readFields` is the generic half (W16-17, default: the taglib {@link readTagFields}
  * — the same accessor the write went through) and is only consulted when the
- * write carries generic fields. All four are injected so the atomic mechanics
- * can run without a real audio file or a native tag library.
+ * write carries generic fields. `link` and `rename` are the two filesystem steps
+ * whose failure has a path of its own. All are injected so the atomic mechanics
+ * can run without a real audio file, a native tag library or a second filesystem.
  */
 export interface WriteEngineDeps {
   readonly applyTags?: (tempPath: string, desired: WritableTags) => void
   readonly read?: MetadataReader
   readonly readArtwork?: EmbeddedArtworkReader
   readonly readFields?: TagFieldReader
+  readonly link?: (existing: string, name: string) => Promise<void>
+  readonly rename?: (from: string, to: string) => Promise<void>
 }
 
 /** The default container write: open the temp copy, set the fields, save, close. */
@@ -120,23 +128,26 @@ function applyViaTaglib(tempPath: string, desired: WritableTags): void {
 }
 
 /**
- * A hidden temp/backup sibling of `absPath`, keeping its extension.
+ * Keeps the original under a second name without ever taking it off its own.
  *
- * Same directory so the rename is same-filesystem and atomic; a random suffix so
- * two concurrent flushes of one file cannot collide on the name; the original
- * extension retained so the container library detects the format from the temp
- * exactly as it would from the original. `role` distinguishes the staging copy
- * (`tmp`) from the original-preserving backup (`bak`); both carry the shared
- * `oscine-wb-` infix so a crash-orphaned sibling is recognisable and the
- * atomicity tests can assert none was left behind.
+ * A hard link where the filesystem has them; a full copy, times and all, where it
+ * does not.
  */
-function hiddenSibling(absPath: string, role: 'tmp' | 'bak'): string {
-  const ext = extname(absPath)
-  const base = basename(absPath, ext)
-  return join(
-    dirname(absPath),
-    `.${base}.oscine-wb-${role}-${randomBytes(6).toString('hex')}${ext}`
-  )
+async function keepOriginal(
+  target: string,
+  backup: string,
+  original: Stats,
+  makeLink: (existing: string, name: string) => Promise<void>
+): Promise<void> {
+  try {
+    await makeLink(target, backup)
+    return
+  } catch {
+    // No hard links here, whatever errno this filesystem says it with.
+  }
+  await copyFile(target, backup)
+  await fsyncPath(backup)
+  await utimes(backup, original.atime, original.mtime)
 }
 
 /** `fsync` a path's data to disk, then close the handle. */
@@ -178,20 +189,25 @@ async function safeUnlink(path: string): Promise<void> {
 /**
  * Roll the preserved original back over a failed write, byte-identical.
  *
- * `backup` holds the original file moved aside before the swap; renaming it over
- * `absPath` atomically replaces the bad write with the untouched original, then a
- * best-effort directory `fsync` makes that restoration durable. A failure here is
- * the one case the engine cannot paper over — it leaves the backup on disk under
- * its recognisable name rather than deleting the only good copy, and the caller
- * still reports the file failed.
+ * `backup` is the original file under its second name; renaming it over `target`
+ * atomically replaces the bad write with it, then a best-effort directory `fsync`
+ * makes that restoration durable. Returns `null` once it is back. A failure here is
+ * the one case the engine cannot paper over: it leaves the backup on disk rather
+ * than deleting the only good copy, and returns why, so the caller can say that the
+ * original was not put back and where it is.
  */
-async function rollback(backup: string, absPath: string): Promise<void> {
+async function rollback(
+  backup: string,
+  target: string,
+  move: (from: string, to: string) => Promise<void>
+): Promise<string | null> {
   try {
-    await rename(backup, absPath)
-    await bestEffortDirSync(dirname(absPath))
-  } catch {
-    // Restore failed; the original survives at `backup` for manual recovery.
+    await move(backup, target)
+  } catch (error) {
+    return message(error)
   }
+  await bestEffortDirSync(dirname(target))
+  return null
 }
 
 /** A string tag trimmed to the reader's rule: whitespace-only reads back as absent. */
@@ -291,7 +307,8 @@ function message(error: unknown): string {
  * a format outside the v1 codec set before touching the file. Whether the write
  * fails before the swap or fails verify after it, the file is left byte-identical
  * to its pre-flush state — the pre-swap failures never touch it, the post-swap
- * ones roll the preserved backup back over it.
+ * ones roll the preserved backup back over it. The one exception has its own code:
+ * `not-restored` is a rollback that failed, and names where the original is.
  */
 export async function writeTags(
   absPath: string,
@@ -326,38 +343,48 @@ export async function writeTags(
   const read = deps.read ?? readTrackTags
   const readArtwork = deps.readArtwork ?? readEmbeddedArtwork
   const readFields = deps.readFields ?? readTagFields
-  const temp = hiddenSibling(absPath, 'tmp')
-  const backup = hiddenSibling(absPath, 'bak')
+  const makeLink = deps.link ?? link
+  const move = deps.rename ?? rename
+
+  const fail = (code: WriteFailureCode, reason: string): WriteOutcome => ({
+    ok: false,
+    code,
+    reason,
+    path: absPath
+  })
+
+  const target = absPath
+  let original: Stats
+  try {
+    original = await stat(target)
+  } catch (error) {
+    return fail('write-failed', message(error))
+  }
+  const temp = hiddenSibling(target, 'tmp')
+  const backup = hiddenSibling(target, 'bak')
 
   // Stage the write on a temp copy. Any failure here leaves the original intact.
   try {
-    await copyFile(absPath, temp)
+    await copyFile(target, temp)
     apply(temp, desired)
     await fsyncPath(temp)
   } catch (error) {
     await safeUnlink(temp)
-    return { ok: false, code: 'write-failed', reason: message(error), path: absPath }
+    return fail('write-failed', message(error))
   }
 
-  // Move the original aside so a bad write stays recoverable, then swap the staged
-  // copy into its place. Both are same-directory renames — metadata moves, never a
-  // second full copy — so a large FLAC is not doubled on disk. A failure moving the
-  // original aside leaves it exactly where it was.
+  // Keep the original under a second name, then swap the staged copy in over it.
+  // The song's path holds a whole file throughout, so a failure at either step has
+  // nothing to put back.
   try {
-    await rename(absPath, backup)
+    await keepOriginal(target, backup, original, makeLink)
+    await move(temp, target)
   } catch (error) {
     await safeUnlink(temp)
-    return { ok: false, code: 'write-failed', reason: message(error), path: absPath }
+    if (await exists(target)) await safeUnlink(backup)
+    return fail('write-failed', message(error))
   }
-  try {
-    await rename(temp, absPath)
-  } catch (error) {
-    // The swap failed with the original already moved aside; put it back.
-    await rollback(backup, absPath)
-    await safeUnlink(temp)
-    return { ok: false, code: 'write-failed', reason: message(error), path: absPath }
-  }
-  await bestEffortDirSync(dirname(absPath))
+  await bestEffortDirSync(dirname(target))
 
   // Read-back verify. On any mismatch or read failure the write is unsound, so roll
   // the preserved original back over it — leaving the file byte-identical to its
@@ -372,12 +399,18 @@ export async function writeTags(
       mismatch = verifyTagFields(await readFields(absPath, genericKeys), desired.fields)
     }
   } catch (error) {
-    await rollback(backup, absPath)
-    return { ok: false, code: 'verify-failed', reason: message(error), path: absPath }
+    mismatch = message(error)
   }
   if (mismatch !== null) {
-    await rollback(backup, absPath)
-    return { ok: false, code: 'verify-failed', reason: mismatch, path: absPath }
+    const stuck = await rollback(backup, target, move)
+    if (stuck === null) return fail('verify-failed', mismatch)
+    return {
+      ok: false,
+      code: 'not-restored',
+      reason: `${mismatch}; the original could not be put back (${stuck}) and is kept at ${backup}`,
+      path: absPath,
+      backup
+    }
   }
 
   // The write stands; drop the now-superfluous backup.

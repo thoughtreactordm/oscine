@@ -280,8 +280,12 @@ export interface WritebackSelection {
  * that names the file, and an absolute path never reaches the renderer by
  * standing invariant. Only the typed code survives — the part the report
  * branches on — and the detail is logged in main.
+ *
+ * `not-restored` is the one the operator has to act on: the write did not check
+ * out and the original could not be put back over it.
  */
-export type WritebackFailureCode = 'unsupported-format' | 'write-failed' | 'verify-failed'
+export type WritebackFailureCode =
+  'unsupported-format' | 'write-failed' | 'verify-failed' | 'not-restored'
 
 /**
  * One file's result, keyed by track for the renderer.
@@ -290,11 +294,18 @@ export type WritebackFailureCode = 'unsupported-format' | 'write-failed' | 'veri
  * fields needed no change against a fresh read (the file already matched, or a
  * diff that changed at review time no longer does); `failed` carries only the
  * typed {@link WritebackFailureCode}. No path, no raw reason — see that type.
+ * `keptAs` comes with `not-restored`: the name, without its folder, of the hidden
+ * file beside the song that still holds the untouched original.
  */
 export type WritebackOutcome =
   | { readonly trackId: number; readonly status: 'written' }
   | { readonly trackId: number; readonly status: 'skipped' }
-  | { readonly trackId: number; readonly status: 'failed'; readonly code: WritebackFailureCode }
+  | {
+      readonly trackId: number
+      readonly status: 'failed'
+      readonly code: WritebackFailureCode
+      readonly keptAs?: string
+    }
 
 /**
  * Cumulative progress of a flush, pushed as it runs — the live half of the

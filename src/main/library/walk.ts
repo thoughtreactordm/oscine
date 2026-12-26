@@ -2,6 +2,7 @@ import type { Dirent } from 'node:fs'
 import { readdir, realpath, stat } from 'node:fs/promises'
 import { extname, join } from 'node:path'
 import { toRelPath } from '../db/paths'
+import { restoreOrphanedBackups } from './writeback/siblings'
 
 /**
  * The recursive walk that turns a folder into candidate track files.
@@ -183,6 +184,12 @@ async function* walkDirectory(
   } catch (error) {
     onError(dirPath, error)
     return
+  }
+
+  // A song that a stopped tag write left hidden goes back before it can be missed.
+  const names = entries.map((entry) => entry.name)
+  if ((await restoreOrphanedBackups(dirPath, names)).length > 0) {
+    entries = await readdir(dirPath, { withFileTypes: true }).catch(() => entries)
   }
 
   for (const entry of entries) {

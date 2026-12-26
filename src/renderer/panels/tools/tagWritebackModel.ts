@@ -249,6 +249,13 @@ export function partialAlbumsAfterApply(
   })
 }
 
+/** The hidden files that hold the originals a flush could not put back. */
+export function notRestoredFiles(outcomes: readonly WritebackOutcome[]): string[] {
+  return outcomes.flatMap((outcome) =>
+    outcome.status === 'failed' && outcome.keptAs !== undefined ? [outcome.keptAs] : []
+  )
+}
+
 /** What a skipped album's reason means, for the stage notice. */
 export const STAGE_SKIP_LABELS: Record<ReplayGainStageSkipReason, string> = {
   unmeasured: 'not fully measured yet',
