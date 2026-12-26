@@ -101,6 +101,10 @@ export class ListenStore {
       // as a predicate it is a listen that was not worth a row, which is what
       // the column means.
       //
+      // A correction that clears the artist or album is stored as an empty
+      // string, and here it means what an untagged file does. Left as it is it
+      // would be a blank entry in the charts beside the untagged one.
+      //
       // `album_artist_name` has no `COALESCE`: `track_overrides` (D7) carries
       // title, artist, album, track no and disc no, and no album artist. It
       // resolves from the album, which is where it lives.
@@ -114,8 +118,8 @@ export class ListenStore {
           @msListened,
           t.duration_ms,
           COALESCE(o.title, t.title),
-          COALESCE(o.artist_name, ar.name),
-          COALESCE(o.album_title, al.title),
+          NULLIF(COALESCE(o.artist_name, ar.name), ''),
+          NULLIF(COALESCE(o.album_title, al.title), ''),
           aa.name
         FROM tracks t
         LEFT JOIN track_overrides o ON o.track_id = t.id

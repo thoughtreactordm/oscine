@@ -207,6 +207,12 @@ describe('the listen commit', () => {
     expect(row.album_title).toBe('Tagged Album')
   })
 
+  it('records a cleared artist or album as none, not as a blank name', async () => {
+    const trackId = seedTrack({ override: { artist: '', album: '' } })
+    await service().record({ trackId, startedAt: 1_754_000_000_000, msListened: 200_000 })
+    expect(listens()[0]).toMatchObject({ artist_name: null, album_title: null })
+  })
+
   it('copies the track genres verbatim, key and display spelling both', async () => {
     const trackId = seedTrack({
       genres: [

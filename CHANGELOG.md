@@ -49,6 +49,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Measure ReplayGain**: Albums fully measured by a run you canceled now get their album gain. Albums left without one by an earlier canceled run are completed the next time Oscine starts.
 - **Measure ReplayGain**: Starting a measurement just as another finishes works. Before, it could fail and leave a run that looked active and blocked new ones until Oscine was restarted.
 - **Measure ReplayGain**: The number of tracks that couldn't be measured no longer drops to zero after you measure a few other tracks.
+- **Stats**: Plays of a track whose artist or album you cleared no longer add a blank entry next to the untagged ones.
 
 ## [1.2.2] - 2026-12-21
 
