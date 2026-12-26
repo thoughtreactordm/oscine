@@ -258,6 +258,41 @@ export function isWritebackField(key: string): key is WritebackField {
   return isGroupedWritebackField(key) || isTagFieldKey(key)
 }
 
+/** One field's diff, whichever tier it is in. `undefined` for a generic field with no correction. */
+export function writebackFieldDiff(
+  pending: PendingWrite,
+  field: WritebackField
+): FieldDiff<string | number> | GenreDiff | ArtworkDiff | FieldDiff<TagFieldValue> | undefined {
+  return isGroupedWritebackField(field) ? pending[field] : pending.fields[field]
+}
+
+/**
+ * A short stand-in for what the review showed for one field: both sides of its
+ * diff, hashed.
+ *
+ * The renderer sends it back with the approval and main compares it with the diff
+ * it re-derives, so a correction or a file that changed after the review was drawn
+ * is refused rather than written unseen. It guards against that accident and not
+ * against forgery, which is why a small hash that both processes can run will do:
+ * main never writes a value it was sent.
+ */
+export function reviewedDiff(pending: PendingWrite, field: WritebackField): string {
+  const text = JSON.stringify(writebackFieldDiff(pending, field) ?? null)
+  let a = 0xdeadbeef
+  let b = 0x41c6ce57
+  for (let i = 0; i < text.length; i += 1) {
+    const unit = text.charCodeAt(i)
+    a = Math.imul(a ^ unit, 2654435761)
+    b = Math.imul(b ^ unit, 1597334677)
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909)
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909)
+  return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0')
+}
+
+/** The length of a {@link reviewedDiff}. */
+export const REVIEWED_DIFF_LENGTH = 16
+
 /**
  * The most tracks one preview or flush request may carry.
  *
@@ -283,10 +318,14 @@ export type WritebackCodec = (typeof WRITEBACK_CODECS)[number]
  * A field absent from `fields` keeps the file's current value even where its
  * diff changed. A track the operator deselected entirely is not sent at all —
  * the batch carries only the writes that were asked for.
+ *
+ * `reviewed` holds the {@link reviewedDiff} of each selected field. The renderer
+ * always sends it, and the IPC boundary insists on it.
  */
 export interface WritebackSelection {
   readonly trackId: number
   readonly fields: readonly WritebackField[]
+  readonly reviewed?: Readonly<Partial<Record<WritebackField, string>>>
 }
 
 /**
@@ -299,11 +338,13 @@ export interface WritebackSelection {
  * standing invariant. Only the typed code survives — the part the report
  * branches on — and the detail is logged in main.
  *
+ * `changed` is a refusal, not a fault: the correction or the file is no longer what
+ * the review showed, so nothing was written and the row is worth another look.
  * `not-restored` is the one the operator has to act on: the write did not check
  * out and the original could not be put back over it.
  */
 export type WritebackFailureCode =
-  'unsupported-format' | 'write-failed' | 'verify-failed' | 'not-restored'
+  'unsupported-format' | 'changed' | 'write-failed' | 'verify-failed' | 'not-restored'
 
 /**
  * One file's result, keyed by track for the renderer.

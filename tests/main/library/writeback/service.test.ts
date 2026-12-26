@@ -8,6 +8,8 @@ import type {
   TagFieldDiffs,
   WritebackProgress
 } from '../../../../src/shared/tagWriteback'
+import { artworkHash } from '../../../../src/main/library/derivedArtwork'
+import { reviewedDiff } from '../../../../src/shared/tagWriteback'
 import { ABSENT_ARTWORK } from '../../../../src/shared/artwork'
 import type { WriteOutcome } from '../../../../src/main/library/writeback/engine'
 import {
@@ -233,6 +235,53 @@ describe('TagWritebackService.apply — selection', () => {
     await service.apply([{ trackId: 1, fields: ['title'] }], noProgress)
 
     expect(calls).toEqual([1]) // the differ was consulted during apply
+  })
+})
+
+describe('TagWritebackService.apply — only what was reviewed', () => {
+  const reviewedRow = makePending(1, { title: changed('Old', 'New'), year: changed(1999, 2001) })
+  const selection = {
+    trackId: 1,
+    fields: ['title' as const, 'year' as const],
+    reviewed: {
+      title: reviewedDiff(reviewedRow, 'title'),
+      year: reviewedDiff(reviewedRow, 'year')
+    }
+  }
+
+  async function applyTo(fresh: PendingWrite) {
+    const { source } = differFrom(new Map([[1, fresh]]))
+    const { write, calls } = recordingWrite()
+    const retired: number[] = []
+    const service = new TagWritebackService({
+      differ: source,
+      resolvePath: resolveSimple,
+      write,
+      retire: (trackId) => void retired.push(trackId)
+    })
+    const report = await service.apply([selection], noProgress)
+    return { outcome: report.outcomes[0], calls, retired }
+  }
+
+  it('refuses the whole row when a correction or the file has moved since', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    for (const title of [changed('Old', 'Edited since'), changed('Retagged since', 'New')]) {
+      const { outcome, calls, retired } = await applyTo(
+        makePending(1, { title, year: changed(1999, 2001) })
+      )
+      expect(outcome).toEqual({ trackId: 1, status: 'failed', code: 'changed' })
+      expect(calls).toHaveLength(0)
+      expect(retired).toEqual([])
+    }
+    info.mockRestore()
+  })
+
+  it('writes the row when it still matches, or when the file caught up with part of it', async () => {
+    expect((await applyTo(reviewedRow)).outcome).toEqual({ trackId: 1, status: 'written' })
+    const caughtUp = makePending(1, { title: unchanged('New'), year: changed(1999, 2001) })
+    const { outcome, calls } = await applyTo(caughtUp)
+    expect(outcome).toEqual({ trackId: 1, status: 'written' })
+    expect(calls[0]!.desired).toEqual({ year: 2001, artwork: { kind: 'unchanged' }, fields: {} })
   })
 })
 
@@ -585,9 +634,32 @@ describe('writableTagsFromSelection / selectionChangesFile', () => {
 describe('TagWritebackService.apply — artwork intent at flush time', () => {
   const coverChange: PendingWrite['artwork'] = {
     current: ABSENT_ARTWORK,
-    proposed: { present: true, hash: 'aa', mime: 'image/png' },
+    proposed: { present: true, hash: artworkHash(Buffer.from('chosen-cover')), mime: 'image/png' },
     changed: true
   }
+  const removal: PendingWrite['artwork'] = {
+    current: { present: true, hash: 'aa', mime: 'image/png' },
+    proposed: ABSENT_ARTWORK,
+    changed: true
+  }
+
+  it('refuses a cover chosen after the diff it was approved from', async () => {
+    const { source } = differFrom(new Map([[1, makePending(1, { artwork: coverChange })]]))
+    const { write, calls } = recordingWrite()
+    const service = new TagWritebackService({
+      differ: source,
+      resolvePath: resolveSimple,
+      write,
+      resolveArtwork: async () => ({
+        kind: 'set',
+        bytes: Buffer.from('another-cover'),
+        mime: 'image/png'
+      })
+    })
+    const report = await service.apply([{ trackId: 1, fields: ['artwork'] }], noProgress)
+    expect(report.outcomes).toEqual([{ trackId: 1, status: 'failed', code: 'changed' }])
+    expect(calls).toHaveLength(0)
+  })
 
   it('leaves pictures unchanged when the artwork field is not selected', async () => {
     const pending = makePending(1, { title: changed('Old', 'New'), artwork: coverChange })
@@ -632,7 +704,7 @@ describe('TagWritebackService.apply — artwork intent at flush time', () => {
   })
 
   it('still writes when only the artwork field is selected', async () => {
-    const pending = makePending(1, { artwork: coverChange })
+    const pending = makePending(1, { artwork: removal })
     const { source } = differFrom(new Map([[1, pending]]))
     const { write, calls } = recordingWrite()
     const service = new TagWritebackService({

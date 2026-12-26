@@ -16,6 +16,7 @@ import { visibleRange } from '@renderer/panels/listViewport'
 import TriCheck from '@renderer/panels/tools/TriCheck.vue'
 import {
   agentBadgeTitle,
+  changedSinceReview,
   fieldChanged,
   fieldLabel,
   fieldText,
@@ -175,6 +176,8 @@ function failLabel(code: WritebackFailureCode): string {
   switch (code) {
     case 'unsupported-format':
       return 'Unsupported'
+    case 'changed':
+      return 'Changed since'
     case 'write-failed':
       return 'Write failed'
     case 'verify-failed':
@@ -249,6 +252,8 @@ const reportSummary = computed(() => {
  * row, because a file left like this may not be readable, and then has no row.
  */
 const notRestored = computed(() => notRestoredFiles(store.report?.outcomes ?? []))
+
+const refused = computed(() => changedSinceReview(store.report?.outcomes ?? []))
 
 function apply(): void {
   void store.apply()
@@ -396,6 +401,16 @@ function discard(): void {
       icon="i-tabler-alert-triangle"
       title="A failed write could not be undone"
       :description="`The untouched original is kept as a hidden file in the song’s own folder: ${notRestored.join(', ')}. Rename it back to the song’s name to restore it.`"
+    />
+
+    <UAlert
+      v-if="store.status === 'done' && refused > 0"
+      class="shrink-0 rounded-none"
+      color="warning"
+      variant="subtle"
+      icon="i-tabler-refresh-alert"
+      :title="`${plural(refused, 'track')} changed after the review and ${refused === 1 ? 'was' : 'were'} not written`"
+      description="The list below shows the values as they are now. Check them and write again."
     />
 
     <UAlert

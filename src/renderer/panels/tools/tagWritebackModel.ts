@@ -8,6 +8,8 @@ import type {
 import {
   WRITEBACK_FIELDS,
   isGroupedWritebackField,
+  reviewedDiff,
+  writebackFieldDiff,
   type GroupedWritebackField,
   type WritebackField
 } from '@shared/tagWriteback'
@@ -60,27 +62,7 @@ function genericDiff(pending: PendingWrite, key: string): FieldDiff<TagFieldValu
 
 /** Whether one field of a pending write differs from the file — the `changed` flag. */
 export function fieldChanged(pending: PendingWrite, field: WritebackField): boolean {
-  if (!isGroupedWritebackField(field)) return genericDiff(pending, field)?.changed ?? false
-  switch (field) {
-    case 'title':
-      return pending.title.changed
-    case 'artist':
-      return pending.artist.changed
-    case 'albumArtist':
-      return pending.albumArtist.changed
-    case 'album':
-      return pending.album.changed
-    case 'trackNo':
-      return pending.trackNo.changed
-    case 'discNo':
-      return pending.discNo.changed
-    case 'year':
-      return pending.year.changed
-    case 'genres':
-      return pending.genres.changed
-    case 'artwork':
-      return pending.artwork.changed
-  }
+  return writebackFieldDiff(pending, field)?.changed ?? false
 }
 
 /** Every writable key in canonical order: the grouped columns, then the registry's. */
@@ -249,6 +231,12 @@ export function partialAlbumsAfterApply(
   })
 }
 
+/** How many rows a flush refused because they were no longer what the review showed. */
+export function changedSinceReview(outcomes: readonly WritebackOutcome[]): number {
+  return outcomes.filter((outcome) => outcome.status === 'failed' && outcome.code === 'changed')
+    .length
+}
+
 /** The hidden files that hold the originals a flush could not put back. */
 export function notRestoredFiles(outcomes: readonly WritebackOutcome[]): string[] {
   return outcomes.flatMap((outcome) =>
@@ -295,7 +283,8 @@ export function stageNotice(result: ReplayGainStageResult): string {
  *
  * A track the operator deselected entirely is dropped — the wire carries only
  * the writes that were asked for, which is what {@link WritebackSelection}'s
- * contract promises main.
+ * contract promises main. Each field goes with a mark of the diff it was approved
+ * from, so main can refuse one that has changed since.
  */
 export function buildSelections(
   pendings: readonly PendingWrite[],
@@ -308,7 +297,10 @@ export function buildSelections(
     const selected = selection.get(pending.trackId)
     if (selected === undefined || selected.size === 0) continue
     const fields = order.filter((field) => selected.has(field))
-    if (fields.length > 0) out.push({ trackId: pending.trackId, fields })
+    if (fields.length === 0) continue
+    const reviewed: Partial<Record<WritebackField, string>> = {}
+    for (const field of fields) reviewed[field] = reviewedDiff(pending, field)
+    out.push({ trackId: pending.trackId, fields, reviewed })
   }
   return out
 }

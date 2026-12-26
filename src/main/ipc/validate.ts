@@ -50,6 +50,7 @@ import type { PresenceSignal, PresenceTrack } from '@shared/presence'
 import type { TrayNowPlaying } from '@shared/tray'
 import {
   MAX_WRITEBACK_TRACKS,
+  REVIEWED_DIFF_LENGTH,
   WRITEBACK_FIELDS,
   isWritebackField,
   type WritebackField,
@@ -530,10 +531,12 @@ export function assertStartReplayGainRequest(value: unknown): ReplayGainStartReq
 /** One track's approved fields — a positive id and a non-empty, deduped field subset. */
 function assertWritebackSelection(value: unknown): WritebackSelection {
   const raw = assertRecord(value, 'selection')
-  assertOnlyKeys(raw, ['trackId', 'fields'])
+  assertOnlyKeys(raw, ['trackId', 'fields', 'reviewed'])
 
   const trackId = assertPositiveInt(raw.trackId, 'trackId')
 
+  const reviewedRaw = assertRecord(raw.reviewed, 'reviewed')
+  const reviewed: Partial<Record<WritebackField, string>> = {}
   const fields = raw.fields
   if (!Array.isArray(fields)) invalid('fields must be an array.')
   if (fields.length === 0) invalid('fields must not be empty.')
@@ -546,9 +549,16 @@ function assertWritebackSelection(value: unknown): WritebackSelection {
       invalid(`fields entry must be a tag field or one of: ${WRITEBACK_FIELDS.join(', ')}.`)
     }
     seen.add(field)
+    // Without it main could not tell a value the operator approved from a newer one.
+    const mark = reviewedRaw[field]
+    if (typeof mark !== 'string' || mark.length !== REVIEWED_DIFF_LENGTH) {
+      invalid(`reviewed must hold what the review showed for ${field}.`)
+    }
+    reviewed[field] = mark
   }
+  assertOnlyKeys(reviewedRaw, [...seen])
 
-  return { trackId, fields: [...seen] }
+  return { trackId, fields: [...seen], reviewed }
 }
 
 /** The editable field keys, as a set — the allowed contents of a clear request. */

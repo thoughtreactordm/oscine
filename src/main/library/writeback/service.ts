@@ -3,6 +3,8 @@ import type Database from 'better-sqlite3'
 import { OscineError } from '@shared/errors'
 import {
   isGroupedWritebackField,
+  reviewedDiff,
+  writebackFieldDiff,
   type AgentProvenance,
   type PendingWrite,
   type WritebackField,
@@ -12,6 +14,7 @@ import {
   type WritebackSelection
 } from '@shared/tagWriteback'
 import { toAbsPath } from '../../db/paths'
+import { artworkHash } from '../derivedArtwork'
 import type { GenreCanonicalizer } from './diff'
 import { writeTags, type WriteOutcome } from './engine'
 import { refusedTagField } from './genericFields'
@@ -35,6 +38,12 @@ import {
  * *again*, so the bytes it writes are computed against the file as it stands at
  * flush time, not as it stood when the operator opened the review. A field
  * another tool changed out-of-band in between is reconciled, never clobbered.
+ *
+ * What it will not do is write something the operator never saw. Each approved
+ * field arrives with a fingerprint of the diff the review drew, and a field that
+ * still changes the file but no longer matches it — the correction was edited since,
+ * or the file was — refuses the whole row as `changed`. A field the file has caught
+ * up with needs no approval, and is skipped as before.
  *
  * The renderer never sends tag *values* back — only which fields it approved, by
  * key. Main is the sole authority on what a file ends up holding: it re-derives
@@ -361,6 +370,20 @@ export class TagWritebackService {
       return { trackId, status: 'failed', code: 'write-failed' }
     }
 
+    const { reviewed } = selection
+    if (reviewed !== undefined) {
+      const fresh = pending
+      const stale = selection.fields.filter(
+        (field) =>
+          writebackFieldDiff(fresh, field)?.changed === true &&
+          reviewed[field] !== reviewedDiff(fresh, field)
+      )
+      if (stale.length > 0) {
+        console.info(`[writeback] track ${trackId} changed since its review: ${stale.join(', ')}`)
+        return { trackId, status: 'failed', code: 'changed' }
+      }
+    }
+
     const selected = new Set(selection.fields)
 
     let artwork: ArtworkWriteIntent = { kind: 'unchanged' }
@@ -370,6 +393,11 @@ export class TagWritebackService {
       } catch (error) {
         console.warn(`[writeback] track ${trackId} could not resolve artwork for flush:`, error)
         return { trackId, status: 'failed', code: 'write-failed' }
+      }
+      // Resolved a moment after the diff was: another cover may have been chosen.
+      const resolved = artwork.kind === 'set' ? artworkHash(artwork.bytes) : null
+      if (this.resolveArtwork !== undefined && resolved !== pending.artwork.proposed.hash) {
+        return { trackId, status: 'failed', code: 'changed' }
       }
     }
 

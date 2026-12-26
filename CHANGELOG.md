@@ -60,6 +60,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Tag write-back**: Writing tags to a linked file now changes the real file and keeps the link, and a file that another program saves in the meantime is left alone.
 - **Tag write-back**: Quitting during a write-back finishes the file being written, and records it as written, before Oscine closes.
 - **Tag write-back**: Correcting the artist or album artist of a file that lists several changes the first and keeps the others. The review shows all of them, and the full date when a year replaces one.
+- **Tag write-back**: Only values you reviewed are written. A track whose tags or corrections changed after the review was drawn is skipped, marked, and shown again with its current values.
 
 ## [1.2.2] - 2026-12-21
 
