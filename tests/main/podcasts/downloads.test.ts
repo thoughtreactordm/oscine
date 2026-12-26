@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -105,6 +105,7 @@ async function idOf(podcastId: number, title: string): Promise<number> {
 }
 
 const FEED_A = 'https://example.com/a.xml'
+const FEED_B = 'https://example.com/b.xml'
 
 describe('a show that was renamed', () => {
   async function renamedShow() {
@@ -190,5 +191,87 @@ describe('a hand-made download beside the auto-download fill', () => {
     })
     await publishNext(show.id)
     expect((await episodes(show.id)).get('a2')?.downloadStatus).toBe('remote')
+  })
+})
+
+describe('unsubscribing while the show is busy', () => {
+  it('stops a download so it cannot land on the next show’s episode', async () => {
+    host.feed(FEED_A, 'Show A', ['a1'])
+    host.feed(FEED_B, 'Show B', ['b1'])
+    const a = await podcasts.subscribe(FEED_A)
+    const a1 = await idOf(a.id, 'a1')
+    const release = host.hold(audio('a1'))
+    const download = podcasts.downloadEpisode(a1).catch(() => null)
+    await vi.waitFor(() => expect(host.requested(audio('a1'))).toBe(true))
+
+    await podcasts.unsubscribe(a.id)
+    const b = await podcasts.subscribe(FEED_B)
+    // The premise: SQLite reuses both ids.
+    expect([b.id, await idOf(b.id, 'b1')]).toEqual([a.id, a1])
+    release()
+    await download
+    await new Promise((resolve) => setTimeout(resolve, 20))
+
+    expect((await episodes(b.id)).get('b1')?.downloadStatus).toBe('remote')
+    expect(await podcasts.resolveEpisodePath(a1)).toBeNull()
+  })
+
+  it('stops a download that has only just been asked for', async () => {
+    host.feed(FEED_A, 'Show A', ['a1'])
+    const a = await podcasts.subscribe(FEED_A)
+    const download = podcasts.downloadEpisode(await idOf(a.id, 'a1')).catch(() => null)
+    await podcasts.unsubscribe(a.id)
+    await download
+    expect(existsSync(join(root, `${a.id}-show-a`))).toBe(false)
+  })
+
+  it('ends an auto-download fill instead of carrying it over', async () => {
+    host.feed(FEED_A, 'Show A', ['a1', 'a2', 'a3'])
+    host.feed(FEED_B, 'Show B', ['b1', 'b2', 'b3'])
+    const a = await podcasts.subscribe(FEED_A)
+    const release = host.hold(audio('a3'))
+    await podcasts.setAutoDownload(a.id, true)
+    await vi.waitFor(() => expect(host.requested(audio('a3'))).toBe(true))
+
+    await podcasts.unsubscribe(a.id)
+    const b = await podcasts.subscribe(FEED_B)
+    release()
+    await new Promise((resolve) => setTimeout(resolve, 50))
+
+    expect((await podcasts.getPodcast(b.id))?.undownloadedCount).toBe(3)
+  })
+
+  it('drops a refresh that answers after the id belongs to another show', async () => {
+    host.feed(FEED_A, 'Show A', ['a1'])
+    host.feed(FEED_B, 'Show B', ['b1'])
+    const a = await podcasts.subscribe(FEED_A)
+    const release = host.hold(FEED_A)
+    const refresh = podcasts.refresh(a.id)
+    await podcasts.unsubscribe(a.id)
+    const b = await podcasts.subscribe(FEED_B)
+    release()
+
+    await expect(refresh).rejects.toMatchObject({ code: 'not-found' })
+    expect(await podcasts.getPodcast(b.id)).toMatchObject({
+      title: 'Show B',
+      episodeCount: 1,
+      lastError: null
+    })
+  })
+})
+
+describe('removing a download that is still running', () => {
+  it('stops it rather than letting it finish afterwards', async () => {
+    host.feed(FEED_A, 'Show', ['a1'])
+    const show = await podcasts.subscribe(FEED_A)
+    const id = await idOf(show.id, 'a1')
+    const release = host.hold(audio('a1'))
+    const download = podcasts.downloadEpisode(id).catch(() => null)
+    await vi.waitFor(() => expect(host.requested(audio('a1'))).toBe(true))
+
+    await podcasts.clearDownloads(show.id)
+    release()
+    await download
+    expect((await episodes(show.id)).get('a1')?.downloadStatus).toBe('remote')
   })
 })

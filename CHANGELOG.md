@@ -27,6 +27,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Podcasts**: Removing the downloads of a show that has changed its name, or unsubscribing from it, deletes the files saved under the old name too instead of leaving them on disk.
 - **Podcasts**: Adding or importing a feed you already follow is recognised when its address differs only by a trailing slash or a #fragment. Shows already followed twice are left alone.
 - **Podcasts**: An episode you download yourself is no longer deleted later by the keep-newest limit when auto-download reached the same episode while it was still downloading.
+- **Podcasts**: Unsubscribing, or removing downloads, stops that show's running downloads and refreshes first. Before, one could finish later and attach its file or episodes to a different show.
 
 ## [1.2.2] - 2026-12-21
 
