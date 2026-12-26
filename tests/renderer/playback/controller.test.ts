@@ -3272,6 +3272,72 @@ describe('createPlaybackController', () => {
       expect(await slow.controller.snapshotSession()).toMatchObject({ trackId: 1, elapsedMs: 0 })
     })
 
+    it('plays the next row when Next is pressed before Play', async () => {
+      const restored = await restoredQueue()
+      await restored.controller.next()
+      await settle()
+
+      expect(restored.controller.nowPlaying.value?.id).toBe(4)
+      expect(restored.engine.loaded).toEqual([4])
+      expect(restored.engine.playCount).toBe(1)
+      // From its start: the saved position belonged to the row that was left.
+      expect(restored.engines.flatMap((engine) => engine.seeks)).toEqual([])
+      expect(restored.controller.queuedSessionEntries.value.map((row) => row.trackId)).toEqual([
+        5, 6, 7, 8, 9
+      ])
+    })
+
+    it('plays a queued row and a replayed one before Play', async () => {
+      const jumped = await restoredQueue()
+      await jumped.controller.playQueued(jumped.controller.queuedSessionEntries.value[2]?.id ?? '')
+      expect(jumped.controller.nowPlaying.value?.id).toBe(6)
+      expect(jumped.engine.loaded).toEqual([6])
+
+      const replayed = await restoredQueue()
+      await replayed.controller.replay(track(90))
+      expect(replayed.controller.nowPlaying.value?.id).toBe(90)
+      expect(replayed.engine.loaded).toEqual([90])
+      await replayed.controller.next()
+      expect(replayed.controller.nowPlaying.value?.id).toBe(4)
+    })
+
+    it('stays where it was when Next finds nothing after a restored last row', async () => {
+      const restored = await restoredQueue({ total: 4 })
+      await restored.controller.next()
+      await settle()
+      expect(restored.controller.nowPlaying.value?.id).toBe(3)
+      expect((await restored.controller.snapshotSession()).elapsedMs).toBe(45_000)
+
+      await restored.controller.resume()
+      expect(restored.engine.loaded).toEqual([3])
+      expect(restored.engine.seeks).toEqual([45])
+    })
+
+    it('shuffles what follows a restored track, and unshuffles it again', async () => {
+      const restored = await restoredQueue()
+      await restored.controller.setShuffle(true)
+      await settle()
+
+      const rows = restored.controller.queuedSessionEntries.value.map((row) => row.trackId)
+      expect([...rows].sort((a, b) => a - b)).toEqual([0, 1, 2, 4, 5, 6, 7, 8, 9])
+      expect(rows).not.toEqual([4, 5, 6, 7, 8, 9])
+      expect(await restored.controller.snapshotSession()).toMatchObject({
+        baseIndex: 3,
+        elapsedMs: 45_000
+      })
+
+      await restored.controller.setShuffle(false)
+      await settle()
+      expect(restored.controller.queuedSessionEntries.value.map((row) => row.trackId)).toEqual([
+        4, 5, 6, 7, 8, 9
+      ])
+      await restored.controller.resume()
+      expect(restored.engine.loaded[0]).toBe(3)
+      expect(restored.engine.seeks).toEqual([45])
+      await restored.controller.next()
+      expect(restored.controller.nowPlaying.value?.id).toBe(4)
+    })
+
     it('drops the restore when the saved track has left the library', async () => {
       const restored = harness({ total: 3 })
       await restored.controller.hydrateSession({

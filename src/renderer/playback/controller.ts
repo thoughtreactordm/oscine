@@ -711,10 +711,23 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
    * Reading it after the await would have both presses compute the same target.
    */
   async function goToPosition(at: SlotPosition, queued?: QueueEntry): Promise<void> {
-    if (!order || !scheduler) return
+    if (!order) return
+
+    // A restored queue has an order and no scheduler yet, and any of the ways to
+    // reach here is as much the gesture it was waiting for as Play is. Told the
+    // order before the move rather than started on the restored row, because that
+    // row is the one being left.
+    let active = scheduler
+    if (!active) {
+      active = ensureScheduler()
+      active.retarget(order, at.index)
+    }
+    const restored = pendingResume
+    pendingResume = null
 
     const token = ++requestToken
     const previous = position.value
+    const leaving = nowPlaying.value
     position.value = at
 
     // Dropped *before* the move rather than after it: `goTo` arms the
@@ -736,17 +749,21 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
     if (movedInOrder && at.index <= (queue.resumeAfter() ?? -1)) queue.orderResumed()
 
     try {
-      const track = queued ? await scheduler.goToQueued(queued, at) : await scheduler.goTo(at.index)
+      const track = queued ? await active.goToQueued(queued, at) : await active.goTo(at.index)
       if (token !== requestToken || track === undefined) return
       if (!track) {
         // Off the end of the order. The scheduler has paused the current track.
         position.value = previous
+        pendingResume = restored
         return
       }
       if (stale) void fillSession(at.index)
     } catch {
       if (token === requestToken) {
         position.value = previous
+        // Only while the restored row is still the one on show. A track that was
+        // found and then failed to load has replaced it.
+        if (nowPlaying.value === leaving) pendingResume = restored
         if (!error.value) error.value = 'Could not read the next track.'
       }
     }
@@ -1412,8 +1429,9 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
    * from where the user actually *is* rather than from where the shuffle
    * started — anything else would feel like the transport jumped.
    *
-   * With nothing playing this only records the preference; it applies to the
-   * next thing started from a list.
+   * With nothing loaded this only records the preference; it applies to the
+   * next thing started from a list. A restored queue nobody has pressed Play on
+   * is loaded, so it reshuffles like any other.
    */
   async function setShuffle(enabled: boolean): Promise<void> {
     if (enabled === shuffleEnabled.value) return
@@ -1422,7 +1440,7 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
 
     const base = baseOrder
     const at = position.value
-    if (!base || !order || at === null || !scheduler) return
+    if (!base || !order || at === null) return
     const token = ++shuffleToken
     // §5 rule 6 as amended: shuffle permutes the playing order and never the
     // *user* tier. What moves here is the anchor — a detour keeps its identity
@@ -1443,7 +1461,7 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
       order = shuffled
       anchor = 0
       position.value = rebase(anchor)
-      scheduler.retarget(shuffled, anchor)
+      scheduler?.retarget(shuffled, anchor)
     } else {
       const resumeAt = (await shuffledOrder?.baseIndexAt(at.index)) ?? at.index
       if (token !== shuffleToken) return
@@ -1451,8 +1469,9 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
       order = base
       anchor = resumeAt
       position.value = rebase(anchor)
-      scheduler.retarget(base, anchor)
+      scheduler?.retarget(base, anchor)
     }
+    if (pendingResume) pendingResume = { ...pendingResume, index: anchor }
 
     captureTotal()
     // The other half of rule 6 as amended: the session tier is *refilled*,
