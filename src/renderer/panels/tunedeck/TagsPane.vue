@@ -7,6 +7,7 @@ import { MAX_TRACK_ID_PAGE } from '@shared/library'
 import type { TrackFacets } from '@shared/library'
 import type { TagSuggestion, TrackTagAssignment } from '@shared/tags'
 import { collectPagedIds } from '@renderer/panels/pagedIds'
+import { libraryTrackId } from '@renderer/panels/tunedeck/libraryTrack'
 import { library } from '@renderer/ipc'
 import { useArtistIdentityStore } from '@renderer/stores/artistIdentity'
 import { useBrowseStore } from '@renderer/stores/browse'
@@ -97,13 +98,14 @@ const suggestions = ref<TagSuggestion[]>([])
 /** Loaded once, lazily, the first time the deck shows this — the vocabulary is library-wide. */
 let vocabularyRequested = false
 
-const view = computed(() => {
-  const id = playback.nowPlaying?.id
-  return id === undefined ? undefined : tags.forTrack(id)
-})
+/** What is playing, where it is a track the library can answer for. */
+const playingId = computed(() => libraryTrackId(playback.nowPlaying))
 
-const state = computed<'standby' | 'loading' | 'ready'>(() => {
+const view = computed(() => (playingId.value === null ? undefined : tags.forTrack(playingId.value)))
+
+const state = computed<'standby' | 'episode' | 'loading' | 'ready'>(() => {
   if (!playback.nowPlaying) return 'standby'
+  if (playingId.value === null) return 'episode'
   return view.value === undefined ? 'loading' : 'ready'
 })
 
@@ -169,7 +171,7 @@ const scopeItems = computed(() => [
 ])
 
 watch(
-  [() => tunedeck.showing, () => playback.nowPlaying?.id ?? null],
+  [() => tunedeck.showing, playingId],
   ([showing, trackId]) => {
     // A new subject starts on its own track, never on the last one's album — a
     // stale `Add to` is the one way this pane could tag a set nobody chose.
@@ -204,11 +206,7 @@ watch(
  * a frame across a skip.
  */
 watch(
-  [
-    () => tunedeck.showing,
-    () => playback.nowPlaying?.id ?? null,
-    () => identity.resolution?.mbid ?? null
-  ],
+  [() => tunedeck.showing, playingId, () => identity.resolution?.mbid ?? null],
   ([showing, trackId, mbid]) => {
     suggestions.value = []
     if (!showing || trackId === null || mbid === null) return
@@ -221,14 +219,14 @@ async function loadSuggestions(trackId: number): Promise<void> {
   const resolved = await tags.suggest(trackId)
   // The subject can change across the await; only the current track's
   // suggestions belong on screen.
-  if ((playback.nowPlaying?.id ?? null) === trackId) suggestions.value = resolved
+  if (playingId.value === trackId) suggestions.value = resolved
 }
 
 async function loadFacets(trackId: number): Promise<void> {
   const resolved = await library.trackFacets(trackId)
   // The track can change across the await; only the current subject's facets
   // belong on screen.
-  if ((playback.nowPlaying?.id ?? null) === trackId) facets.value = resolved
+  if (playingId.value === trackId) facets.value = resolved
 }
 
 async function resolveScopeTrackIds(target: Scope, trackId: number): Promise<number[]> {
@@ -478,6 +476,10 @@ async function removeTag(tag: TrackTagAssignment): Promise<void> {
 
     <p v-else-if="state === 'standby'" class="px-1 py-4 text-center text-xs text-muted">
       Nothing playing. This follows the current track.
+    </p>
+
+    <p v-else-if="state === 'episode'" class="px-1 py-4 text-center text-xs text-muted">
+      Podcast episodes are not part of the library, so they have no tags.
     </p>
 
     <p v-else class="px-1 py-4 text-center text-xs text-dimmed">Looking…</p>

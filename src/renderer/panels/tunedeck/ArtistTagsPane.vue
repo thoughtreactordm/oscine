@@ -5,6 +5,7 @@ import { MAX_TRACK_ID_PAGE } from '@shared/library'
 import type { TrackFacets } from '@shared/library'
 import type { ArtistTagsView, TagCoverage } from '@shared/tags'
 import { collectPagedIds } from '@renderer/panels/pagedIds'
+import { libraryTrackId } from '@renderer/panels/tunedeck/libraryTrack'
 import { library } from '@renderer/ipc'
 import { usePlaybackStore } from '@renderer/stores/playback'
 import { useTagsStore } from '@renderer/stores/tags'
@@ -50,6 +51,9 @@ const busy = ref(false)
 /** Loaded once, lazily — the vocabulary the add input autocompletes against is library-wide. */
 let vocabularyRequested = false
 
+/** What is playing, where it is a track the library can answer for. */
+const playingId = computed(() => libraryTrackId(playback.nowPlaying))
+
 const artistName = computed(() => {
   const track = playback.nowPlaying
   return track ? (track.albumArtist ?? track.artist) : null
@@ -58,8 +62,9 @@ const artistName = computed(() => {
 /** The browse-dimension artist the coverage is over, or null for a track with none. */
 const artistId = computed(() => facets.value?.artistId ?? null)
 
-const state = computed<'standby' | 'loading' | 'ready'>(() => {
+const state = computed<'standby' | 'episode' | 'loading' | 'ready'>(() => {
   if (!playback.nowPlaying) return 'standby'
+  if (playingId.value === null) return 'episode'
   return facets.value === null || coverage.value === null ? 'loading' : 'ready'
 })
 
@@ -72,7 +77,7 @@ const total = computed(() => coverage.value?.total ?? 0)
 const vocabularyItems = computed(() => tags.vocabulary.map((tag) => tag.label))
 
 watch(
-  [() => tunedeck.showing, () => playback.nowPlaying?.id ?? null],
+  [() => tunedeck.showing, playingId],
   ([showing, trackId]) => {
     // A new subject starts blank so a slow lookup can never paint the last
     // artist's coverage over this one's.
@@ -102,23 +107,23 @@ watch(
 async function loadSubject(trackId: number): Promise<void> {
   const resolved = await library.trackFacets(trackId)
   // The subject can change across the await; only the current track's answer belongs.
-  if ((playback.nowPlaying?.id ?? null) !== trackId) return
+  if (playingId.value !== trackId) return
   facets.value = resolved
   if (resolved.artistId === null) {
     coverage.value = { total: 0, tags: [] }
     return
   }
   const view = await tags.forArtist(resolved.artistId)
-  if ((playback.nowPlaying?.id ?? null) === trackId) coverage.value = view
+  if (playingId.value === trackId) coverage.value = view
 }
 
 async function reloadCoverage(): Promise<void> {
   const id = artistId.value
-  const trackId = playback.nowPlaying?.id ?? null
+  const trackId = playingId.value
   if (id === null || trackId === null) return
   const view = await tags.forArtist(id)
   // Only land it if neither the track nor its artist moved across the await.
-  if ((playback.nowPlaying?.id ?? null) === trackId && artistId.value === id) coverage.value = view
+  if (playingId.value === trackId && artistId.value === id) coverage.value = view
 }
 
 /** Every track by the browse-dimension artist, paged to the end. */
@@ -255,6 +260,10 @@ function chipItems(tag: TagCoverage): DropdownMenuItem[][] {
 
     <p v-else-if="state === 'standby'" class="px-1 py-4 text-center text-xs text-muted">
       Nothing playing. This follows the current track.
+    </p>
+
+    <p v-else-if="state === 'episode'" class="px-1 py-4 text-center text-xs text-muted">
+      Podcast episodes are not part of the library, so they have no tags.
     </p>
 
     <p v-else class="px-1 py-4 text-center text-xs text-dimmed">Looking…</p>

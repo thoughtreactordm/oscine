@@ -1,4 +1,5 @@
 import { watch } from 'vue'
+import { libraryTrackId } from '@renderer/panels/tunedeck/libraryTrack'
 import { useArtistBiographyStore } from '@renderer/stores/artistBiography'
 import { useArtistFavoritesStore } from '@renderer/stores/artistFavorites'
 import { useArtistIdentityStore } from '@renderer/stores/artistIdentity'
@@ -48,6 +49,9 @@ import { useTunedeckStore } from '@renderer/stores/tunedeck'
  * transport change while the deck is shut should leave both alone rather than
  * queue work for a surface nobody is looking at. Reopening catches up in the
  * same tick, because the deck's own flag is what fires it.
+ *
+ * A podcast episode counts as no track here. Everything below asks the library
+ * about a row, and an episode has none.
  */
 export function useDeckData(): void {
   const tunedeck = useTunedeckStore()
@@ -64,7 +68,7 @@ export function useDeckData(): void {
   const image = useArtistImageStore()
 
   watch(
-    [() => tunedeck.showing, () => playback.nowPlaying?.id ?? null],
+    [() => tunedeck.showing, () => libraryTrackId(playback.nowPlaying)],
     ([showing, trackId]) => {
       if (!showing) return
       // Idempotent and guarded in the store — reopening the deck is not a

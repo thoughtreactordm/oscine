@@ -71,6 +71,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Artist picker**: Opening "Not this artist?" while the track is changing can no longer bring back the previous artist and correct them instead.
 - **Tags**: Renaming one of your tags to a name that already exists as a suggestion keeps it as your own tag.
 - **Tags**: Tagging everything by an artist, or an album, with more than 10,000 tracks works instead of doing nothing.
+- **Tunedeck**: Playing a podcast episode with the deck open no longer leaves its Tags panels stuck on "Looking…" and its library panels failing.
 
 ## [1.2.2] - 2026-12-21
 
