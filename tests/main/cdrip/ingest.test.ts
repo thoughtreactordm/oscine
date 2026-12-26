@@ -111,7 +111,7 @@ describe('placeRipDest', () => {
       resolvePath
     })
 
-    expect(placed).toBe('skip')
+    expect(placed).toEqual({ relPath, absPath, skip: true })
     expect(readFileSync(absPath, 'utf8')).toBe('existing')
   })
 
@@ -128,7 +128,7 @@ describe('placeRipDest', () => {
       resolvePath
     })
 
-    expect(placed).toEqual({ relPath, absPath })
+    expect(placed).toEqual({ relPath, absPath, skip: false })
     expect(readFileSync(absPath, 'utf8')).toBe('existing')
 
     const partPath = `${absPath}.cafe.part`
@@ -155,7 +155,8 @@ describe('placeRipDest', () => {
 
     expect(placed).toEqual({
       relPath: 'Artist/Album/01 Title (3).flac',
-      absPath: resolvePath(1, 'Artist/Album/01 Title (3).flac')
+      absPath: resolvePath(1, 'Artist/Album/01 Title (3).flac'),
+      skip: false
     })
     expect(readFileSync(resolvePath(1, relPath), 'utf8')).toBe('one')
 

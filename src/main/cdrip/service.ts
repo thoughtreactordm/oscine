@@ -32,7 +32,13 @@ import type { RipArtworkPicker, RipCover } from './artwork'
 import { CdDriveError, type CdDrive } from './drive'
 import type { DiscLookup } from './discLookup'
 import { EncoderError, type Encoder } from './encoder'
-import { commitRipPart, placeRipDest, removeQuietly, type RipDestResolver } from './ingest'
+import {
+  commitRipPart,
+  placeRipDest,
+  removeQuietly,
+  ripPathKey,
+  type RipDestResolver
+} from './ingest'
 import { hashToc, RipSessionStore } from './sessionStore'
 
 /**
@@ -358,7 +364,8 @@ export class RipService {
         token,
         onProgress,
         session.id,
-        session.artwork
+        session.artwork,
+        priorOutcomes.flatMap((outcome) => outcome.relPath ?? [])
       )
       rippedAbs.push(...next.rippedAbs)
       const trackIds = await this.ingestRipped(session.rootId, rippedAbs)
@@ -444,7 +451,9 @@ export class RipService {
     token: { aborted: boolean },
     onProgress: (progress: RipProgress) => void,
     sessionId: number | null,
-    artwork?: RipCover | null
+    artwork?: RipCover | null,
+    /** Names an earlier run of this session settled, when it is a resume. */
+    settled: readonly string[] = []
   ): Promise<{
     outcomes: RipOutcome[]
     rippedAbs: string[]
@@ -454,6 +463,7 @@ export class RipService {
   }> {
     const outcomes: RipOutcome[] = []
     const rippedAbs: string[] = []
+    const claimed = new Set(settled.map(ripPathKey))
     let written = 0
     let skipped = 0
     let failed = 0
@@ -472,7 +482,7 @@ export class RipService {
       const range = ranges.get(selection.number)!
       const trackIndex = trackIndexOf(index, selection)
       if (sessionId !== null && this.sessions) this.sessions.beginTrack(sessionId, selection.number)
-      const result = await this.ripOne(request, selection, range, token, artwork, (phase, done) => {
+      const onPhase = (phase: RipPhase, done: number): void =>
         emit(
           {
             trackNumber: selection.number,
@@ -484,7 +494,7 @@ export class RipService {
           },
           false
         )
-      })
+      const result = await this.ripOne(request, selection, range, token, artwork, claimed, onPhase)
       if (token.aborted && result === null) break
       if (result === null) continue
       const { sha256, ...outcome } = result
@@ -492,6 +502,9 @@ export class RipService {
         this.sessions.recordOutcome(sessionId, outcome, sha256)
       }
       outcomes.push(outcome)
+      if (outcome.status !== 'failed' && outcome.relPath !== undefined) {
+        claimed.add(ripPathKey(outcome.relPath))
+      }
       if (outcome.status === 'written') written += 1
       else if (outcome.status === 'skipped') skipped += 1
       else failed += 1
@@ -523,6 +536,7 @@ export class RipService {
     range: TrackRange,
     token: { aborted: boolean },
     artwork: RipCover | null | undefined,
+    claimed: ReadonlySet<string>,
     onPhase: (phase: RipPhase, sectorsDone: number) => void
   ): Promise<(RipOutcome & { sha256?: string }) | null> {
     const relPath = ripRelPath(request, selection, this.encoder.ext)
@@ -540,10 +554,11 @@ export class RipService {
         rootId: request.rootId,
         relPath,
         absPath: destAbs,
-        resolvePath: this.resolvePath
+        resolvePath: this.resolvePath,
+        claimed
       })
-      if (placed === 'skip') {
-        return { trackNumber: selection.number, status: 'skipped', relPath }
+      if (placed.skip) {
+        return { trackNumber: selection.number, status: 'skipped', relPath: placed.relPath }
       }
       finalRel = placed.relPath
       finalAbs = placed.absPath
@@ -657,9 +672,11 @@ export class RipService {
           rootId: request.rootId,
           relPath: finalRel,
           absPath: finalAbs,
-          resolvePath: this.resolvePath
+          resolvePath: this.resolvePath,
+          claimed
         })
-        if (beside !== 'skip') ({ relPath: finalRel, absPath: finalAbs } = beside)
+        finalRel = beside.relPath
+        finalAbs = beside.absPath
       }
       await commitRipPart(partPath, finalAbs, request.onCollision === 'overwrite' && !verifyFailed)
     } catch (error) {

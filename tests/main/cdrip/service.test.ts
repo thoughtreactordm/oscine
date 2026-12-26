@@ -361,6 +361,54 @@ describe('RipService.start', () => {
     expect(dests).toHaveLength(0)
   })
 
+  describe('two tracks that render to the same name', () => {
+    const twins = [
+      { number: 1, title: 'Interlude', artist: 'Artist' },
+      { number: 2, title: 'INTERLUDE', artist: 'Artist' }
+    ]
+
+    /** Each file holds the first byte of its own sectors, so swaps are visible. */
+    function markedEncoder(): Encoder {
+      return {
+        ext: 'flac',
+        async encode(pcm, dest) {
+          let first: number | undefined
+          for await (const chunk of pcm) first ??= (chunk as Buffer)[0]
+          writeFileSync(dest, `track ${first}`)
+        }
+      }
+    }
+
+    function twinService() {
+      const drive = fakeDrive(consecutiveToc(2, 4), { fill: (start) => (start === 0 ? 1 : 2) })
+      return makeService(drive, { encoder: markedEncoder() }).service
+    }
+
+    const read = (name: string): string => readFileSync(join(dir, name), 'utf8')
+
+    it.each(['overwrite', 'skip', 'suffix'] as const)('keeps both under %s', async (policy) => {
+      const report = await twinService().start(
+        request({ tracks: twins, template: '{title}', onCollision: policy }),
+        noProgress
+      )
+      expect(report.outcomes.map((outcome) => [outcome.status, outcome.relPath])).toEqual([
+        ['written', 'Interlude.flac'],
+        ['written', 'INTERLUDE (2).flac']
+      ])
+      expect([read('Interlude.flac'), read('INTERLUDE (2).flac')]).toEqual(['track 1', 'track 2'])
+    })
+
+    it('lines up with the last rip when repeated', async () => {
+      const again = { tracks: twins.map((track) => ({ ...track, title: 'Interlude' })) }
+      const rip = (onCollision: 'overwrite' | 'skip') =>
+        twinService().start(request({ ...again, template: '{title}', onCollision }), noProgress)
+      await rip('overwrite')
+      expect((await rip('skip')).skipped).toBe(2)
+      await rip('overwrite')
+      expect(readdirSync(dir).sort()).toEqual(['Interlude (2).flac', 'Interlude.flac'])
+    })
+  })
+
   it('ingests written paths once after the last rename', async () => {
     const ingest = vi.fn(async () => [41, 42])
     const drive = fakeDrive(consecutiveToc(2, 4))
@@ -691,6 +739,29 @@ describe('RipService session persistence', () => {
     expect(row.relPath).toBe('01 Track 1.flac')
     expect(row.relPath.startsWith('/')).toBe(false)
     expect(row.sha256).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it('does not resume onto a file the first run wrote under the same name', async () => {
+    const toc = consecutiveToc(2, 4)
+    const { service, sessions } = persisted(fakeDrive(toc))
+    const twin = (number: number) => ({
+      number,
+      title: 'Interlude',
+      artist: 'Artist',
+      relPath: 'Interlude.flac'
+    })
+    const id = sessions.create({
+      ...sessionInput(toc, 2),
+      template: '{title}',
+      tracks: [twin(1), twin(2)]
+    })
+    writeFileSync(join(dir, 'Interlude.flac'), 'track 1')
+    sessions.recordOutcome(id, { trackNumber: 1, status: 'written', relPath: 'Interlude.flac' })
+
+    await service.resume({ sessionId: id, driveId: 'fake', onCollision: 'overwrite' }, noProgress)
+
+    expect(readFileSync(join(dir, 'Interlude.flac'), 'utf8')).toBe('track 1')
+    expect(existsSync(join(dir, 'Interlude (2).flac'))).toBe(true)
   })
 
   it('retries a failed track on resume', async () => {

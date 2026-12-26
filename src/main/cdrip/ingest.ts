@@ -28,9 +28,16 @@ export type RipDestResolver = (rootId: number, relPath: string) => string | null
 /**
  * Decide the final dest for one track under the operator's collision policy.
  *
- * Returns `'skip'` without touching the filesystem. `overwrite` keeps the
- * existing path — the `.part` sibling is what will replace it. `suffix` walks
- * ` (2)` … ` (999)` and throws if every candidate is taken.
+ * `claimed` holds the names this rip has already settled, as
+ * {@link ripPathKey}s. Two tracks can render to one name (a template without
+ * `{track}`, two songs called "Interlude"), and the policy is about files that
+ * were there before, so a claimed name is never skipped or overwritten: the
+ * track moves on to ` (2)` … ` (999)`, and the policy applies to the first name
+ * that is its own. That also makes a repeat rip line up with the last one.
+ *
+ * `skip` touches nothing and reports the name it found taken. `overwrite` keeps
+ * the existing path, which the `.part` sibling will replace. `suffix` passes
+ * over taken names as well, and throws if every candidate is.
  */
 export async function placeRipDest(params: {
   onCollision: RipCollision
@@ -38,22 +45,30 @@ export async function placeRipDest(params: {
   relPath: string
   absPath: string
   resolvePath: RipDestResolver
-}): Promise<'skip' | { relPath: string; absPath: string }> {
-  const { onCollision, rootId, relPath, absPath, resolvePath } = params
-  const taken = await pathExists(absPath)
-  if (!taken) return { relPath, absPath }
-  if (onCollision === 'skip') return 'skip'
-  if (onCollision === 'overwrite') return { relPath, absPath }
-
+  claimed?: ReadonlySet<string>
+}): Promise<{ relPath: string; absPath: string; skip: boolean }> {
+  const { onCollision, rootId, relPath, absPath, resolvePath, claimed } = params
   const ext = posix.extname(relPath)
   const stem = ext === '' ? relPath : relPath.slice(0, relPath.length - ext.length)
-  for (let n = 2; n <= MAX_RIP_COLLISION_SUFFIX; n++) {
-    const candidate = `${stem} (${n})${ext}`
-    const abs = resolvePath(rootId, candidate)
+  for (let n = 1; n <= MAX_RIP_COLLISION_SUFFIX; n++) {
+    const candidate = n === 1 ? relPath : `${stem} (${n})${ext}`
+    if (claimed?.has(ripPathKey(candidate))) continue
+    const abs = n === 1 ? absPath : resolvePath(rootId, candidate)
     if (abs === null) continue
-    if (!(await pathExists(abs))) return { relPath: candidate, absPath: abs }
+    if (!(await pathExists(abs))) return { relPath: candidate, absPath: abs, skip: false }
+    if (onCollision !== 'suffix') {
+      return { relPath: candidate, absPath: abs, skip: onCollision === 'skip' }
+    }
   }
   throw new Error('collision suffix exhausted')
+}
+
+/**
+ * One name per file on every platform: Windows and most external drives fold
+ * case, so `Intro` and `INTRO` are the same file there.
+ */
+export function ripPathKey(relPath: string): string {
+  return relPath.normalize('NFC').toLowerCase()
 }
 
 /**
