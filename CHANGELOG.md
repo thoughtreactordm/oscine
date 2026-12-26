@@ -74,6 +74,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Tunedeck**: Playing a podcast episode with the deck open no longer leaves its Tags panels stuck on "Looking…" and its library panels failing.
 - **Tunedeck**: A tag you are typing when the track changes stays with the track, album or artist you started it on, and says so, instead of landing on whatever plays next. A tag entered while another is being saved is no longer dropped, and one that could not be saved is given back to you.
 - **Tunedeck**: Removing a tag from everything by an artist now asks first, with the number of tracks.
+- **Tunedeck**: The Tags hints no longer say that Oscine never writes tags to your files. They now explain that your labels reach a file's genre when you approve that file in Tag write-back.
 
 ## [1.2.2] - 2026-12-21
 

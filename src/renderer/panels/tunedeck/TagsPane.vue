@@ -20,9 +20,10 @@ import { useTunedeckStore } from '@renderer/stores/tunedeck'
  * The operator's own record of a track — **W15-3**.
  *
  * Two vocabularies kept apart, the same way the store keeps them. The file's
- * genres are shown for reference and are read-only: v1 never writes a tag back
- * to disk (**D7**), so what is in the file stays the file's. The user tags are
- * the editable half — the reason this pane exists — and everything in it works
+ * genres are shown for reference and are read-only: nothing here touches the file
+ * (**D7**). The one way a tag reaches it is the tag write-back (**D28**), which
+ * unions the user tags onto the genre of a file the operator reviewed and
+ * approved. The user tags are the editable half — the reason this pane exists — and everything in it works
  * with the network unplugged, because a label the operator typed is not a claim
  * about the world that a lookup could settle.
  *
@@ -396,8 +397,8 @@ async function removeTag(tag: TrackTagAssignment): Promise<void> {
     <template v-if="state === 'ready'">
       <!--
         The file's own genres, and it says so. Muted, no ✕: they stay read-only
-        because v1 never writes a tag back to disk (D7), and a chip that looked
-        removable would be promising an edit the app has decided not to make.
+        because nothing here writes to the file (D7), and a chip that looked
+        removable would be promising an edit this pane does not make.
         They are, however, a button now: clicking one browses the library by that
         genre (W15-5), which reads it without writing it.
       -->
