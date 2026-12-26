@@ -30,6 +30,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Podcasts**: Unsubscribing, or removing downloads, stops that show's running downloads and refreshes first. Before, one could finish later and attach its file or episodes to a different show.
 - **Podcasts**: Unsubscribe and Remove downloads ask first and say how many downloaded episodes will be deleted. A show with nothing downloaded or played is still removed straight away.
 - **Podcasts**: Playing an episode that has to download first no longer replaces music you started while it was downloading. The episode is ready in the list instead.
+- **CD ripping**: Ripping over an existing file no longer deletes it before the new one is ready. If the new rip can't be saved, the old file stays. A rip that fails verification is saved next to the existing file instead of over it.
 
 ## [1.2.2] - 2026-12-21
 

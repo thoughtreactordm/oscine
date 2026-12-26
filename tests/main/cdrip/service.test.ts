@@ -4,7 +4,7 @@ import { SqliteLibraryService } from '../../../src/main/library/sqliteService'
 import { LibraryStore } from '../../../src/main/library/store'
 import { readEmbeddedArtwork } from '../../../src/main/library/metadata'
 import { artworkHash, createDerivedArtworkStore } from '../../../src/main/library/derivedArtwork'
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -305,6 +305,25 @@ describe('RipService.start', () => {
     expect(existsSync(join(dir, '01 Track 1.flac'))).toBe(true)
     expect(report.failed).toBe(1)
     expect(report.written).toBe(0)
+  })
+
+  it('keeps the existing file when its replacement fails verification', async () => {
+    writeFileSync(join(dir, '01 Track 1.flac'), 'good')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const drive = fakeDrive(consecutiveToc(1, 8), { fill: (_start, pass) => pass })
+    const { service } = makeService(drive)
+    const report = await service.start(
+      request({ tracks: tracks(1), verify: true, onCollision: 'overwrite' }),
+      noProgress
+    )
+    warn.mockRestore()
+
+    expect(report.outcomes[0]).toMatchObject({
+      status: 'verify-failed',
+      relPath: '01 Track 1 (2).flac'
+    })
+    expect(readFileSync(join(dir, '01 Track 1.flac'), 'utf8')).toBe('good')
+    expect(existsSync(join(dir, '01 Track 1 (2).flac'))).toBe(true)
   })
 
   it('coalesces progress by elapsed time, not chunk count', async () => {

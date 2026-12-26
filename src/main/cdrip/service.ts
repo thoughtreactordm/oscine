@@ -649,7 +649,19 @@ export class RipService {
     }
 
     try {
-      await commitRipPart(partPath, finalAbs, request.onCollision === 'overwrite')
+      if (verifyFailed) {
+        // Two reads disagreed, so this file is suspect. It is kept for the
+        // operator to judge, but beside the one they already have, not over it.
+        const beside = await placeRipDest({
+          onCollision: 'suffix',
+          rootId: request.rootId,
+          relPath: finalRel,
+          absPath: finalAbs,
+          resolvePath: this.resolvePath
+        })
+        if (beside !== 'skip') ({ relPath: finalRel, absPath: finalAbs } = beside)
+      }
+      await commitRipPart(partPath, finalAbs, request.onCollision === 'overwrite' && !verifyFailed)
     } catch (error) {
       await removeQuietly(partPath)
       console.warn(`[cdrip] track ${selection.number} rename failed:`, error)

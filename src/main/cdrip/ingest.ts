@@ -60,8 +60,11 @@ export async function placeRipDest(params: {
  * Atomic handoff of a finished `.part` onto `finalAbs`.
  *
  * The part must already be a sibling of the destination — that is the
- * same-device guarantee. `replaceExisting` unlinks first so the rename is
- * portable (Windows will not replace).
+ * same-device guarantee. `rename` replaces the file under that name in one
+ * step on every platform (Node asks Windows for it explicitly), so with
+ * `replaceExisting` the old file is there until the new one is, and still there
+ * if the rename fails. Without it, a file that turned up during the rip is left
+ * alone.
  */
 export async function commitRipPart(
   partPath: string,
@@ -71,7 +74,9 @@ export async function commitRipPart(
   if (resolve(dirname(partPath)) !== resolve(dirname(finalAbs))) {
     throw new Error('rip part is not a sibling of the destination')
   }
-  if (replaceExisting) await removeQuietly(finalAbs)
+  if (!replaceExisting && (await pathExists(finalAbs))) {
+    throw new Error('rip destination was taken while the track was read')
+  }
   await rename(partPath, finalAbs)
 }
 
