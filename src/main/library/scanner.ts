@@ -1,10 +1,10 @@
-import { basename } from 'node:path'
-import { stat } from 'node:fs/promises'
+import { basename, posix } from 'node:path'
+import { lstat, readdir, stat } from 'node:fs/promises'
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
 import type { ScanProgress, ScanSummary } from '@shared/library'
-import { toRelPath } from '../db/paths'
+import { toAbsPath, toRelPath } from '../db/paths'
 import type { MetadataReader, TrackTags } from './metadata'
-import type { LibraryStore, RootRow, ScannedTrack } from './store'
+import type { LibraryStore, RootMounts, RootRow, ScannedTrack } from './store'
 import { hasSupportedExtension, walkAudioFiles, walkAudioFilesFrom, type AudioFile } from './walk'
 
 /**
@@ -55,7 +55,11 @@ export interface ScanDeps {
   incremental?: boolean
   /** Injectable so tests can drive the progress throttle deterministically. */
   now?: () => number
+  /** Which device holds a folder, or `null`. Injectable so tests need no real mount. */
+  deviceOf?: DeviceReader
 }
+
+type DeviceReader = (absPath: string) => Promise<number | null>
 
 /**
  * Whether a parse result describes an actual audio stream.
@@ -216,13 +220,27 @@ export async function scanRoot(
     }
     await flush()
 
-    const vanished = [...stored.keys()].filter(
-      (relPath) =>
-        !seen.has(relPath) &&
-        ![...protectedPrefixes].some(
-          (prefix) => prefix === '' || relPath === prefix || relPath.startsWith(`${prefix}/`)
-        )
-    )
+    const unseen = [...stored.keys()].filter((relPath) => !seen.has(relPath))
+    const missing = unseen.filter((relPath) => !inAnyScope(relPath, protectedPrefixes))
+    // Judged by what this walk saw rather than by a second look: a drive that
+    // comes back between the two would vouch for files the walk never reached.
+    const mounts = store.listMounts(root.id)
+    const away = await findAwayPaths(root.path, missing, mounts, (scope) => anyInScope(seen, scope))
+    for (const path of away) noteWalkError(path, new Error(AWAY_REASON))
+    const vanished = missing.filter((relPath) => !inAnyScope(relPath, protectedPrefixes))
+
+    // Written down before anything is deleted. A mount point already known is
+    // kept while its drive is away, and forgotten once no track is left under it
+    // or its files are there with no drive mounted: an ordinary folder now.
+    const relPaths = new Set(await findMounts(root.path, seen, deps.deviceOf))
+    for (const mount of mounts.relPaths) {
+      const present = anyInScope(seen, mount) && (await holdsAnyAudio(root.path, mount))
+      if (!present && (anyInScope(seen, mount) || anyInScope(unseen, mount))) relPaths.add(mount)
+    }
+    store.setMounts(root.id, {
+      relPaths,
+      known: mounts.known || unseen.length === vanished.length
+    })
     const changedAlbums = store.deleteTracks(root.id, vanished)
     deps.onAlbumsChanged?.(changedAlbums)
 
@@ -285,6 +303,18 @@ export async function reconcilePaths(
     console.warn(`[watch] skipped ${context}: ${describe(error)}`)
   }
 
+  // Asked on both sides of the look at the paths, and before the parsing that
+  // follows it, so a drive that comes back part way through cannot vouch for
+  // files that only read as deleted because it was gone.
+  const mounts = store.listMounts(root.id)
+  const holdsAudio = (scope: string) => holdsAnyAudio(root.path, scope)
+  const awayBefore = await findAwayPaths(
+    root.path,
+    scopes.map((scope) => scope.relPath),
+    mounts,
+    holdsAudio
+  )
+
   for (const scope of scopes) {
     try {
       const info = await stat(scope.absPath)
@@ -311,6 +341,20 @@ export async function reconcilePaths(
       if (!hasErrorCode(error, 'ENOENT')) noteError(scope.absPath, error)
     }
   }
+
+  const missing = affected
+    .map((file) => file.relPath)
+    .filter((relPath) => !found.has(relPath) && !inAnyScope(relPath, protectedPrefixes))
+  if (missing.length > 0) {
+    const awayAfter = await findAwayPaths(root.path, missing, mounts, holdsAudio)
+    for (const path of new Set([...awayBefore, ...awayAfter])) {
+      noteError(path, new Error(AWAY_REASON))
+    }
+  }
+  const vanished = missing.filter((relPath) => !inAnyScope(relPath, protectedPrefixes))
+
+  // A drive mounted since the last scan gets its first tracks this way.
+  store.addMounts(root.id, await findMounts(root.path, found.keys(), deps.deviceOf))
 
   const filesSeen = found.size
   const previous = new Map(stored.map((file) => [file.relPath, file]))
@@ -347,15 +391,6 @@ export async function reconcilePaths(
     await yieldToEventLoop()
   }
 
-  const vanished = affected
-    .filter((file) => !found.has(file.relPath))
-    .filter(
-      (file) =>
-        ![...protectedPrefixes].some(
-          (prefix) => file.relPath === prefix || file.relPath.startsWith(`${prefix}/`)
-        )
-    )
-    .map((file) => file.relPath)
   const changedAlbums = store.deleteTracks(root.id, vanished)
   deps.onAlbumsChanged?.(changedAlbums)
 
@@ -391,6 +426,141 @@ function collapseScopes(
 
 function inScope(relPath: string, scope: string): boolean {
   return scope === '' || relPath === scope || relPath.startsWith(`${scope}/`)
+}
+
+function inAnyScope(relPath: string, scopes: Iterable<string>): boolean {
+  for (const scope of scopes) if (inScope(relPath, scope)) return true
+  return false
+}
+
+function anyInScope(relPaths: Iterable<string>, scope: string): boolean {
+  for (const relPath of relPaths) if (inScope(relPath, scope)) return true
+  return false
+}
+
+const AWAY_REASON = 'no audio files found there, so its tracks were kept'
+
+/**
+ * The folders holding `relPaths` whose storage looks away rather than emptied.
+ *
+ * Deleting a track takes its favorite, playlist entries and play history with
+ * it, and a rescan brings back only the row — so a missing file has to be
+ * evidence that the file was deleted, not that its drive is gone. An unmounted
+ * drive leaves no error to catch: its mount point is still there, an ordinary
+ * empty folder. What gives it away is that nothing is left. So each place a
+ * different drive can be attached counts as away while no audio file can be found
+ * in it, and its tracks stand until it holds one again. Those places are the
+ * root, a linked folder inside it, and a folder an earlier scan found another
+ * drive mounted on ({@link findMounts}) — that last one even when the folder has
+ * gone, because desktops remove `/run/media/…` folders along with the drive.
+ *
+ * Until a scan has written the mount points down (`mounts.known`), a folder that
+ * is completely empty might be one, and counts as away too.
+ *
+ * The cost is deliberate: such a place whose last track really was deleted keeps
+ * listing it until something else is added, or until the operator removes the
+ * library folder, which is the explicit way to forget one. An ordinary folder
+ * inside the root is not such a place, and emptying it deletes its tracks.
+ *
+ * `holdsAudio` answers for a scope in {@link inScope}'s terms, where `''` is the
+ * whole root. Returns absolute paths, as the walk's own error handler gets.
+ */
+async function findAwayPaths(
+  rootPath: string,
+  relPaths: readonly string[],
+  mounts: RootMounts,
+  holdsAudio: (scope: string) => boolean | Promise<boolean>
+): Promise<string[]> {
+  if (relPaths.length === 0) return []
+  if (!(await holdsAudio(''))) return [rootPath]
+
+  const away: string[] = []
+  const checked = new Set<string>(['', '.'])
+  for (const relPath of relPaths) {
+    for (let scope = relPath; !checked.has(scope); scope = posix.dirname(scope)) {
+      checked.add(scope)
+      const absPath = toAbsPath(rootPath, scope)
+      if (absPath === null) continue
+      const detachable =
+        mounts.relPaths.has(scope) ||
+        (await isLink(absPath)) ||
+        (!mounts.known && (await isEmptyDirectory(absPath)))
+      if (detachable && !(await holdsAudio(scope))) away.push(absPath)
+    }
+  }
+  return away
+}
+
+/**
+ * The folders above `relPaths` where another filesystem is mounted, relative to
+ * the root: the ones whose device differs from their parent's. A link is left
+ * out, since it says on its own that its contents live elsewhere.
+ */
+async function findMounts(
+  rootPath: string,
+  relPaths: Iterable<string>,
+  deviceOf: DeviceReader = readDevice
+): Promise<string[]> {
+  const folders = new Set<string>()
+  for (const relPath of relPaths) {
+    for (
+      let folder = posix.dirname(relPath);
+      folder !== '.' && !folders.has(folder);
+      folder = posix.dirname(folder)
+    ) {
+      folders.add(folder)
+    }
+  }
+  if (folders.size === 0) return []
+
+  const devices = new Map<string, number | null>([['.', await deviceOf(rootPath)]])
+  await mapPool([...folders], PARSE_CONCURRENCY, async (folder) => {
+    const absPath = toAbsPath(rootPath, folder)
+    devices.set(folder, absPath === null ? null : await deviceOf(absPath))
+  })
+
+  const mounts: string[] = []
+  for (const folder of folders) {
+    const device = devices.get(folder)
+    const parent = devices.get(posix.dirname(folder))
+    if (device == null || parent == null || device === parent) continue
+    const absPath = toAbsPath(rootPath, folder)
+    if (absPath !== null && !(await isLink(absPath))) mounts.push(folder)
+  }
+  return mounts
+}
+
+async function readDevice(absPath: string): Promise<number | null> {
+  try {
+    return (await stat(absPath)).dev
+  } catch {
+    return null
+  }
+}
+
+async function isEmptyDirectory(absPath: string): Promise<boolean> {
+  try {
+    return (await readdir(absPath)).length === 0
+  } catch {
+    return false
+  }
+}
+
+/** Whether one supported audio file can be reached below `scope`. Stops at the first. */
+async function holdsAnyAudio(rootPath: string, scope: string): Promise<boolean> {
+  const startPath = scope === '' ? rootPath : toAbsPath(rootPath, scope)
+  if (startPath === null) return false
+  const first = await walkAudioFilesFrom(rootPath, startPath).next()
+  return first.done !== true
+}
+
+/** Whether `absPath` is itself a link — true of a dangling one, false of a missing path. */
+async function isLink(absPath: string): Promise<boolean> {
+  try {
+    return (await lstat(absPath)).isSymbolicLink()
+  } catch {
+    return false
+  }
 }
 
 function hasErrorCode(error: unknown, code: string): boolean {

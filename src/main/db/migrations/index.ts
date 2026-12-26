@@ -31,6 +31,7 @@ import { mcpViews } from './029-mcp-views'
 import { agentJournal } from './030-agent-journal'
 import { smartPlaylists } from './031-smart-playlists'
 import { replayGainForcedJobs } from './032-replaygain-forced-jobs'
+import { rootMounts } from './033-root-mounts'
 
 /**
  * Every migration, in order.
@@ -73,5 +74,6 @@ export const MIGRATIONS: readonly Migration[] = [
   mcpViews,
   agentJournal,
   smartPlaylists,
-  replayGainForcedJobs
+  replayGainForcedJobs,
+  rootMounts
 ]

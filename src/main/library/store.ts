@@ -148,6 +148,14 @@ export interface RootRow {
   trackCount: number
 }
 
+/** The other drives mounted inside a root, as the last scans found them. */
+export interface RootMounts {
+  /** Mount points, relative to the root. */
+  readonly relPaths: ReadonlySet<string>
+  /** Whether a scan has seen every place the root's tracks live. */
+  readonly known: boolean
+}
+
 /** A file the walk found and the parser understood. */
 export interface ScannedTrack {
   file: AudioFile
@@ -626,6 +634,11 @@ function prepareStatements(db: Database.Database) {
       'INSERT INTO roots (label, path, added_at) VALUES (?, ?, ?) RETURNING id'
     ),
     markScanned: db.prepare('UPDATE roots SET last_scan_at = ? WHERE id = ?'),
+    listMounts: db.prepare('SELECT rel_path AS relPath FROM root_mounts WHERE root_id = ?'),
+    mountsKnown: db.prepare('SELECT mounts_known AS known FROM roots WHERE id = ?'),
+    clearMounts: db.prepare('DELETE FROM root_mounts WHERE root_id = ?'),
+    addMount: db.prepare('INSERT OR IGNORE INTO root_mounts (root_id, rel_path) VALUES (?, ?)'),
+    setMountsKnown: db.prepare('UPDATE roots SET mounts_known = ? WHERE id = ?'),
     listTrackFiles: db.prepare(`
       SELECT id, rel_path AS relPath, mtime, size
       FROM tracks
@@ -1306,6 +1319,27 @@ export class LibraryStore {
 
   markScanned(rootId: number, at: number): void {
     this.statements.markScanned.run(at, rootId)
+  }
+
+  listMounts(rootId: number): RootMounts {
+    const rows = this.statements.listMounts.all(rootId) as { relPath: string }[]
+    const row = this.statements.mountsKnown.get(rootId) as { known: number } | undefined
+    return { relPaths: new Set(rows.map(({ relPath }) => relPath)), known: row?.known === 1 }
+  }
+
+  /** Replaces what is written down, as only a whole scan is entitled to. */
+  setMounts(rootId: number, mounts: RootMounts): void {
+    this.db.transaction(() => {
+      this.statements.clearMounts.run(rootId)
+      for (const relPath of mounts.relPaths) this.statements.addMount.run(rootId, relPath)
+      this.statements.setMountsKnown.run(mounts.known ? 1 : 0, rootId)
+    })()
+  }
+
+  addMounts(rootId: number, relPaths: Iterable<string>): void {
+    this.db.transaction(() => {
+      for (const relPath of relPaths) this.statements.addMount.run(rootId, relPath)
+    })()
   }
 
   listTrackFiles(rootId: number): StoredTrackFile[] {

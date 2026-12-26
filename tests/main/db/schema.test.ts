@@ -84,7 +84,8 @@ describe('openDatabase', () => {
         'mcp-views',
         'agent-journal',
         'smart-playlists',
-        'replaygain-forced-jobs'
+        'replaygain-forced-jobs',
+        'root-mounts'
       ])
       expect(db.pragma('user_version', { simple: true })).toBe(HEAD)
     } finally {
@@ -147,7 +148,8 @@ describe('openDatabase', () => {
         'mcp-views',
         'agent-journal',
         'smart-playlists',
-        'replaygain-forced-jobs'
+        'replaygain-forced-jobs',
+        'root-mounts'
       ])
       expect(db.prepare('SELECT id FROM tracks').get()).toEqual({ id: seeded.trackId })
     } finally {
@@ -199,7 +201,8 @@ describe('openDatabase', () => {
         'mcp-views',
         'agent-journal',
         'smart-playlists',
-        'replaygain-forced-jobs'
+        'replaygain-forced-jobs',
+        'root-mounts'
       ])
       expect(
         db.prepare("SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH 'hemian'").get()
@@ -816,7 +819,8 @@ describe('migration 023 rip sessions', () => {
         'mcp-views',
         'agent-journal',
         'smart-playlists',
-        'replaygain-forced-jobs'
+        'replaygain-forced-jobs',
+        'root-mounts'
       ])
       expect(db.prepare('SELECT id FROM tracks').get()).toEqual({ id: seeded.trackId })
     } finally {
@@ -847,7 +851,8 @@ describe('migration 025 track_overrides.album_artist_name (W16-14)', () => {
         'mcp-views',
         'agent-journal',
         'smart-playlists',
-        'replaygain-forced-jobs'
+        'replaygain-forced-jobs',
+        'root-mounts'
       ])
       expect(
         db
@@ -881,7 +886,8 @@ describe('migration 026 track_tag_overrides (W16-15)', () => {
         'mcp-views',
         'agent-journal',
         'smart-playlists',
-        'replaygain-forced-jobs'
+        'replaygain-forced-jobs',
+        'root-mounts'
       ])
       expect(db.prepare('SELECT count(*) AS n FROM track_tag_overrides').get()).toEqual({ n: 0 })
       expect(
@@ -925,7 +931,8 @@ describe('migration 027 album year order', () => {
         'mcp-views',
         'agent-journal',
         'smart-playlists',
-        'replaygain-forced-jobs'
+        'replaygain-forced-jobs',
+        'root-mounts'
       ])
       expect(db.prepare('SELECT title, year FROM albums').all()).toEqual([
         { title: 'Kind of Blue', year: 1959 }
@@ -968,7 +975,8 @@ describe('migration 028 track scan facts', () => {
         'mcp-views',
         'agent-journal',
         'smart-playlists',
-        'replaygain-forced-jobs'
+        'replaygain-forced-jobs',
+        'root-mounts'
       ])
       expect(db.prepare('SELECT tag_album_artist, tag_year FROM tracks').all()).toEqual([
         { tag_album_artist: null, tag_year: null }
@@ -1022,7 +1030,8 @@ describe('migration 031 smart playlists (W24-9)', () => {
     try {
       expect(migration.applied.map((step) => step.name)).toEqual([
         'smart-playlists',
-        'replaygain-forced-jobs'
+        'replaygain-forced-jobs',
+        'root-mounts'
       ])
       expect(
         db
@@ -1084,12 +1093,37 @@ describe('migration 032 forced ReplayGain jobs (W25-7)', () => {
 
     const { db, migration } = openDatabase(file)
     try {
-      expect(migration.applied.map((step) => step.name)).toEqual(['replaygain-forced-jobs'])
+      expect(migration.applied.map((step) => step.name)).toEqual([
+        'replaygain-forced-jobs',
+        'root-mounts'
+      ])
       expect(db.prepare('SELECT state, forced FROM replaygain_jobs').get()).toEqual({
         state: 'paused',
         forced: 0
       })
       expect(() => db.prepare('UPDATE replaygain_jobs SET forced = 2').run()).toThrow(/CHECK/)
+    } finally {
+      db.close()
+    }
+  })
+})
+
+describe('migration 033 root mounts', () => {
+  it('marks every existing root as not looked at yet, and cascades from it', () => {
+    const old = new Database(file)
+    migrate(old, MIGRATIONS.slice(0, 32))
+    const seeded = seedRootAndTrack(old)
+    old.close()
+
+    const { db, migration } = openDatabase(file)
+    try {
+      expect(migration.applied.map((step) => step.name)).toEqual(['root-mounts'])
+      expect(db.prepare('SELECT id FROM tracks').get()).toEqual({ id: seeded.trackId })
+      expect(db.prepare('SELECT mounts_known AS known FROM roots').get()).toEqual({ known: 0 })
+
+      db.prepare("INSERT INTO root_mounts (root_id, rel_path) SELECT id, 'usb' FROM roots").run()
+      db.prepare('DELETE FROM roots').run()
+      expect(db.prepare('SELECT count(*) AS n FROM root_mounts').get()).toEqual({ n: 0 })
     } finally {
       db.close()
     }

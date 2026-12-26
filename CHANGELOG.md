@@ -8,6 +8,9 @@ This file is the source of the GitHub release notes and the website changelog. A
 
 ## [Unreleased]
 
+### Fixed
+- **Disconnected drives**: Starting or rescanning while a music drive is unmounted no longer clears its tracks, or the favorites, playlist entries and play history attached to them. A second drive mounted or linked inside a library folder is covered too. A library folder, or such a drive, with no audio files left in it now keeps its tracks until the files return or you remove the library folder.
+
 ## [1.2.2] - 2026-12-21
 
 ### Added
