@@ -1,13 +1,7 @@
-import { markRaw, shallowRef, watch } from 'vue'
+import { markRaw, shallowRef } from 'vue'
 import { defineStore } from 'pinia'
 import type { EqualizerSpec } from '@shared/audio/equalizer'
-import {
-  DISCORD_ENABLED,
-  EMPTY_QUEUE_SESSION,
-  QUEUE_SESSION_KEY,
-  RESTORE_QUEUE_KEY,
-  type QueueSession
-} from '@shared/settings'
+import { DISCORD_ENABLED } from '@shared/settings'
 import { createAudioEngineFactory } from '@renderer/audio'
 import {
   favorites,
@@ -23,6 +17,7 @@ import { createPlaybackController } from '@renderer/playback/controller'
 import { createEqAssignmentBinding } from '@renderer/playback/eqAssignmentBinding'
 import { createMediaSessionBinding } from '@renderer/playback/mediaSession'
 import { createPresenceEmitter } from '@renderer/playback/presenceEmitter'
+import { createQueuePersistence } from '@renderer/playback/queuePersistence'
 import { createTrackLookup } from '@renderer/playback/trackLookup'
 import { restoredQueueSession, useSettings } from '@renderer/settings'
 import { usePlayHistoryStore } from '@renderer/stores/playHistory'
@@ -148,11 +143,10 @@ export const usePlaybackStore = defineStore('playback', () => {
    */
   listens.onFlushRequested(() => {
     controller.flushListen()
-    // The quit is also the last chance to capture where the current track had
-    // reached: the watcher below records the queue and position on every track
-    // and order change, but not on the elapsed time, which only this catches.
-    void persistQueue()
-    void Promise.all([...inFlightWrites])
+    // The quit is also the last chance to save where the current track had
+    // reached. Waited for like the listen, and allowed to fail like it: neither
+    // may cost the other, or the answer main is waiting on.
+    void Promise.allSettled([...inFlightWrites, queuePersistence.flush()])
       .then(() => listens.flushed())
       .catch(() => {
         // Main's timeout is the backstop. There is nothing useful to do with a
@@ -160,49 +154,15 @@ export const usePlaybackStore = defineStore('playback', () => {
       })
   })
 
-  /**
-   * Write the current queue snapshot, gated by `view.restoreQueue` (G2, W14-6).
-   *
-   * The gate is on the *write* as well as the read — unlike tab-restore, which
-   * always records. A queue snapshot names the tracks the operator was playing,
-   * and keeping that while they have opted out is the wrong default; see
-   * `restoredQueueSession`. An idle transport snapshots to the empty session,
-   * which is what stops a quit-while-stopped from resurrecting a queue.
-   */
-  const persistQueue = async (): Promise<void> => {
-    if (!settings.get<boolean>(RESTORE_QUEUE_KEY)) return
-    const snapshot = await controller.snapshotSession()
-    void settings.set<QueueSession>(QUEUE_SESSION_KEY, snapshot)
-  }
+  const queuePersistence = createQueuePersistence({ controller, settings })
 
   // Restore last session's queue, paused. `restoredQueueSession` returns the
   // empty session when the gate is shut, and the controller no-ops on that, so
   // this needs no gate of its own. Fire-and-forget: it fetches the current track
   // over IPC, and nothing about constructing the store may wait on that.
-  void controller.hydrateSession(restoredQueueSession(settings))
-
-  // Persist whenever the queue's identity changes — a new track, a move through
-  // the order, a shuffle toggle that re-pins it. Not on elapsed time, which
-  // would write on every timeupdate; the quit flush above covers that instead.
-  watch(
-    [
-      () => controller.nowPlaying.value,
-      () => controller.orderIndex.value,
-      () => controller.shuffleEnabled.value
-    ],
-    () => void persistQueue()
-  )
-
-  // Turning the gate off clears the stored queue immediately rather than leaving
-  // last session's tracks on disk; turning it on captures the current one so it
-  // is there to restore even if nothing changes before the next quit.
-  watch(
-    () => settings.get<boolean>(RESTORE_QUEUE_KEY),
-    (on) => {
-      if (on) void persistQueue()
-      else void settings.set<QueueSession>(QUEUE_SESSION_KEY, { ...EMPTY_QUEUE_SESSION })
-    }
-  )
+  // A failure costs the restore and nothing else, and the saved queue is left as
+  // it was for the next launch to try.
+  controller.hydrateSession(restoredQueueSession(settings)).catch(() => {})
 
   // W20-1: Discord presence's now-playing emitter. It reads the same reactive
   // fields the transport binds and pushes them renderer→main over
