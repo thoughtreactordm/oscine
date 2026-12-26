@@ -653,10 +653,19 @@ function prepareStatements(db: Database.Database) {
     // artist that only it had. They are invisible in the browser — every facet
     // query is over `tracks` — which is exactly why they need sweeping here
     // rather than being left for someone to notice.
+    //
+    // Except a row that carries something the operator made: a star, an identity
+    // picked by hand, an equalizer preset. A folder is often removed to be added
+    // again from somewhere else, and its tags find the same row by name, so what
+    // is kept here comes back with the music. Until then it stays unlisted, like
+    // any row with no tracks.
     deleteRoot: db.prepare('DELETE FROM roots WHERE id = ?'),
     deleteOrphanAlbums: db.prepare(`
       DELETE FROM albums
       WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = albums.id)
+        AND NOT EXISTS (
+          SELECT 1 FROM settings s WHERE s.scope_kind = 'album' AND s.scope_id = albums.id
+        )
     `),
     // After the albums, because an album is the other thing that can hold an
     // artist reference alive. An artist who is nobody's performer and nobody's
@@ -665,6 +674,11 @@ function prepareStatements(db: Database.Database) {
       DELETE FROM artists
       WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = artists.id)
         AND NOT EXISTS (SELECT 1 FROM albums al WHERE al.album_artist_id = artists.id)
+        AND mbid_source IS NOT 'manual'
+        AND NOT EXISTS (SELECT 1 FROM artist_favorites f WHERE f.artist_id = artists.id)
+        AND NOT EXISTS (
+          SELECT 1 FROM settings s WHERE s.scope_kind = 'artist' AND s.scope_id = artists.id
+        )
     `),
     findTrackAlbum: db.prepare(
       'SELECT album_id AS albumId FROM tracks WHERE root_id = ? AND rel_path = ?'
@@ -1288,7 +1302,8 @@ export class LibraryStore {
    * facet query is over `tracks`, and the artwork cache already treats an album
    * with no tracks as unreferenced. Collecting them here costs one extra
    * `NOT EXISTS` pass and saves inventing a second, scoped prune that would be
-   * wrong in the shared case.
+   * wrong in the shared case. A row the operator has attached something to is
+   * not dead, and stays — see `deleteOrphanAlbums`.
    *
    * The two id caches are cleared afterwards and that is not housekeeping: they
    * memoise name-to-id for the scanner's upserts, and the prune has just

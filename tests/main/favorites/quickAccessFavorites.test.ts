@@ -58,8 +58,8 @@ function seedAlbum(
   )
 }
 
-/** A track under a single root, optionally attached to a playlist by one entry. */
-function seedTrackInPlaylist(playlistId: number): void {
+/** A track under a single root, credited to an artist if one is given. */
+function seedTrack(artistId: number | null = null): number {
   const rootId =
     (db.prepare('SELECT id FROM roots LIMIT 1').get() as { id: number } | undefined)?.id ??
     Number(
@@ -67,17 +67,27 @@ function seedTrackInPlaylist(playlistId: number): void {
         .prepare('INSERT INTO roots (label, path, added_at) VALUES (?, ?, ?)')
         .run('Music', '/music', 0).lastInsertRowid
     )
-  const trackId = Number(
+  return Number(
     db
       .prepare(
-        `INSERT INTO tracks (root_id, rel_path, mtime, size, title, duration_ms)
-         VALUES (?, ?, 1, 2, 'T', 200000)`
+        `INSERT INTO tracks (root_id, rel_path, mtime, size, title, duration_ms, artist_id)
+         VALUES (?, ?, 1, 2, 'T', 200000, ?)`
       )
-      .run(rootId, `p${nextName++}.flac`).lastInsertRowid
+      .run(rootId, `p${nextName++}.flac`, artistId).lastInsertRowid
   )
+}
+
+/** An artist with something to play, which is what the list is of. */
+function seedPlayableArtist(name: string): number {
+  const artistId = seedArtist(name)
+  seedTrack(artistId)
+  return artistId
+}
+
+function seedTrackInPlaylist(playlistId: number): void {
   db.prepare(
     'INSERT INTO playlist_entries (playlist_id, track_id, position) VALUES (?, ?, 1.0)'
-  ).run(playlistId, trackId)
+  ).run(playlistId, seedTrack())
 }
 
 function starPlaylistAt(playlistId: number, at: number): void {
@@ -302,9 +312,9 @@ describe('favorites.artistState', () => {
 
 describe('favorites.listArtists', () => {
   it('lists newest-starred first, id and name', async () => {
-    const first = seedArtist('Slowdive')
-    const second = seedArtist('Ride')
-    const third = seedArtist('Lush')
+    const first = seedPlayableArtist('Slowdive')
+    const second = seedPlayableArtist('Ride')
+    const third = seedPlayableArtist('Lush')
     starArtistAt(first, 1_000)
     starArtistAt(second, 3_000)
     starArtistAt(third, 2_000)
@@ -314,8 +324,19 @@ describe('favorites.listArtists', () => {
     expect(result.artists.map((a) => a.name)).toEqual(['Ride', 'Lush', 'Slowdive'])
   })
 
+  it('leaves out an artist with nothing to play, without forgetting the star', async () => {
+    const artist = seedArtist('Gone For Now')
+    starArtistAt(artist, 1_000)
+    // An album of theirs with no tracks left is nothing to play either.
+    seedAlbum(artist, 'Empty', 2000, null)
+    expect((await service().listArtists(10)).artists).toEqual([])
+
+    seedTrack(artist)
+    expect((await service().listArtists(10)).artists.map((a) => a.id)).toEqual([artist])
+  })
+
   it('borrows the artwork hash from the artist’s newest album that has one', async () => {
-    const artist = seedArtist('Cocteau Twins')
+    const artist = seedPlayableArtist('Cocteau Twins')
     // An older album with art, a newer one without: the newest album *with* a
     // hash wins, not simply the newest album.
     seedAlbum(artist, 'Treasure', 1984, 'hash-treasure')
@@ -331,9 +352,9 @@ describe('favorites.listArtists', () => {
   })
 
   it('reports a null hash for an artist with no album art', async () => {
-    const withoutArt = seedArtist('No Art')
+    const withoutArt = seedPlayableArtist('No Art')
     seedAlbum(withoutArt, 'Untitled', 2000, null)
-    const withoutAlbum = seedArtist('No Albums')
+    const withoutAlbum = seedPlayableArtist('No Albums')
     starArtistAt(withoutArt, 2_000)
     starArtistAt(withoutAlbum, 1_000)
 
@@ -346,8 +367,8 @@ describe('favorites.listArtists', () => {
   })
 
   it('respects the limit, keeping the newest-starred', async () => {
-    const older = seedArtist('Older')
-    const newer = seedArtist('Newer')
+    const older = seedPlayableArtist('Older')
+    const newer = seedPlayableArtist('Newer')
     starArtistAt(older, 1_000)
     starArtistAt(newer, 2_000)
 

@@ -33,6 +33,7 @@ import { smartPlaylists } from './031-smart-playlists'
 import { replayGainForcedJobs } from './032-replaygain-forced-jobs'
 import { rootMounts } from './033-root-mounts'
 import { entitySettingsCleanup } from './034-entity-settings-cleanup'
+import { mcpViewsLiveRows } from './035-mcp-views-live-rows'
 
 /**
  * Every migration, in order.
@@ -77,5 +78,6 @@ export const MIGRATIONS: readonly Migration[] = [
   smartPlaylists,
   replayGainForcedJobs,
   rootMounts,
-  entitySettingsCleanup
+  entitySettingsCleanup,
+  mcpViewsLiveRows
 ]

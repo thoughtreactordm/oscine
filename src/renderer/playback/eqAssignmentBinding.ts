@@ -77,7 +77,11 @@ export interface AssignmentLibrary {
   }) => Promise<ListArtistsResult>
   listPlaylists: () => Promise<Playlist[]>
   listAssignments: (key: string) => Promise<{
-    assignments: { scope: { kind: SettingEntityKind; id: number }; stored: { value: unknown } }[]
+    assignments: {
+      scope: { kind: SettingEntityKind; id: number }
+      stored: { value: unknown }
+      name?: string
+    }[]
   }>
 }
 
@@ -206,7 +210,7 @@ export function createEqAssignmentBinding(deps: EqAssignmentBindingDeps): EqAssi
     const artistName = new Map(artists?.artists.map((a) => [a.id, a.name]) ?? [])
     const playlistName = new Map(playlists?.map((p) => [p.id, p.name]) ?? [])
 
-    const nameFor = (scope: AssignmentScope): string => {
+    const nameFor = (scope: AssignmentScope, fallback: string | undefined): string => {
       const found =
         scope.kind === 'album'
           ? albumName.get(scope.id)
@@ -215,7 +219,7 @@ export function createEqAssignmentBinding(deps: EqAssignmentBindingDeps): EqAssi
             : scope.kind === 'playlist'
               ? playlistName.get(scope.id)
               : null
-      return found ?? `${scope.kind} #${scope.id}`
+      return found ?? fallback ?? `${scope.kind} #${scope.id}`
     }
 
     assignments.value = rows.map((row) => {
@@ -226,7 +230,7 @@ export function createEqAssignmentBinding(deps: EqAssignmentBindingDeps): EqAssi
       const preset = presets.find((candidate) => candidate.id === presetId) ?? null
       return {
         scope,
-        entityName: nameFor(scope),
+        entityName: nameFor(scope, row.name),
         presetId,
         presetName: preset?.name ?? null,
         dangling: preset === null

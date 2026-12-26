@@ -313,6 +313,25 @@ describe('the library intersection', () => {
     db.close()
   })
 
+  it('does not claim an artist whose row has outlasted their tracks', () => {
+    // Kept for the star or the identity on it, under the older spelling. It must
+    // neither count as owned nor stand in front of the one that is.
+    const { db } = openDatabase(file)
+    seedArtist(db, 'Guns N Roses', { mbid: DAVE })
+    seedArtist(db, 'Bjork')
+    const lookup = createLibraryArtistLookup(db)
+    const guns = [relation({ mbid: DAVE, name: "Guns N' Roses" })]
+    const bjork = [relation({ mbid: KRIST, name: 'Björk' })]
+    expect(intersectRelations(1, guns, lookup).relations[0]?.match).toBeNull()
+    expect(intersectRelations(1, bjork, lookup).relations[0]?.match).toBeNull()
+
+    const owned = seedArtist(db, "Guns N' Roses", { tracks: 2 })
+    const alsoOwned = seedArtist(db, 'Björk', { tracks: 1 })
+    expect(intersectRelations(1, guns, lookup).relations[0]?.match?.artistId).toBe(owned)
+    expect(intersectRelations(1, bjork, lookup).relations[0]?.match?.artistId).toBe(alsoOwned)
+    db.close()
+  })
+
   it('notices artists added since the last lookup', () => {
     // The name index is memoised behind a fingerprint. An artist added by a
     // scan has to invalidate it, or the pane would keep reporting the library

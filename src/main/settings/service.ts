@@ -280,9 +280,7 @@ export class SqliteSettingsService implements SettingsService {
 
     const assignments: SettingAssignment[] =
       descriptor && descriptor.scope === 'durable'
-        ? rows
-            .filter((row) => descriptor.cascade.includes(row.scope.kind))
-            .map((row) => ({ scope: row.scope, stored: row.stored }))
+        ? rows.filter((row) => descriptor.cascade.includes(row.scope.kind))
         : []
 
     return { key, assignments, notices: malformed }

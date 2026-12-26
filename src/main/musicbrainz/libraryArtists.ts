@@ -98,17 +98,19 @@ export function createLibraryArtistLookup(db: Database.Database): LibraryArtistL
    *
    * Two library artists can fold to one key — "The Beatles" and "Beatles" are
    * separate rows under a `UNIQUE(name)` and the same key under `compareKey` —
-   * and something has to lose. The lower id wins, which is arbitrary but stable:
-   * a match that changed between two runs of the same query would be worse than
-   * either answer, because it is the one the operator cannot reason about.
+   * and something has to lose. The lowest id with anything in the library wins,
+   * which is arbitrary but stable: a match that changed between two runs of the
+   * same query would be worse than either answer, because it is the one the
+   * operator cannot reason about. The index keeps every id for a key, since which
+   * of them still has tracks is not something it can know.
    */
   const selectNames = db.prepare(`SELECT id, name FROM artists ORDER BY id`)
 
-  let index: Map<string, number> | null = null
+  let index: Map<string, number[]> | null = null
   let indexedCount = -1
   let indexedMaxId = -1
 
-  function nameIndex(): Map<string, number> {
+  function nameIndex(): Map<string, number[]> {
     const fingerprint = selectFingerprint.get() as FingerprintRow
     if (
       index !== null &&
@@ -118,11 +120,13 @@ export function createLibraryArtistLookup(db: Database.Database): LibraryArtistL
       return index
     }
 
-    const built = new Map<string, number>()
+    const built = new Map<string, number[]>()
     for (const row of selectNames.all() as NameIndexRow[]) {
       const key = compareKey(row.name)
-      if (key === '' || built.has(key)) continue
-      built.set(key, row.id)
+      if (key === '') continue
+      const ids = built.get(key)
+      if (ids) ids.push(row.id)
+      else built.set(key, [row.id])
     }
 
     index = built
@@ -134,10 +138,9 @@ export function createLibraryArtistLookup(db: Database.Database): LibraryArtistL
   /**
    * The live half: names, identifiers and track counts for the ids that matched.
    *
-   * A `LEFT JOIN` rather than an inner one so an artist whose last track was
-   * removed still reports as a row with zero tracks instead of vanishing —
-   * which is the honest answer, and lets the pane say "you had this" rather than
-   * flipping a relation between owned and unowned as a rescan runs.
+   * A `LEFT JOIN` because an artist can be in the library as an album artist
+   * alone, and is owned with zero tracks of their own. One with neither is not
+   * in the library: the row is only kept for the star or the identity on it.
    *
    * Built per call rather than prepared once, because the placeholder count is
    * the batch size. `better-sqlite3` caches prepared statements internally, so
@@ -145,61 +148,67 @@ export function createLibraryArtistLookup(db: Database.Database): LibraryArtistL
    */
   function rowsById(ids: readonly number[]): Map<number, LibraryArtistRow> {
     const found = new Map<number, LibraryArtistRow>()
-    if (ids.length === 0) return found
+    const unique = [...new Set(ids)]
+    if (unique.length === 0) return found
 
     const statement = db.prepare(`
       SELECT a.id AS artistId, a.name AS name, a.mbid AS mbid, COUNT(t.id) AS trackCount
         FROM artists a
         LEFT JOIN tracks t ON t.artist_id = a.id
-       WHERE a.id IN (${ids.map(() => '?').join(', ')})
+       WHERE a.id IN (${unique.map(() => '?').join(', ')})
        GROUP BY a.id
+      HAVING COUNT(t.id) > 0
+          OR EXISTS (SELECT 1 FROM albums al JOIN tracks at ON at.album_id = al.id
+                      WHERE al.album_artist_id = a.id)
     `)
 
-    for (const row of statement.all(...ids) as LibraryArtistRow[]) {
+    for (const row of statement.all(...unique) as LibraryArtistRow[]) {
       found.set(row.artistId, row)
     }
     return found
   }
 
-  const selectByMbid = db.prepare<[string]>(`SELECT id FROM artists WHERE mbid = ?`)
+  /** The first of these ids, in order, that is in the library at all. */
+  function firstOf(
+    ids: readonly number[],
+    rows: ReadonlyMap<number, LibraryArtistRow>
+  ): LibraryArtistRow | undefined {
+    const id = ids.find((candidate) => rows.has(candidate))
+    return id === undefined ? undefined : rows.get(id)
+  }
+
+  const selectByMbid = db.prepare<[string]>(`SELECT id FROM artists WHERE mbid = ? ORDER BY id`)
 
   return {
     match(keys): Map<string, MatchedLibraryArtist> {
       const matched = new Map<string, MatchedLibraryArtist>()
       if (keys.length === 0) return matched
 
-      // Identity first, and only then the guess. Resolved with the index built
-      // at most once for the whole batch.
-      const byMbid = new Map<string, number>()
-      const byName = new Map<string, number>()
-
-      let names: Map<string, number> | null = null
-      for (const key of keys) {
-        const identified = selectByMbid.get(key.mbid) as { id: number } | undefined
-        if (identified) {
-          byMbid.set(key.mbid, identified.id)
-          continue
-        }
-
-        names ??= nameIndex()
-        const candidate = names.get(compareKey(key.name))
-        if (candidate !== undefined) byName.set(key.mbid, candidate)
+      // Identity first, and only then the guess, which is asked only about the
+      // artists identity did not settle — so a batch that needs no names never
+      // builds the index.
+      const byMbid = keys.map((key) => ({
+        key,
+        ids: (selectByMbid.all(key.mbid) as { id: number }[]).map((row) => row.id)
+      }))
+      const identified = rowsById(byMbid.flatMap(({ ids }) => ids))
+      for (const { key, ids } of byMbid) {
+        const row = firstOf(ids, identified)
+        if (row) matched.set(key.mbid, { ...row, basis: 'mbid' })
       }
 
-      const rows = rowsById([...new Set([...byMbid.values(), ...byName.values()])])
-
-      for (const [mbid, artistId] of byMbid) {
-        const row = rows.get(artistId)
-        if (row) matched.set(mbid, { ...row, basis: 'mbid' })
-      }
-
-      for (const [mbid, artistId] of byName) {
-        const row = rows.get(artistId)
+      const unsettled = keys.filter((key) => !matched.has(key.mbid))
+      if (unsettled.length === 0) return matched
+      const names = nameIndex()
+      const byName = unsettled.map((key) => ({ key, ids: names.get(compareKey(key.name)) ?? [] }))
+      const named = rowsById(byName.flatMap(({ ids }) => ids))
+      for (const { key, ids } of byName) {
+        const row = firstOf(ids, named)
         if (!row) continue
         // The guard rail. A library artist that already knows it is somebody
         // else is not this artist, whatever the two names fold to.
-        if (row.mbid !== null && row.mbid !== mbid) continue
-        matched.set(mbid, { ...row, basis: 'name' })
+        if (row.mbid !== null && row.mbid !== key.mbid) continue
+        matched.set(key.mbid, { ...row, basis: 'name' })
       }
 
       return matched

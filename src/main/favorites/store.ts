@@ -320,6 +320,10 @@ export class FavoriteStore {
       // that have none, which is the field's documented empty value rather than a
       // failure. The subquery is correlated and bounded — one probe per listed
       // artist, and the list itself is capped short.
+      //
+      // Only artists with something to play. A star outlives its artist's last
+      // track, so that it is still there when the folder comes back, but listing
+      // it meanwhile would be a row that opens on nothing.
       listArtists: db.prepare(`
         SELECT
           a.id AS id,
@@ -333,6 +337,9 @@ export class FavoriteStore {
           ) AS artworkHash
         FROM artist_favorites f
         JOIN artists a ON a.id = f.artist_id
+        WHERE EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = a.id)
+           OR EXISTS (SELECT 1 FROM albums al JOIN tracks t ON t.album_id = al.id
+                      WHERE al.album_artist_id = a.id)
         ORDER BY f.favorited_at DESC, f.artist_id DESC
         LIMIT @limit
       `)
