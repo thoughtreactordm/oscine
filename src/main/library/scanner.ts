@@ -5,7 +5,13 @@ import type { ScanProgress, ScanSummary } from '@shared/library'
 import { toAbsPath, toRelPath } from '../db/paths'
 import type { MetadataReader, TrackTags } from './metadata'
 import type { LibraryStore, RootMounts, RootRow, ScannedTrack } from './store'
-import { hasSupportedExtension, walkAudioFiles, walkAudioFilesFrom, type AudioFile } from './walk'
+import {
+  hasSupportedExtension,
+  leadsBackInside,
+  walkAudioFiles,
+  walkAudioFilesFrom,
+  type AudioFile
+} from './walk'
 
 /**
  * The scan: a folder on disk becomes rows in the database.
@@ -319,6 +325,9 @@ export async function reconcilePaths(
     try {
       const info = await stat(scope.absPath)
       if (info.isDirectory()) {
+        if ((await isLink(scope.absPath)) && (await leadsBackInside(root.path, scope.absPath))) {
+          continue
+        }
         for await (const file of walkAudioFilesFrom(root.path, scope.absPath, noteError)) {
           found.set(file.relPath, file)
         }
@@ -483,7 +492,7 @@ async function findAwayPaths(
       if (absPath === null) continue
       const detachable =
         mounts.relPaths.has(scope) ||
-        (await isLink(absPath)) ||
+        ((await isLink(absPath)) && !(await leadsBackInside(rootPath, absPath))) ||
         (!mounts.known && (await isEmptyDirectory(absPath)))
       if (detachable && !(await holdsAudio(scope))) away.push(absPath)
     }
