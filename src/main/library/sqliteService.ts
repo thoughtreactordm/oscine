@@ -551,14 +551,18 @@ export class SqliteLibraryService implements LibraryService {
     return buildTagFieldEditState(rows, keys)
   }
 
-  async retireWrittenOverrides(trackId: number, fields: readonly WritebackField[]): Promise<void> {
+  async retireWrittenOverrides(
+    trackId: number,
+    fields: readonly WritebackField[],
+    readAt: number = Date.now()
+  ): Promise<void> {
     // A verified write proves `file == override` for every flushed key, so the
     // generic rows go too (W16-17) — the rescan never reads these fields, and
     // this is the only thing that retires them.
     const grouped = fields.filter(isGroupedWritebackField)
     const generic = fields.filter((field): field is TagFieldKey => !isGroupedWritebackField(field))
-    this.store.retireWrittenOverrides(trackId, grouped, Date.now())
-    this.tagOverrides.revert([trackId], generic)
+    this.store.retireWrittenOverrides(trackId, grouped, Date.now(), readAt)
+    this.tagOverrides.retire(trackId, generic, readAt)
     // W25-6 (oscine-replaygain OQ5): a flush does not re-index, so a written
     // ReplayGain value is re-read here and the track takes what the file holds.
     if (generic.some((field) => (REPLAYGAIN_TAG_KEYS as readonly string[]).includes(field))) {

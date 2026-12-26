@@ -241,6 +241,24 @@ describe('track overrides', () => {
     expect(store.pendingWritebackTrackIds()).toContain(track)
   })
 
+  it('keeps a correction made after the flush read the one it wrote', () => {
+    const track = insertTrack('a.flac', { title: 'Old' })
+    store.setOverrides([track], { title: 'Written' }, NOW)
+    store.setArtworkOverride(track, 'a'.repeat(64), 'image/png', NOW)
+    const readAt = NOW + 5
+    // The write takes a while, and both are changed again before it is done.
+    store.setOverrides([track], { title: 'Second thoughts' }, NOW + 10)
+    store.setArtworkOverride(track, 'b'.repeat(64), 'image/png', NOW + 10)
+
+    store.retireWrittenOverrides(track, ['title', 'artwork'], NOW + 20, readAt)
+
+    expect(store.overrideEditState([track]).title).toMatchObject({
+      value: 'Second thoughts',
+      overridden: true
+    })
+    expect(store.getArtworkOverride(track)?.imageHash).toBe('b'.repeat(64))
+  })
+
   it('records a genre override as the effective genre without a re-scan', () => {
     const track = insertTrack('a.flac', { title: 'Song', genre: 'Rock' })
 

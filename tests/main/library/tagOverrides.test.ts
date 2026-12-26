@@ -84,6 +84,14 @@ describe('track tag overrides', () => {
     expect(rawRows(track)).toEqual([])
   })
 
+  it('retires what a flush wrote, but not a field corrected again meanwhile', () => {
+    const track = insertTrack('a.flac')
+    store.set([track], { conductor: 'Karajan', publisher: 'DG' }, NOW)
+    store.set([track], { publisher: 'Decca' }, NOW + 10)
+    store.retire(track, ['conductor', 'publisher'], NOW + 5)
+    expect([...store.get(track)]).toEqual([['publisher', 'Decca']])
+  })
+
   it('touches only the fields present in the patch', () => {
     const track = insertTrack('a.flac')
     store.set([track], { conductor: 'Karajan', publisher: 'DG' }, NOW)

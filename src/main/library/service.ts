@@ -161,7 +161,11 @@ export interface LibraryService {
    */
   getTagFieldEditState(trackIds: readonly number[]): Promise<TagFieldEditState>
   /** Retires a track's just-flushed override columns after a write-back (W16-6/7). */
-  retireWrittenOverrides(trackId: number, fields: readonly WritebackField[]): Promise<void>
+  retireWrittenOverrides(
+    trackId: number,
+    fields: readonly WritebackField[],
+    readAt?: number
+  ): Promise<void>
   /**
    * Ingests a cover the operator picks from a native dialog — **W16-10**.
    *

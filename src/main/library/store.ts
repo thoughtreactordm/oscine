@@ -872,6 +872,9 @@ function prepareStatements(db: Database.Database) {
       'SELECT image_hash AS imageHash, mime FROM artwork_overrides WHERE track_id = ?'
     ),
     deleteArtworkOverride: db.prepare('DELETE FROM artwork_overrides WHERE track_id = ?'),
+    retireArtworkOverride: db.prepare(
+      'DELETE FROM artwork_overrides WHERE track_id = ? AND created_at <= ?'
+    ),
     // Every override, with the abs-path parts the reconcile pass needs to read
     // the file's front cover fresh (R7). Joined to roots so the path is rejoined
     // per-platform on read — never an absolute path stored on the row.
@@ -2618,19 +2621,29 @@ export class LibraryStore {
    * pending list and clears its "modified" mark; fields left unflushed keep
    * their override and stay pending. Grouped fields only — the generic
    * corrections are `TagOverrideStore`'s to retire.
+   *
+   * `readAt` is when the flush read the corrections it wrote. One edited after
+   * that is not in the file, so it stays. The row has a single timestamp, so an
+   * edit to one field also holds back the others; the re-scan the write brings on
+   * retires those, as it does any correction the file has caught up with.
    */
   retireWrittenOverrides(
     trackId: number,
     fields: readonly GroupedWritebackField[],
-    now: number
+    now: number,
+    readAt: number = now
   ): void {
     if (fields.length === 0) return
     const retire = this.db.transaction(() => {
+      if (fields.includes('artwork')) {
+        this.statements.retireArtworkOverride.run(trackId, readAt)
+      }
+      const row = this.db
+        .prepare('SELECT 1 FROM track_overrides WHERE track_id = ? AND updated_at <= ?')
+        .get(trackId, readAt)
+      if (row === undefined) return
       for (const field of fields) {
-        if (field === 'artwork') {
-          this.removeArtworkOverride(trackId)
-          continue
-        }
+        if (field === 'artwork') continue
         this.clearOverrideColumn(trackId, WRITEBACK_TO_OVERRIDE_COLUMN[field], now)
       }
       this.db

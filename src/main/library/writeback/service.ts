@@ -77,8 +77,15 @@ export interface TagWritebackServiceDeps {
   readonly write?: WriteFn
   /** All tracks with an unwritten correction — the pending set. Defaults to none. */
   readonly pendingTrackIds?: () => readonly number[] | Promise<readonly number[]>
-  /** Retires a track's just-flushed override columns. Defaults to a no-op. */
-  readonly retire?: (trackId: number, fields: readonly WritebackField[]) => void | Promise<void>
+  /**
+   * Retires a track's just-flushed override columns, leaving any corrected again
+   * after `readAt`, when the flush read them. Defaults to a no-op.
+   */
+  readonly retire?: (
+    trackId: number,
+    fields: readonly WritebackField[],
+    readAt: number
+  ) => void | Promise<void>
   /** Genre canonicalization (W16-5), applied identically to preview and apply. */
   readonly canonicalize?: GenreCanonicalizer
   /**
@@ -167,7 +174,8 @@ export class TagWritebackService {
   private readonly pendingTrackIds: () => readonly number[] | Promise<readonly number[]>
   private readonly retire: (
     trackId: number,
-    fields: readonly WritebackField[]
+    fields: readonly WritebackField[],
+    readAt: number
   ) => void | Promise<void>
   private readonly canonicalize?: GenreCanonicalizer
   private readonly resolveArtwork?: (trackId: number) => Promise<ArtworkWriteIntent>
@@ -292,6 +300,7 @@ export class TagWritebackService {
       await this.batch(async () => {
         for (const selection of selections) {
           if (token.aborted) break
+          const readAt = Date.now()
           const outcome = await this.flushOne(selection)
           outcomes.push(outcome)
           if (outcome.status === 'written') written += 1
@@ -300,7 +309,9 @@ export class TagWritebackService {
           // Written or skipped means the file now holds the selected fields, so
           // their overrides have done their job and are retired — the track leaves
           // the pending list and loses its "modified" mark. A failure keeps them.
-          if (outcome.status !== 'failed') await this.retire(selection.trackId, selection.fields)
+          if (outcome.status !== 'failed') {
+            await this.retire(selection.trackId, selection.fields, readAt)
+          }
           emitProgress(false)
         }
       })
