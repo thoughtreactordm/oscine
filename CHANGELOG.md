@@ -69,6 +69,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Metadata editor**: An emptied or mistyped year, track or disc number is now reported and the editor stays open, instead of closing as if it had been saved. Closing the editor with Escape or a click outside asks before discarding what you typed.
 - **Metadata editor**: Reverting a field to the file now says so when the file cannot be read, instead of closing with the correction still in place.
 - **Artist picker**: Opening "Not this artist?" while the track is changing can no longer bring back the previous artist and correct them instead.
+- **Tags**: Renaming one of your tags to a name that already exists as a suggestion keeps it as your own tag.
 
 ## [1.2.2] - 2026-12-21
 

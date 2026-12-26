@@ -347,6 +347,19 @@ describe('renameTag', () => {
     ])
   })
 
+  it('keeps a tag the operator’s own when it merges into a suggestion', () => {
+    const track = seedTrack()
+    const other = seedTrack()
+    store.addTag([track, other], 'Electronic', 'suggested')
+    const merge = store.addTag([track], 'Electronica', 'user')!
+
+    store.renameTag(merge.id, 'Electronic')
+
+    const sourceOn = (id: number) => store.tagsForTrack(id).user.map((tag) => tag.source)
+    expect(sourceOn(track)).toEqual(['user'])
+    expect(sourceOn(other)).toEqual(['suggested'])
+  })
+
   it('dedupes when a merge target track already carries both tags', () => {
     const track = seedTrack()
     const keep = store.addTag([track], 'Electronic', 'user')!

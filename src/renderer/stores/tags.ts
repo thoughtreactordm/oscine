@@ -255,12 +255,15 @@ export const useTagsStore = defineStore('tags', () => {
   function applyRenamed(tagId: number, tag: Tag): void {
     // A rename can touch any cached track that carries the old id, not a known
     // batch — so every view is rewritten: the old id becomes the survivor's,
-    // relabelled, and a track that already held the survivor keeps one copy.
+    // relabelled, and a track that already held the survivor keeps one copy, the
+    // operator's own if either was.
     for (const [trackId, view] of trackTags.value) {
-      if (!view.user.some((t) => t.id === tagId)) continue
+      const merged = view.user.filter((t) => t.id === tagId || t.id === tag.id)
+      if (!merged.some((t) => t.id === tagId)) continue
+      const source = merged.some((t) => t.source === 'user') ? 'user' : merged[0]!.source
       const seen = new Set<number>()
       const user = view.user
-        .map((t) => (t.id === tagId ? { id: tag.id, label: tag.label, source: t.source } : t))
+        .map((t) => (merged.includes(t) ? { id: tag.id, label: tag.label, source } : t))
         .filter((t) => {
           if (seen.has(t.id)) return false
           seen.add(t.id)
