@@ -1,6 +1,7 @@
 import { app } from 'electron'
-import { existsSync, renameSync } from 'node:fs'
-import { basename } from 'node:path'
+import { existsSync, readdirSync, readlinkSync, renameSync, rmdirSync } from 'node:fs'
+import { basename, join } from 'node:path'
+import { USER_DATA_ARTIFACTS } from './db/artifacts'
 
 /**
  * The one-time relocation of the userData directory across the Fermata → Oscine
@@ -16,6 +17,11 @@ import { basename } from 'node:path'
  *
  * The directory is renamed, not copied: it is a same-filesystem move within the
  * userData parent, which is atomic and cannot half-populate the new location.
+ *
+ * What it cannot rely on is the new directory being absent. Electron creates it
+ * before the first line of the app has run, and taking the single-instance lock
+ * puts files in it, so "does it exist" is true on the very launch this is for.
+ * The question that matters is whether Oscine has ever kept anything there.
  */
 
 /**
@@ -39,21 +45,25 @@ export interface UserDataMigration {
   readonly to: string
 }
 
-/** The single filesystem question this needs, injected so a test never touches a disk. */
+/** What is on disk, injected so a plan can be tested without one. */
 export interface UserDataMigrationProbe {
-  exists(path: string): boolean
+  /** The names in a directory, or `null` when there is no such directory. */
+  list(path: string): readonly string[] | null
 }
+
+const ARTIFACT_NAMES: ReadonlySet<string> = new Set(
+  USER_DATA_ARTIFACTS.map((artifact) => artifact.name)
+)
 
 /**
  * What to move, or `null` when there is nothing to do.
  *
- * `null` for every case that is not "the old directory is there and the new one
- * is not": an unknown identity, a fresh install with no old directory, and —
- * the important one — a new directory that already exists. A populated new
- * directory means the app has already run under the new name, and moving the
- * old one over it would bury the current library under a stale copy. The
- * caller having already migrated once is exactly the state this must refuse to
- * touch, which is what makes running it on every launch safe.
+ * `null` for an unknown identity, for a fresh install with no old directory, and
+ * — the important one — for a new directory that Oscine has already used. The
+ * library is the first thing a launch creates, so any of our own files being
+ * there means the app has run under the new name, and moving the old directory
+ * over it would bury the current library under a stale copy. That is what makes
+ * asking on every launch safe. Files that are only Electron's say nothing.
  */
 export function planUserDataMigration(
   currentUserData: string,
@@ -70,25 +80,126 @@ export function planUserDataMigration(
   // Slicing off the basename keeps whatever separator the input already used.
   const from = currentUserData.slice(0, currentUserData.length - currentName.length) + legacyName
   if (from === to) return null
-  if (!probe.exists(from)) return null
-  if (probe.exists(to)) return null
+  if (probe.list(from) === null) return null
+  if (probe.list(to)?.some((name) => ARTIFACT_NAMES.has(name))) return null
   return { from, to }
+}
+
+export type UserDataMigrationOutcome =
+  | (UserDataMigration & {
+      readonly status: 'moved'
+      /** Where the files Electron had already put in the new directory went, if any. */
+      readonly setAside: string | null
+    })
+  /** It could not be moved now. Nothing has changed, and this launch must use `from`. */
+  | (UserDataMigration & { readonly status: 'deferred'; readonly error: unknown })
+
+const nodeProbe: UserDataMigrationProbe = {
+  list(path) {
+    try {
+      return readdirSync(path)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null
+      throw error
+    }
+  }
+}
+
+/**
+ * Carries a plan out: the old directory becomes the new one, whole, or nothing
+ * changes at all.
+ *
+ * Nothing is ever deleted except a directory that is already empty. Files in the
+ * way are renamed aside with the directory that holds them, and put back if the
+ * move then fails.
+ */
+export function moveUserData({ from, to }: UserDataMigration): UserDataMigrationOutcome {
+  try {
+    if (inUse(from)) throw new Error('The old directory is in use by a running Fermata.')
+    const setAside = clearTheWay(to)
+    try {
+      renameSync(from, to)
+    } catch (error) {
+      if (setAside !== null) renameSync(setAside, to)
+      throw error
+    }
+    return { status: 'moved', from, to, setAside }
+  } catch (error) {
+    return { status: 'deferred', from, to, error }
+  }
+}
+
+/** Frees the name `path`, and says where what was there has gone. */
+function clearTheWay(path: string): string | null {
+  if (!existsSync(path)) return null
+  try {
+    // Refuses a directory with anything in it, which is the check as well as
+    // the act.
+    rmdirSync(path)
+    return null
+  } catch {
+    let n = 1
+    while (existsSync(`${path}.unused-${n}`)) n += 1
+    const aside = `${path}.unused-${n}`
+    renameSync(path, aside)
+    return aside
+  }
+}
+
+/**
+ * Whether a live process holds the directory's single-instance lock.
+ *
+ * Only Linux needs asking: Chromium's lock there is a symlink to `host-pid`, and
+ * a directory can be renamed from under the process using it. Windows refuses
+ * that rename by itself.
+ */
+function inUse(directory: string): boolean {
+  let holder: string
+  try {
+    holder = readlinkSync(join(directory, 'SingletonLock'))
+  } catch {
+    return false
+  }
+  const pid = Number(holder.slice(holder.lastIndexOf('-') + 1))
+  if (!Number.isInteger(pid) || pid <= 0) return false
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (error) {
+    // Alive, and someone else's.
+    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  }
 }
 
 /**
  * Performs the relocation if one is due, and reports what it did.
  *
- * Returns the move that happened, or `null` when none was. **Must be called
- * synchronously before `app.whenReady()`**, not from inside it: Electron creates
- * the userData directory as it becomes ready, and `planUserDataMigration`
- * refuses once the destination exists, so a call made after ready always finds
- * the new directory already there and no-ops — stranding the old library under
- * the pre-rename name. A `null` return is the ordinary case on every launch
- * after the first under the new name.
+ * **Must be called before `app.requestSingleInstanceLock()`**, which writes the
+ * lock into the userData directory and holds it open from then on: after that
+ * the directory can no longer be replaced as a whole. Two launches cannot both
+ * move it — the rename is atomic, and the one that loses finds nothing left to
+ * plan.
+ *
+ * When the move cannot be made the app is pointed at the old directory for this
+ * launch. Carrying on in the new one would open on an empty library, and creating
+ * that library is what would stop every later launch from trying again.
  */
-export function migrateUserDataDirectory(): UserDataMigration | null {
-  const plan = planUserDataMigration(app.getPath('userData'), { exists: existsSync })
+export function migrateUserDataDirectory(): UserDataMigrationOutcome | null {
+  let plan: UserDataMigration | null
+  try {
+    plan = planUserDataMigration(app.getPath('userData'), nodeProbe)
+  } catch (error) {
+    // A directory that cannot be read cannot be judged, so neither is touched.
+    console.warn('[oscine] could not look for a library to migrate:', error)
+    return null
+  }
   if (plan === null) return null
-  renameSync(plan.from, plan.to)
-  return plan
+  const outcome = moveUserData(plan)
+  // Lost the race above: the directory was moved between the plan and the move.
+  if (outcome.status === 'deferred' && !existsSync(plan.from)) return null
+  if (outcome.status === 'deferred') {
+    app.setPath('userData', plan.from)
+    app.setPath('sessionData', plan.from)
+  }
+  return outcome
 }

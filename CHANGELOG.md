@@ -15,6 +15,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Playlist export**: The suggested file name is one Windows accepts for playlists called things like "CON.mix", and is no longer too long to save when a name is mostly emoji.
 - **Exports**: Exporting a playlist, the settings or a theme no longer replaces an existing file without asking when you leave the extension off the name; the new file is saved beside it as "name (2)". If the disk fills up during an export, the older file is kept.
 - **Closing the window**: The track you are listening to is now counted, and scrobbled, when you close the window during it. Settings changed just before quitting are kept, and closing no longer takes two seconds.
+- **Upgrading from Fermata**: The first launch of Oscine now brings your Fermata library, playlists and settings along instead of starting empty. If you have already used Oscine, that library stays as it is, and the old one is still in the Fermata folder beside it.
 
 ## [1.2.2] - 2026-12-21
 

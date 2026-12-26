@@ -542,6 +542,18 @@ function createWindow(backgroundColor: string, startup: WindowStartup): BrowserW
   return win
 }
 
+// The Fermata → Oscine rename moves the userData directory the whole library
+// lives in, so this has to run before anything resolves a path under it — and
+// before the single-instance lock, which is a set of files inside it. Inert
+// after the first launch under the new name.
+const relocated = migrateUserDataDirectory()
+if (relocated?.status === 'moved') {
+  console.info(`[oscine] migrated userData ${relocated.from} → ${relocated.to}`)
+  if (relocated.setAside !== null) console.info(`[oscine] kept ${relocated.setAside}`)
+} else if (relocated?.status === 'deferred') {
+  console.warn(`[oscine] using ${relocated.from}, which could not be moved yet:`, relocated.error)
+}
+
 // A second instance would open a second connection to the same SQLite file
 // (W2-1). Cheaper to forbid now than to debug as corruption later.
 if (!app.requestSingleInstanceLock()) {
@@ -554,19 +566,6 @@ if (!app.requestSingleInstanceLock()) {
   )
   app.quit()
 } else {
-  // The Fermata → Oscine rename moves the userData directory the whole library
-  // lives in, so this has to run before anything resolves a path under it — and,
-  // critically, before `app.whenReady()`. Electron creates the userData
-  // directory as it becomes ready, and `planUserDataMigration` refuses once the
-  // destination exists, so that it can never bury a live library under a stale
-  // copy. Called from inside `whenReady` — as it was — it always found the
-  // freshly-created empty `oscine` directory already there and did nothing,
-  // stranding the real library under the old name. Synchronous, holds the
-  // single-instance lock (the `else` branch), and inert after the first launch
-  // under the new name.
-  const relocated = migrateUserDataDirectory()
-  if (relocated) console.info(`[oscine] migrated userData ${relocated.from} → ${relocated.to}`)
-
   // Must happen before the app is ready, or the scheme is not privileged and
   // fetch() against it fails in ways that look like a CSP problem.
   registerTrackScheme()
