@@ -71,8 +71,9 @@ export interface GenreValue {
 /**
  * The genre field's before/after — multi-valued, unlike every other field.
  *
- * `current` is the file's present genre frame, split the same way the scanner
- * derives `track_genres`. `proposed` is the merged set: the base genres (the
+ * `current` is the file's present genre frame — every value of it, not only the
+ * first one the library indexes — split the same way the scanner derives
+ * `track_genres`. `proposed` is the merged set: the base genres (the
  * operator's `genre` override, or the file's own when there is none) with the
  * user/suggested tag layer unioned on and canonicalization applied. `changed` is
  * true when the two lists differ in identity *or* spelling *or* order — any of
@@ -207,7 +208,7 @@ export type GroupedWritebackField =
  * joined from the registry rather than listed here, so a field added there is a
  * selectable key without an edit to this file. A selection is a subset of these
  * per track; the flush writes a field's `proposed` value only when its key is
- * selected, and keeps the file's current value for the rest.
+ * selected, and does not touch the file's own value for the rest.
  */
 export type WritebackField = GroupedWritebackField | TagFieldKey
 

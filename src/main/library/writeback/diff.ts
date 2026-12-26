@@ -47,8 +47,9 @@ import { canonicalTagValue, refusedTagField, type TagFieldValues } from './gener
  *
  * "Override replaces base, tags union on." The base genre set is the operator's
  * `genre` override split into a frame when set, and the file's own genre frame
- * otherwise — the same `splitGenres` the scanner derives `track_genres` with, so
- * a flush written here and re-scanned round-trips to the same set. The
+ * otherwise, every value of it — the same `splitGenres` the scanner derives
+ * `track_genres` with, so a flush written here and re-scanned round-trips to the
+ * same set. The
  * user/suggested tags union on by key, contributing only genres the base does not
  * already carry. Canonicalization then rewrites spellings across the whole set.
  */
@@ -154,6 +155,21 @@ function frame(genre: string | null): GenreValue[] {
   return splitGenres(genre).map(({ key, genre: label }) => ({ key, label }))
 }
 
+/**
+ * The file's whole genre frame, every value of it.
+ *
+ * The library indexes only the first value (`primaryGenre`), but a genre write
+ * replaces the frame, so a diff against the first alone would drop the others
+ * without ever showing them.
+ */
+function fileFrame(file: Pick<TrackTags, 'genre' | 'genres'>): GenreValue[] {
+  const byKey = new Map<string, GenreValue>()
+  for (const value of (file.genres ?? [file.genre]).flatMap(frame)) {
+    if (!byKey.has(value.key)) byKey.set(value.key, value)
+  }
+  return [...byKey.values()]
+}
+
 /** Whether two genre frames differ in identity, spelling, or order. */
 function genreFramesDiffer(a: readonly GenreValue[], b: readonly GenreValue[]): boolean {
   if (a.length !== b.length) return true
@@ -169,7 +185,7 @@ function genreFramesDiffer(a: readonly GenreValue[], b: readonly GenreValue[]): 
  * on" rather than fight over the same key.
  */
 function genreDiff(input: PendingWriteInput): GenreDiff {
-  const current = frame(input.file.genre)
+  const current = fileFrame(input.file)
 
   // Base: the override's genre frame when set, the file's own otherwise.
   const base = input.override.genre !== null ? frame(input.override.genre) : current
@@ -331,7 +347,7 @@ export function redundantOverrideColumns(
   if (override.track_no !== null && override.track_no === file.trackNo) redundant.push('track_no')
   if (override.disc_no !== null && override.disc_no === file.discNo) redundant.push('disc_no')
   if (override.year !== null && override.year === file.year) redundant.push('year')
-  if (override.genre !== null && !genreFramesDiffer(frame(override.genre), frame(file.genre))) {
+  if (override.genre !== null && !genreFramesDiffer(frame(override.genre), fileFrame(file))) {
     redundant.push('genre')
   }
   return redundant

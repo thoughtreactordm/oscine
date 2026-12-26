@@ -10,6 +10,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 
 ### Fixed
 - **Disconnected drives**: Starting or rescanning while a music drive is unmounted no longer clears its tracks, or the favorites, playlist entries and play history attached to them. A second drive mounted or linked inside a library folder is covered too. A library folder, or such a drive, with no audio files left in it now keeps its tracks until the files return or you remove the library folder.
+- **Tag write-back**: Saving one corrected field to a file no longer cuts the others down to one artist, one genre and a year. Only the fields you approve are written, and a genre tag you add joins every genre already in the file.
 
 ## [1.2.2] - 2026-12-21
 

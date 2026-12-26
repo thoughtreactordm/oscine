@@ -204,6 +204,7 @@ function normText(value: string | null): string | null {
 /**
  * Whether the file now holds the desired tags, or the first field that does not.
  *
+ * Only the fields the write set are checked; an omitted one was never assigned.
  * Verifies through `after` — a fresh read from the production reader — so a pass
  * means a re-scan would see exactly the merged state, not merely that the
  * container library agrees with itself. Genre is compared as the frame the app
@@ -214,34 +215,36 @@ function normText(value: string | null): string | null {
  * corrupt.
  */
 function verify(after: TrackTags, desired: WritableTags): string | null {
-  const scalar: ReadonlyArray<[string, string | number | null, string | number | null]> = [
-    ['title', after.title, normText(desired.title)],
-    ['artist', after.artist, normText(desired.artist)],
-    ['album', after.album, normText(desired.album)],
+  const text = (value: string | null | undefined): string | null | undefined =>
+    value === undefined ? undefined : normText(value)
+  const checks: ReadonlyArray<
+    [string, string | number | null, string | number | null | undefined]
+  > = [
+    ['title', after.title, text(desired.title)],
+    ['artist', after.artist, text(desired.artist)],
+    ['album artist', after.albumArtist, text(desired.albumArtist)],
+    ['album', after.album, text(desired.album)],
     ['year', after.year, desired.year],
     ['track', after.trackNo, desired.trackNo],
     ['disc', after.discNo, desired.discNo]
   ]
-  // Album artist is verified only when the write set it; omitted means untouched.
-  const checks =
-    desired.albumArtist === undefined
-      ? scalar
-      : [...scalar, ['album artist', after.albumArtist, normText(desired.albumArtist)] as const]
   for (const [field, got, want] of checks) {
-    if (got !== want) {
+    if (want !== undefined && got !== want) {
       return `${field}: expected ${JSON.stringify(want)} but file holds ${JSON.stringify(got)}`
     }
   }
 
-  const gotGenres = splitGenres(after.genre)
-  const wantGenres = desired.genres
-  const genreMatch =
-    gotGenres.length === wantGenres.length &&
-    gotGenres.every((g, i) => g.key === wantGenres[i].key && g.genre === wantGenres[i].label)
-  if (!genreMatch) {
-    const shown = gotGenres.map((g) => g.genre)
-    const target = wantGenres.map((g) => g.label)
-    return `genres: expected ${JSON.stringify(target)} but file holds ${JSON.stringify(shown)}`
+  if (desired.genres !== undefined) {
+    const gotGenres = splitGenres(after.genre)
+    const wantGenres = desired.genres
+    const genreMatch =
+      gotGenres.length === wantGenres.length &&
+      gotGenres.every((g, i) => g.key === wantGenres[i].key && g.genre === wantGenres[i].label)
+    if (!genreMatch) {
+      const shown = gotGenres.map((g) => g.genre)
+      const target = wantGenres.map((g) => g.label)
+      return `genres: expected ${JSON.stringify(target)} but file holds ${JSON.stringify(shown)}`
+    }
   }
 
   return null

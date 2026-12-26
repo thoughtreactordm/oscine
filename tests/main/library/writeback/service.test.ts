@@ -186,7 +186,7 @@ describe('TagWritebackService.preview', () => {
 })
 
 describe('TagWritebackService.apply — selection', () => {
-  it('writes proposed for selected fields and the fresh current for the rest', async () => {
+  it('writes proposed for selected fields and leaves the rest alone', async () => {
     const pending = makePending(1, {
       title: changed('Old Title', 'New Title'),
       genres: genreDiff([{ key: 'a', label: 'A' }], [{ key: 'b', label: 'B' }], true)
@@ -199,9 +199,12 @@ describe('TagWritebackService.apply — selection', () => {
 
     expect(report).toMatchObject({ total: 1, written: 1, skipped: 0, failed: 0, cancelled: false })
     expect(calls).toHaveLength(1)
-    // Selected → proposed; deselected genre → the file's fresh current, not proposed.
-    expect(calls[0].desired.title).toBe('New Title')
-    expect(calls[0].desired.genres).toEqual([{ key: 'a', label: 'A' }])
+    // Selected → proposed; the deselected genre is not written at all.
+    expect(calls[0].desired).toEqual({
+      title: 'New Title',
+      artwork: { kind: 'unchanged' },
+      fields: {}
+    })
     expect(calls[0].absPath).toBe('/music/1.flac')
   })
 
@@ -454,8 +457,14 @@ describe('writableTagsFromSelection / selectionChangesFile', () => {
     const desired = writableTagsFromSelection(pending, new Set<WritebackField>(['title', 'genres']))
     expect(desired.title).toBe('New')
     expect(desired.genres).toEqual([{ key: 'b', label: 'B' }])
-    expect(desired.year).toBe(2019) // deselected → current
+    expect('year' in desired).toBe(false) // changed, but deselected
     expect(desired.artwork).toEqual({ kind: 'unchanged' })
+  })
+
+  it('omits a selected field that does not change the file', () => {
+    const all = new Set<WritebackField>(['title', 'artist', 'album', 'trackNo', 'discNo'])
+    const desired = writableTagsFromSelection(pending, all)
+    expect(Object.keys(desired).sort()).toEqual(['artwork', 'fields', 'title'])
   })
 
   it('reports whether the selection still changes the file', () => {

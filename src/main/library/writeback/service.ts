@@ -37,9 +37,9 @@ import {
  *
  * The renderer never sends tag *values* back — only which fields it approved, by
  * key. Main is the sole authority on what a file ends up holding: it re-derives
- * the diff, takes `proposed` for the selected fields and the file's own fresh
- * `current` for the rest, and writes the union. A compromised renderer can
- * choose *which* corrections to flush but cannot fabricate one.
+ * the diff, writes `proposed` for the selected fields that change the file, and
+ * leaves every other tag as the file holds it. A compromised renderer can choose
+ * *which* corrections to flush but cannot fabricate one.
  *
  * ## Never leak a path
  *

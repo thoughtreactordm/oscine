@@ -12,9 +12,34 @@ import {
   type TrackTags
 } from '../../../../src/main/library/metadata'
 import { writeTags, type WriteOutcome } from '../../../../src/main/library/writeback/engine'
-import { ARTWORK_UNCHANGED, type WritableTags } from '../../../../src/main/library/writeback/writer'
+import {
+  ARTWORK_UNCHANGED,
+  writableTagsFromSelection,
+  type WritableTags
+} from '../../../../src/main/library/writeback/writer'
 import { artworkHash } from '../../../../src/main/library/derivedArtwork'
-import { ByteVector, File as TagFile, Picture, PictureType } from 'node-taglib-sharp'
+import { parseFile } from 'music-metadata'
+import {
+  ByteVector,
+  CombinedTag,
+  File as TagFile,
+  Id3v2FrameIdentifiers,
+  Id3v2Tag,
+  Mpeg4AppleDataBoxFlagType,
+  Mpeg4AppleTag,
+  Mpeg4BoxType,
+  Picture,
+  PictureType,
+  StringType,
+  XiphComment
+} from 'node-taglib-sharp'
+import type { WritebackField } from '@shared/tagWriteback'
+import {
+  computePendingWrite,
+  NO_OVERRIDE,
+  type TrackOverrideRow,
+  type WritebackUserTag
+} from '../../../../src/main/library/writeback/diff'
 import {
   buildWritebackCorpus,
   CORRECTED,
@@ -397,6 +422,110 @@ roundTrip('writeTags — five-codec round-trip on the corpus (needs ffmpeg)', ()
       []
     )
   }, 120_000)
+
+  /**
+   * Corrections go through the same read, merge and selection the review does,
+   * because that is where the loss was: the app's reader keeps one artist, one
+   * genre value and a year, and the flush used to write those back over the
+   * fields nobody had touched.
+   */
+  describe('on a file with several artists, several genres and a full date', () => {
+    const HELD = {
+      artists: ['Osk', 'Wren Hale'],
+      albumArtists: ['Osk', 'Various Artists'],
+      genres: ['Jazz', 'Dub'],
+      date: '2015-06-01'
+    }
+
+    function seed(path: string): void {
+      const file = TagFile.createFromPath(path)
+      try {
+        file.tag.title = 'Old Title'
+        file.tag.performers = HELD.artists
+        file.tag.albumArtists = HELD.albumArtists
+        file.tag.genres = HELD.genres
+        const leaves = file.tag instanceof CombinedTag ? file.tag.tags : [file.tag]
+        for (const tag of leaves) {
+          if (tag instanceof XiphComment) tag.setFieldAsStrings('DATE', HELD.date)
+          if (tag instanceof Id3v2Tag) {
+            // 2.4, where a frame can hold several values and one whole date.
+            tag.version = 4
+            tag.setTextFrame(Id3v2FrameIdentifiers.TDRC, HELD.date)
+          }
+          if (tag instanceof Mpeg4AppleTag) {
+            // taglib's own setters join several values into one string; other
+            // taggers write one data atom each, which is the form at risk.
+            const several = (box: ByteVector, values: string[]): void =>
+              tag.setQuickTimeData(
+                box,
+                values.map((value) => ByteVector.fromString(value, StringType.UTF8)),
+                Mpeg4AppleDataBoxFlagType.ContainsText
+              )
+            several(Mpeg4BoxType.ART, HELD.artists)
+            several(Mpeg4BoxType.AART, HELD.albumArtists)
+            several(Mpeg4BoxType.GEN, HELD.genres)
+            tag.setQuickTimeString(Mpeg4BoxType.DAY, HELD.date)
+          }
+        }
+        file.save()
+      } finally {
+        file.dispose()
+      }
+    }
+
+    async function held(path: string) {
+      const { common } = await parseFile(path, { skipCovers: true })
+      return {
+        artists: common.artists,
+        albumArtists: common.albumartists,
+        genres: common.genre,
+        date: common.date
+      }
+    }
+
+    async function flush(
+      path: string,
+      fields: readonly WritebackField[],
+      corrections: { override?: Partial<TrackOverrideRow>; userTags?: WritebackUserTag[] }
+    ): Promise<WriteOutcome> {
+      const pending = computePendingWrite({
+        trackId: 1,
+        file: await readTrackTags(path),
+        override: { ...NO_OVERRIDE, ...corrections.override },
+        userTags: corrections.userTags ?? []
+      })
+      return writeTags(path, writableTagsFromSelection(pending, new Set(fields)))
+    }
+
+    it('changes only the title when only the title was corrected', async () => {
+      for (const track of manifest.tracks) {
+        seed(track.path)
+        expect(await held(track.path), track.id).toEqual(HELD)
+
+        const outcome = await flush(track.path, ['title'], { override: { title: 'New Title' } })
+
+        expect(outcome, track.id).toMatchObject({ ok: true })
+        expect((await readTrackTags(track.path)).title, track.id).toBe('New Title')
+        expect(await held(track.path), track.id).toEqual(HELD)
+      }
+    }, 120_000)
+
+    it('adds a tag to the genres the file already has', async () => {
+      for (const track of manifest.tracks) {
+        seed(track.path)
+
+        const outcome = await flush(track.path, ['genres'], {
+          userTags: [{ label: 'Ambient', source: 'user' }]
+        })
+
+        expect(outcome, track.id).toMatchObject({ ok: true })
+        expect(await held(track.path), track.id).toEqual({
+          ...HELD,
+          genres: ['Jazz; Dub; Ambient']
+        })
+      }
+    }, 120_000)
+  })
 
   // W16-14: the compilation fix has to land on every codec, and a flush that
   // does not carry it must leave the frame exactly as it was.

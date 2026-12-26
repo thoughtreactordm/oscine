@@ -220,6 +220,15 @@ describe('toTrackTags', () => {
     expect(toTrackTags(parsed({ genre: ['IDM', 'Electronic'] })).genre).toBe('IDM')
   })
 
+  it('lists every genre for the write-back, but only when there is more than one', () => {
+    expect(toTrackTags(parsed({ genre: ['IDM', ' ', 'Electronic'] })).genres).toEqual([
+      'IDM',
+      'Electronic'
+    ])
+    expect(toTrackTags(parsed({ genre: ['IDM', ' '] }))).not.toHaveProperty('genres')
+    expect(toTrackTags(parsed({}))).not.toHaveProperty('genres')
+  })
+
   it('leaves genre null when the file names none', () => {
     // The same value a track indexed before migration 10 carries. Both mean the
     // genre strand is absent for that track rather than empty.

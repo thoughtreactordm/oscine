@@ -188,6 +188,29 @@ describe('computePendingWrite — genre merge', () => {
     expect(pw.hasChanges).toBe(true)
   })
 
+  it('keeps every genre value in the file, not only the one the library indexes', () => {
+    const file = fileTags({ genre: 'Jazz', genres: ['Jazz', 'Dub'] })
+
+    const untouched = computePendingWrite({ trackId: 1, file, override: override(), userTags: [] })
+    expect(labels(untouched.genres.current)).toEqual(['Jazz', 'Dub'])
+    expect(untouched.genres.changed).toBe(false)
+
+    const tagged = computePendingWrite({
+      trackId: 1,
+      file,
+      override: override(),
+      userTags: [userTag('Ambient')]
+    })
+    expect(labels(tagged.genres.proposed)).toEqual(['Jazz', 'Dub', 'Ambient'])
+
+    // A correction to one of them still replaces the frame, and shows that it does.
+    const corrected = override({ genre: 'Jazz' })
+    const replaced = computePendingWrite({ trackId: 1, file, override: corrected, userTags: [] })
+    expect(replaced.genres.changed).toBe(true)
+    expect(labels(replaced.genres.proposed)).toEqual(['Jazz'])
+    expect(redundantOverrideColumns(file, corrected)).toEqual([])
+  })
+
   it('drops a tag whose key the base already carries, keeping the base spelling', () => {
     const pw = computePendingWrite({
       trackId: 1,

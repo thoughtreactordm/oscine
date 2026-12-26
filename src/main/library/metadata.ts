@@ -38,6 +38,13 @@ export interface TrackTags {
   bitDepth: number | null
   /** The first named genre, or `null`. See `primaryGenre`. */
   genre: string | null
+  /**
+   * Every genre value the file holds, present only when it holds more than one.
+   *
+   * The scan indexes {@link genre} alone. This is for the write-back diff, which
+   * replaces the whole genre frame and so has to know what else is in it.
+   */
+  genres?: readonly string[]
   /** `null` when the file carries no `REPLAYGAIN_*` (or, on Opus, `R128_*`) tags at all. */
   replayGain: ReplayGain | null
   /**
@@ -151,6 +158,12 @@ export function primaryGenre(genres: readonly string[] | undefined): string | nu
     if (value !== null) return value
   }
   return null
+}
+
+/** Every named genre value, or `undefined` when {@link primaryGenre} is all of them. */
+function multipleGenres(genres: readonly string[] | undefined): readonly string[] | undefined {
+  const named = (genres ?? []).map(text).filter((value) => value !== null)
+  return named.length > 1 ? named : undefined
 }
 
 /**
@@ -329,6 +342,7 @@ export function toTrackTags(metadata: IAudioMetadata): TrackTags {
   const { common, format } = metadata
   const duration = finite(format.duration)
   const codec = normaliseCodec(format.codec, format.container)
+  const genres = multipleGenres(common.genre)
 
   return {
     title: text(common.title),
@@ -344,6 +358,7 @@ export function toTrackTags(metadata: IAudioMetadata): TrackTags {
     channels: positiveInt(format.numberOfChannels),
     bitDepth: positiveInt(format.bitsPerSample),
     genre: primaryGenre(common.genre),
+    ...(genres === undefined ? {} : { genres }),
     replayGain: toReplayGain(metadata, codec),
     lyrics: extractLyrics(metadata)
   }
