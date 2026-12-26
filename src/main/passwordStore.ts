@@ -163,7 +163,9 @@ export function secretServiceActivationPaths(
     dataHome !== undefined && dataHome !== ''
       ? dataHome
       : posix.join(homeDirectory, '.local', 'share')
-  const dataDirs = (env.XDG_DATA_DIRS?.trim() ?? '/usr/local/share:/usr/share')
+  // `||` and not `??`: the specification gives an empty variable the same
+  // default as an unset one, and some session scripts export it empty.
+  const dataDirs = (env.XDG_DATA_DIRS?.trim() || '/usr/local/share:/usr/share')
     .split(':')
     .map((entry) => entry.trim())
     .filter((entry) => entry !== '')

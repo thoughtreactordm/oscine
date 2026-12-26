@@ -99,6 +99,13 @@ describe('whether a secret service is installed at all', () => {
     expect(secretServiceIsInstalled({}, HOME, probeOf({ [SERVICE]: true }))).toBe(true)
   })
 
+  it.each(['', '  '])('uses the default path when XDG_DATA_DIRS is %j', (value) => {
+    const path = '/usr/share/dbus-1/services/org.freedesktop.secrets.service'
+    expect(
+      secretServiceIsInstalled({ XDG_DATA_DIRS: value }, HOME, probeOf({ [path]: true }))
+    ).toBe(true)
+  })
+
   it('honours XDG_DATA_DIRS', () => {
     const path = '/opt/share/dbus-1/services/org.freedesktop.secrets.service'
     expect(
