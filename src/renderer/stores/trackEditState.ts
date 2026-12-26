@@ -113,6 +113,37 @@ export function createTrackEditState(deps: TrackEditDeps) {
   const errorMessage = ref<string | null>(null)
   const editState = ref<OverrideEditState | null>(null)
 
+  /**
+   * A step that failed after its editor had closed or moved on to other tracks.
+   * {@link errorMessage} belongs to the editor on screen, so these are shown apart.
+   */
+  const lateFailure = ref<string | null>(null)
+
+  /**
+   * One per opening of the editor. Everything here waits on main, and main may
+   * answer after the editor has closed or opened on other tracks. A reply is let
+   * into the form only while the opening that asked for it is still on screen.
+   */
+  let session = 0
+
+  interface Opening {
+    readonly current: () => boolean
+    readonly fail: (error: unknown, fallback: string) => void
+  }
+  function opening(): Opening {
+    const mine = session
+    const about = label.value
+    const current = (): boolean => mine === session
+    return {
+      current,
+      fail(error, fallback) {
+        const message = error instanceof Error ? error.message : fallback
+        if (current()) errorMessage.value = message
+        else lateFailure.value = about === '' ? message : `${about}: ${message}`
+      }
+    }
+  }
+
   // The editable form: the current value, the value it loaded with, and whether
   // the operator has asked to revert the field to what the file holds.
   const values = reactive<Fields>(emptyFields())
@@ -142,6 +173,7 @@ export function createTrackEditState(deps: TrackEditDeps) {
   // picker shows a prompt before the first search and an empty state after.
   const coverSearched = ref(false)
   const coverSearchError = ref<string | null>(null)
+  let coverSearch = 0
 
   // The generic fields (W16-18): the registry's sections, loaded lazily when the
   // "All fields" area first opens. Keyed by registry key; a revert drops the
@@ -195,21 +227,21 @@ export function createTrackEditState(deps: TrackEditDeps) {
     nextLabel: string,
     resolveIds: () => Promise<readonly number[]>
   ): Promise<void> {
+    close()
     open.value = true
     label.value = nextLabel
     loading.value = true
-    saving.value = false
-    errorMessage.value = null
-    editState.value = null
-    resetForm()
+    const mine = opening()
     try {
       const ids = await resolveIds()
+      if (!mine.current()) return
       trackIds.value = ids
       if (ids.length === 0) {
         loading.value = false
         return
       }
       const state = await overrides.getEditState(ids)
+      if (!mine.current()) return
       editState.value = state
       applyArtworkState(state)
       for (const field of OVERRIDE_FIELDS) {
@@ -218,9 +250,10 @@ export function createTrackEditState(deps: TrackEditDeps) {
         initial[field] = text
       }
     } catch (error) {
-      errorMessage.value = error instanceof Error ? error.message : 'Could not open the editor.'
+      // Nothing was lost by a failed open that is no longer on screen.
+      if (mine.current()) mine.fail(error, 'Could not open the editor.')
     } finally {
-      loading.value = false
+      if (mine.current()) loading.value = false
     }
   }
 
@@ -341,71 +374,64 @@ export function createTrackEditState(deps: TrackEditDeps) {
         OVERRIDE_FIELDS.some((field) => changed(field)))
   )
 
-  async function refreshArtwork(): Promise<void> {
-    if (trackIds.value.length === 0) return
-    const state = await overrides.getEditState([...trackIds.value])
-    if (editState.value) {
-      editState.value = { ...editState.value, artwork: state.artwork }
+  /**
+   * Runs one immediate cover action on the selection the editor holds. The library
+   * reloads whenever it lands; the form shows it only if this is still its editor.
+   */
+  async function coverAction(
+    fallback: string,
+    run: (ids: readonly number[]) => Promise<(() => void) | null>
+  ): Promise<void> {
+    if (artworkBusy.value || trackIds.value.length === 0) return
+    const mine = opening()
+    artworkBusy.value = true
+    errorMessage.value = null
+    try {
+      const show = await run([...trackIds.value])
+      if (show === null) return
+      markChanged()
+      if (!mine.current()) return
+      show()
+      artworkDirty.value = true
+    } catch (error) {
+      mine.fail(error, fallback)
+    } finally {
+      if (mine.current()) artworkBusy.value = false
     }
-    applyArtworkState(state)
-    markChanged()
+  }
+
+  function showCover(cover: ArtworkRef): void {
+    artworkRef.value = cover
+    artworkMixed.value = false
+    artworkOverridden.value = true
   }
 
   /** Opens the OS image picker in main and sets the cover on the whole selection. */
-  async function setCover(): Promise<void> {
-    if (artworkBusy.value || trackIds.value.length === 0) return
-    artworkBusy.value = true
-    errorMessage.value = null
-    try {
-      const result = await artwork.setFromDialog([...trackIds.value])
-      if (result === null) return
-      artworkRef.value = result
-      artworkMixed.value = false
-      artworkOverridden.value = true
-      artworkDirty.value = true
-      markChanged()
-    } catch (error) {
-      errorMessage.value = error instanceof Error ? error.message : 'The cover could not be set.'
-    } finally {
-      artworkBusy.value = false
-    }
+  function setCover(): Promise<void> {
+    return coverAction('The cover could not be set.', async (ids) => {
+      const result = await artwork.setFromDialog(ids)
+      return result === null ? null : () => showCover(result)
+    })
   }
 
   /** Tri-state clear: no cover now, and the flush strips the front cover. */
-  async function removeCover(): Promise<void> {
-    if (artworkBusy.value || trackIds.value.length === 0) return
-    artworkBusy.value = true
-    errorMessage.value = null
-    try {
-      await artwork.clear([...trackIds.value])
-      artworkRef.value = absentCover()
-      artworkMixed.value = false
-      artworkOverridden.value = true
-      artworkDirty.value = true
-      markChanged()
-    } catch (error) {
-      errorMessage.value =
-        error instanceof Error ? error.message : 'The cover could not be removed.'
-    } finally {
-      artworkBusy.value = false
-    }
+  function removeCover(): Promise<void> {
+    return coverAction('The cover could not be removed.', async (ids) => {
+      await artwork.clear(ids)
+      return () => showCover(absentCover())
+    })
   }
 
   /** Drops the override — back to the file's own cover. */
-  async function revertCover(): Promise<void> {
-    if (artworkBusy.value || trackIds.value.length === 0) return
-    artworkBusy.value = true
-    errorMessage.value = null
-    try {
-      await artwork.revert([...trackIds.value])
-      artworkDirty.value = true
-      await refreshArtwork()
-    } catch (error) {
-      errorMessage.value =
-        error instanceof Error ? error.message : 'The cover could not be reverted.'
-    } finally {
-      artworkBusy.value = false
-    }
+  function revertCover(): Promise<void> {
+    return coverAction('The cover could not be reverted.', async (ids) => {
+      await artwork.revert(ids)
+      const state = await overrides.getEditState(ids)
+      return () => {
+        if (editState.value) editState.value = { ...editState.value, artwork: state.artwork }
+        applyArtworkState(state)
+      }
+    })
   }
 
   /** Opens the network picker and runs a first search from the current fields. */
@@ -419,28 +445,38 @@ export function createTrackEditState(deps: TrackEditDeps) {
     void searchCovers(values.albumArtist.trim() || values.artist, values.album)
   }
 
+  /** Closes the picker and lets go of whatever search is still out. */
   function closeNetworkPicker(): void {
     networkPickerOpen.value = false
+    coverSearch += 1
+    coverSearching.value = false
   }
 
   /**
    * Searches the network for covers. An empty result is a normal answer — no
    * match, or online lookups are off — so it sets `coverSearched` rather than an
    * error; the file picker beside it never depended on the socket.
+   *
+   * The latest search wins. Turning a new one away while an old one ran left the
+   * picker open on one album with another album's covers in it.
    */
   async function searchCovers(artist: string, album: string): Promise<void> {
-    if (coverSearching.value) return
+    const search = ++coverSearch
     coverSearching.value = true
     coverSearchError.value = null
+    coverCandidates.value = []
+    let found: CoverArtCandidate[] = []
+    let failure: string | null = null
     try {
-      coverCandidates.value = await artwork.searchCovers(artist, album)
+      found = await artwork.searchCovers(artist, album)
     } catch (error) {
-      coverCandidates.value = []
-      coverSearchError.value = error instanceof Error ? error.message : 'The cover search failed.'
-    } finally {
-      coverSearched.value = true
-      coverSearching.value = false
+      failure = error instanceof Error ? error.message : 'The cover search failed.'
     }
+    if (search !== coverSearch) return
+    coverCandidates.value = found
+    coverSearchError.value = failure
+    coverSearched.value = true
+    coverSearching.value = false
   }
 
   /**
@@ -449,29 +485,30 @@ export function createTrackEditState(deps: TrackEditDeps) {
    * picker closes.
    */
   async function applyRemoteCover(url: string): Promise<void> {
-    if (artworkBusy.value || trackIds.value.length === 0) return
-    artworkBusy.value = true
-    errorMessage.value = null
-    try {
-      const result = await artwork.applyRemoteCover([...trackIds.value], url)
-      artworkRef.value = result
-      artworkMixed.value = false
-      artworkOverridden.value = true
-      artworkDirty.value = true
-      markChanged()
-      networkPickerOpen.value = false
-    } catch (error) {
-      coverSearchError.value =
-        error instanceof Error ? error.message : 'The cover could not be applied.'
-    } finally {
-      artworkBusy.value = false
-    }
+    const picker = coverSearch
+    const showing = (): boolean => networkPickerOpen.value && picker === coverSearch
+    await coverAction('The cover could not be applied.', async (ids) => {
+      try {
+        const result = await artwork.applyRemoteCover(ids, url)
+        return () => {
+          showCover(result)
+          if (showing()) closeNetworkPicker()
+        }
+      } catch (error) {
+        // The picker covers the editor, so a failure has to be said in the picker.
+        if (!showing()) throw error
+        coverSearchError.value =
+          error instanceof Error ? error.message : 'The cover could not be applied.'
+        return null
+      }
+    })
   }
 
   async function save(): Promise<void> {
     if (saving.value || trackIds.value.length === 0) return
     saving.value = true
     errorMessage.value = null
+    const mine = opening()
     try {
       // Plain arrays across IPC: `trackIds.value` is a reactive proxy, which
       // Electron's contextBridge cannot structured-clone ("object could not be
@@ -498,19 +535,24 @@ export function createTrackEditState(deps: TrackEditDeps) {
         await tagOverrides.revert(ids, tagSave.revert as TagFieldKey[])
       }
       markChanged()
-      close()
+      if (mine.current()) close()
     } catch (error) {
-      errorMessage.value = error instanceof Error ? error.message : 'The edit could not be saved.'
+      mine.fail(error, 'The edit could not be saved.')
     } finally {
-      saving.value = false
+      if (mine.current()) saving.value = false
     }
   }
 
   function close(): void {
+    session += 1
     open.value = false
+    loading.value = false
+    saving.value = false
+    artworkBusy.value = false
     trackIds.value = []
     editState.value = null
     errorMessage.value = null
+    closeNetworkPicker()
     resetForm()
   }
 
@@ -521,6 +563,7 @@ export function createTrackEditState(deps: TrackEditDeps) {
     loading,
     saving,
     errorMessage,
+    lateFailure,
     editState,
     values,
     reverting,

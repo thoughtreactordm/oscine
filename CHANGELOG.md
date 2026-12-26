@@ -65,6 +65,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Tag write-back**: Corrections you uncheck stay unchecked when the review reloads, after a write, or when you leave the tool and come back. Before, they were checked again and the next write included them.
 - **Tag write-back**: If the list cannot be refreshed after a write, the write is still reported as done. A failed Discard all, or a write that stops, now says so instead of showing nothing or closing the review.
 - **Tag write-back**: Discard all discards the edits it counts in its question. Edits on files that cannot be read right now, which the review does not list, are kept, and so is ReplayGain staged for later.
+- **Metadata editor**: Opening the editor on one selection right after closing it on another no longer mixes the two, so edits cannot land on the wrong tracks. A save that finishes late no longer closes the editor you have since opened, and the internet cover picker shows covers for the current album.
 
 ## [1.2.2] - 2026-12-21
 

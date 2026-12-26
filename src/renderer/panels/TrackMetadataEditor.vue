@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed, reactive, watch } from 'vue'
 import type { OverrideField } from '@shared/overrides'
 import {
   MAX_TAG_FIELD_PREFILL_TRACKS,
@@ -60,6 +60,23 @@ const FIELDS: readonly FieldSpec[] = [
 ]
 
 const store = useTrackEditStore()
+
+const toast = useToast()
+
+// Its own editor is gone, so there is no form to say this in.
+watch(
+  () => store.lateFailure,
+  (message) => {
+    if (message === null) return
+    toast.add({
+      title: 'A metadata edit failed',
+      description: message,
+      icon: 'i-tabler-alert-triangle',
+      color: 'error'
+    })
+    store.lateFailure = null
+  }
+)
 
 const heading = computed(() => (store.label ? `Edit ${store.label}` : 'Edit metadata'))
 
