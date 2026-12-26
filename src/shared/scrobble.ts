@@ -188,9 +188,9 @@ export interface ScrobbleConnection {
 /**
  * What the settings pane shows, which is a connection plus the outbox's health.
  *
- * The two extra fields are both readouts of `scrobble_queue` and neither is a
- * credential: a count, and the sentence recorded against the last attempt that
- * failed. They travel with the connection rather than on a channel of their own
+ * The extra fields are all readouts of `scrobble_queue` and none is a
+ * credential: counts, account names, and the sentence recorded against the last
+ * attempt that failed. They travel with the connection rather than on a channel of their own
  * because the pane draws them on one line — "connected as mdelally, 3 waiting" —
  * and two channels would let those halves disagree for a frame.
  *
@@ -218,6 +218,20 @@ export interface ScrobbleTargetStatus extends ScrobbleConnection {
    * keep it current.
    */
   readonly lastError: string | null
+  /**
+   * What is queued for accounts other than the connected one.
+   *
+   * Never sent to this account and not in `queueDepth`: it waits until the
+   * account it was recorded for is connected again. Empty while signed out,
+   * when `queueDepth` counts everything.
+   */
+  readonly held: readonly ScrobbleHeldRows[]
+}
+
+/** Queued rows waiting for one particular account to come back. */
+export interface ScrobbleHeldRows {
+  readonly account: string
+  readonly count: number
 }
 
 /**

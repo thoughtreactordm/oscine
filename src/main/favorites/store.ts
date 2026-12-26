@@ -483,6 +483,7 @@ export class FavoriteStore {
         const entry = {
           target: target.id,
           kind,
+          account: target.connection().username,
           listenId: null,
           trackId: snapshot.trackId,
           payload

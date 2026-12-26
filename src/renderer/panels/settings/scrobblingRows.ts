@@ -11,7 +11,7 @@
  * config like every other pure renderer module.
  */
 
-import type { ScrobbleTargetId, ScrobbleTargetStatus } from '@shared/scrobble'
+import type { ScrobbleHeldRows, ScrobbleTargetId, ScrobbleTargetStatus } from '@shared/scrobble'
 
 /** Display names, since main only ever names a target by id. */
 export const SCROBBLE_TARGET_LABELS: Readonly<Record<ScrobbleTargetId, string>> = Object.freeze({
@@ -89,6 +89,16 @@ export interface ScrobblingRow {
  */
 export function waitingLabel(depth: number): string {
   return `${depth} ${depth === 1 ? 'scrobble' : 'scrobbles'} waiting to send`
+}
+
+/**
+ * "12 scrobbles kept for alice until that account is connected".
+ *
+ * Said because the count beside it leaves them out, and a backlog nobody
+ * mentions reads as one that was lost.
+ */
+export function heldLabel(held: ScrobbleHeldRows): string {
+  return `${held.count} ${held.count === 1 ? 'scrobble' : 'scrobbles'} kept for ${held.account} until that account is connected`
 }
 
 /**

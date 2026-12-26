@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { appInfo, scrobble as scrobbleIpc } from '@renderer/ipc'
 import {
   disconnectSummary,
+  heldLabel,
   SCROBBLE_TARGET_LABELS,
   scrobblingRows,
   waitingLabel,
@@ -404,6 +405,10 @@ async function retry(target: ScrobbleTargetId): Promise<void> {
           />
         </UTooltip>
       </div>
+
+      <p v-for="held in row.status.held" :key="held.account" class="pl-7 text-[11px] text-dimmed">
+        {{ heldLabel(held) }}
+      </p>
 
       <p v-if="row.status.lastError" class="pl-7 text-[11px] text-warning">
         {{ row.status.lastError }}

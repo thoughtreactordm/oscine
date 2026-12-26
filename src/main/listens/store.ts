@@ -227,6 +227,7 @@ export class ListenStore {
       const entry = {
         target: target.id,
         kind: 'scrobble',
+        account: target.connection().username,
         listenId,
         trackId,
         payload

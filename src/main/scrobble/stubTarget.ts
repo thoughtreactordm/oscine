@@ -86,13 +86,15 @@ export interface StubScrobbleTarget extends ScrobbleTarget {
    * `calls.disconnected`.
    */
   setConnected(connected: boolean): void
+  /** Be signed in as somebody else from now on. */
+  setUsername(username: string): void
 }
 
 export function createStubScrobbleTarget(
   options: StubScrobbleTargetOptions = {}
 ): StubScrobbleTarget {
   const id = options.id ?? 'lastfm'
-  const username = options.username ?? 'stub-operator'
+  let username = options.username ?? 'stub-operator'
   const capabilities: ScrobbleTargetCapabilities = {
     batchLimit: 3,
     supportsLove: true,
@@ -144,6 +146,9 @@ export function createStubScrobbleTarget(
     },
     setConnected: (next: boolean): void => {
       connected = next
+    },
+    setUsername: (next: string): void => {
+      username = next
     },
     authorize: async (): Promise<NetResult<ScrobbleConnection>> => {
       calls.authorized += 1

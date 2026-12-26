@@ -85,6 +85,7 @@ interface QueueRow {
   id: number
   target: string
   kind: string
+  account: string | null
   listen_id: number | null
   track_id: number | null
   artist_name: string
@@ -124,6 +125,13 @@ afterEach(() => {
 })
 
 describe('the listen commit enqueues', () => {
+  it('names the account that was connected when it was played', async () => {
+    const target = createStubScrobbleTarget({ username: 'alice' })
+    const trackId = seedTrack()
+    await service([target]).record({ trackId, startedAt: 1_754_000_000_500, msListened: 200_000 })
+    expect(queue().map((row) => row.account)).toEqual(['alice'])
+  })
+
   it('writes one queue row per connected target, from the listen’s own snapshot', async () => {
     const trackId = seedTrack({ album: 'Laughing Stock', albumArtist: 'Talk Talk' })
     const commit = await service([connected()]).record({

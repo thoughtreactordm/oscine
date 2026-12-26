@@ -342,7 +342,7 @@ describe('forward-only', () => {
     const target = connected()
     const contract = Object.keys(target)
       .filter((key) => typeof (target as unknown as Record<string, unknown>)[key] === 'function')
-      .filter((key) => !key.startsWith('queue') && key !== 'setConnected')
+      .filter((key) => !/^(queue|set)[A-Z]/.test(key))
       .sort()
 
     expect(contract).toEqual([

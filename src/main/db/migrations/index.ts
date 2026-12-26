@@ -34,6 +34,7 @@ import { replayGainForcedJobs } from './032-replaygain-forced-jobs'
 import { rootMounts } from './033-root-mounts'
 import { entitySettingsCleanup } from './034-entity-settings-cleanup'
 import { mcpViewsLiveRows } from './035-mcp-views-live-rows'
+import { scrobbleAccounts } from './036-scrobble-accounts'
 
 /**
  * Every migration, in order.
@@ -79,5 +80,6 @@ export const MIGRATIONS: readonly Migration[] = [
   replayGainForcedJobs,
   rootMounts,
   entitySettingsCleanup,
-  mcpViewsLiveRows
+  mcpViewsLiveRows,
+  scrobbleAccounts
 ]

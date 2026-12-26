@@ -16,6 +16,7 @@
 
 import type Database from 'better-sqlite3'
 import type {
+  ScrobbleHeldRows,
   ScrobblePayload,
   ScrobbleTargetCapabilities,
   ScrobbleTargetId
@@ -36,6 +37,13 @@ export type ScrobbleQueueKind = (typeof SCROBBLE_QUEUE_KINDS)[number]
 export interface ScrobbleQueueEntry {
   readonly target: ScrobbleTargetId
   readonly kind: ScrobbleQueueKind
+  /**
+   * The account this is for, or `null` when its name is not known yet.
+   *
+   * Written at enqueue because the row can outlast the sign-in. A `null` is
+   * settled by `adopt`; see migration 036.
+   */
+  readonly account?: string | null
   /** Provenance only — no foreign key, and the row outlives both (migration 012). */
   readonly listenId: number | null
   readonly trackId: number | null
@@ -65,12 +73,15 @@ export interface ReadyQuery {
   readonly limit: number
   /** UTC ms. Rows due at or before this are returned. */
   readonly now: number
+  /** Only this account's rows. Left out, every row, which nothing may be sent from. */
+  readonly account?: string
 }
 
 interface QueueRow {
   id: number
   target: string
   kind: string
+  account: string | null
   listen_id: number | null
   track_id: number | null
   artist_name: string
@@ -137,6 +148,7 @@ function toRow(row: QueueRow): ScrobbleQueueRow {
     id: row.id,
     target: row.target as ScrobbleTargetId,
     kind: row.kind as ScrobbleQueueKind,
+    account: row.account,
     listenId: row.listen_id,
     trackId: row.track_id,
     attempts: row.attempts,
@@ -172,14 +184,15 @@ export class ScrobbleOutbox {
     const result = this.db
       .prepare(
         `INSERT INTO scrobble_queue (
-           target, kind, listen_id, track_id,
+           target, kind, account, listen_id, track_id,
            artist_name, title, album_title, album_artist_name,
            duration_s, timestamp
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         entry.target,
         entry.kind,
+        entry.account ?? null,
         entry.listenId,
         entry.trackId,
         payload.artistName,
@@ -210,10 +223,18 @@ export class ScrobbleOutbox {
           WHERE target = ?
             AND kind IN (${placeholders})
             AND next_attempt_at <= ?
+            AND (? IS NULL OR account = ? COLLATE NOCASE)
           ORDER BY timestamp ASC, id ASC
           LIMIT ?`
       )
-      .all(query.target, ...query.kinds, query.now, query.limit) as QueueRow[]
+      .all(
+        query.target,
+        ...query.kinds,
+        query.now,
+        query.account ?? null,
+        query.account ?? null,
+        query.limit
+      ) as QueueRow[]
 
     return rows.map(toRow)
   }
@@ -238,10 +259,12 @@ export class ScrobbleOutbox {
           WHERE q.target = @target
             AND q.kind IN ('love', 'unlove')
             AND q.next_attempt_at <= @now
+            AND (@account IS NULL OR q.account = @account COLLATE NOCASE)
             AND NOT EXISTS (
               SELECT 1 FROM scrobble_queue AS earlier
                WHERE earlier.target = q.target
                  AND earlier.kind IN ('love', 'unlove')
+                 AND earlier.account IS q.account COLLATE NOCASE
                  AND earlier.id < q.id
                  AND earlier.next_attempt_at > @now
                  AND earlier.artist_name = q.artist_name COLLATE NOCASE
@@ -249,9 +272,26 @@ export class ScrobbleOutbox {
           ORDER BY q.id ASC
           LIMIT @limit`
       )
-      .all({ target: query.target, now: query.now, limit: query.limit }) as QueueRow[]
+      .all({
+        target: query.target,
+        now: query.now,
+        account: query.account ?? null,
+        limit: query.limit
+      }) as QueueRow[]
 
     return rows.map(toRow)
+  }
+
+  /**
+   * Give the rows whose account nobody wrote down to `account`.
+   *
+   * Called for the account seen connected, and before that account changes, so
+   * an unnamed row can only ever go to the first one that was there to claim it.
+   */
+  adopt(target: ScrobbleTargetId, account: string): void {
+    this.db
+      .prepare('UPDATE scrobble_queue SET account = ? WHERE target = ? AND account IS NULL')
+      .run(account, target)
   }
 
   /** Drop rows the target has finished with, accepted or refused. */
@@ -305,26 +345,43 @@ export class ScrobbleOutbox {
    * Counts everything, not just what is due: a row backing off is still a
    * scrobble that has not been sent, and W11-7's "3 scrobbles waiting" would be
    * a lie that flickers if it only counted the ready ones.
+   *
+   * With an `account`, what that account is owed: its own rows and the unnamed
+   * ones it is about to be given.
    */
-  depth(target?: ScrobbleTargetId): number {
-    const row =
-      target === undefined
-        ? (this.db.prepare('SELECT COUNT(*) AS n FROM scrobble_queue').get() as { n: number })
-        : (this.db
-            .prepare('SELECT COUNT(*) AS n FROM scrobble_queue WHERE target = ?')
-            .get(target) as { n: number })
+  depth(target?: ScrobbleTargetId, account?: string): number {
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(*) AS n FROM scrobble_queue
+          WHERE (@target IS NULL OR target = @target)
+            AND (@account IS NULL OR account IS NULL OR account = @account COLLATE NOCASE)`
+      )
+      .get({ target: target ?? null, account: account ?? null }) as { n: number }
     return row.n
   }
 
+  /** What is waiting for accounts other than `account`, by account. */
+  heldForOthers(target: ScrobbleTargetId, account: string): ScrobbleHeldRows[] {
+    return this.db
+      .prepare(
+        `SELECT account, COUNT(*) AS count FROM scrobble_queue
+          WHERE target = ? AND account IS NOT NULL AND account <> ? COLLATE NOCASE
+          GROUP BY account COLLATE NOCASE
+          ORDER BY account COLLATE NOCASE`
+      )
+      .all(target, account) as ScrobbleHeldRows[]
+  }
+
   /** The most recent error recorded for a target's remaining rows, if any. */
-  lastError(target: ScrobbleTargetId): string | null {
+  lastError(target: ScrobbleTargetId, account?: string): string | null {
     const row = this.db
       .prepare(
         `SELECT last_error FROM scrobble_queue
-          WHERE target = ? AND last_error IS NOT NULL
+          WHERE target = @target AND last_error IS NOT NULL
+            AND (@account IS NULL OR account IS NULL OR account = @account COLLATE NOCASE)
           ORDER BY id DESC LIMIT 1`
       )
-      .get(target) as { last_error: string } | undefined
+      .get({ target, account: account ?? null }) as { last_error: string } | undefined
     return row?.last_error ?? null
   }
 }

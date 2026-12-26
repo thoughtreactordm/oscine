@@ -35,6 +35,19 @@ describe('createScrobbleAccounts', () => {
     expect(announced).toEqual([[{ target: 'lastfm', connected: true, username: 'operator' }]])
   })
 
+  it('says who is leaving before the account is forgotten', async () => {
+    const target = createStubScrobbleTarget({ username: 'alice' })
+    const leaving: Array<string | null> = []
+    const accounts = createScrobbleAccounts({
+      targets: [target],
+      onLeaving: (connection) => leaving.push(connection.username)
+    })
+    await accounts.disconnect('lastfm')
+    expect(leaving).toEqual(['alice'])
+    await accounts.connect('lastfm')
+    expect(leaving).toEqual(['alice'])
+  })
+
   it('announces a failed sign-in too, because it may have left the target stood down', async () => {
     const target = createStubScrobbleTarget({ connected: true })
     const announced: ScrobbleConnection[][] = []

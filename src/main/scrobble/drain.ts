@@ -23,6 +23,13 @@
  *   this payload, so the row is deleted with its reason reported. Retrying it
  *   forever is an outbox that never drains.
  *
+ * ## Only the connected account's rows
+ *
+ * Every row names the account it was recorded for, and a pass takes only the
+ * rows of the one that is connected. The rest stay put until it is their turn,
+ * so signing in as somebody else never moves listening from one profile to
+ * another.
+ *
  * ## Cancellation costs a retry, never a scrobble
  *
  * Targets enrol their requests in the `'scrobble'` net scope, so quitting or
@@ -164,6 +171,12 @@ function isCostFree(failure: NetFailure): boolean {
   return failure.kind === 'cancelled' || failure.kind === 'declined'
 }
 
+/** The account a target would send as right now, or `null`. */
+function connectedAccount(target: ScrobbleTarget): string | null {
+  const { connected, username } = target.connection()
+  return connected ? (username ?? '') : null
+}
+
 export function createScrobbleDrainWorker(
   options: ScrobbleDrainWorkerOptions
 ): ScrobbleDrainWorker {
@@ -247,11 +260,19 @@ export function createScrobbleDrainWorker(
     const batchLimit = Math.max(1, Math.trunc(target.capabilities.batchLimit))
 
     for (;;) {
+      // Asked before every batch and not once per pass: the operator can switch
+      // accounts while a batch is out, and the next one must be the new account's.
+      const account = connectedAccount(target)
+      if (account === null) {
+        pass.stop = 'disconnected'
+        return
+      }
       const rows = outbox.ready({
         target: target.id,
         kinds: ['scrobble'],
         limit: batchLimit,
-        now: now()
+        now: now(),
+        account
       })
       if (rows.length === 0) return
 
@@ -307,7 +328,12 @@ export function createScrobbleDrainWorker(
   }
 
   async function drainLoves(target: ScrobbleTarget, pass: Pass): Promise<void> {
-    const rows = outbox.readyLoves({ target: target.id, limit: loveLimit, now: now() })
+    const account = connectedAccount(target)
+    if (account === null) {
+      pass.stop = 'disconnected'
+      return
+    }
+    const rows = outbox.readyLoves({ target: target.id, limit: loveLimit, now: now(), account })
     if (rows.length === 0) return
 
     // A target with no loves should never have been given love rows (W11-6
@@ -328,6 +354,10 @@ export function createScrobbleDrainWorker(
     }
 
     for (const row of rows) {
+      if (connectedAccount(target) !== account) {
+        pass.stop = 'disconnected'
+        return
+      }
       const payload = { artistName: row.payload.artistName, title: row.payload.title }
       const result = row.kind === 'love' ? await target.love(payload) : await target.unlove(payload)
 
@@ -374,11 +404,13 @@ export function createScrobbleDrainWorker(
   async function drainTarget(target: ScrobbleTarget): Promise<ScrobbleTargetDrainReport> {
     const pass: Pass = { sent: 0, deferred: 0, dropped: [], stop: 'drained' }
 
-    if (!target.connection().connected) {
+    const account = connectedAccount(target)
+    if (account === null) {
       return { target: target.id, sent: 0, dropped: [], deferred: 0, stop: 'disconnected' }
     }
 
     try {
+      outbox.adopt(target.id, account)
       await drainScrobbles(target, pass)
       if (pass.stop === 'drained') await drainLoves(target, pass)
     } catch (error) {

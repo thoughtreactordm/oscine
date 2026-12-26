@@ -84,18 +84,20 @@ describe('the scrobbling status the renderer receives', () => {
         connected: true,
         username: 'mdelally',
         queueDepth: 2,
-        lastError: null
+        lastError: null,
+        held: []
       }
     ])
   })
 
-  it('carries nothing beyond a target, a boolean, a username, a count and a sentence', () => {
+  it('carries nothing beyond a target, a boolean, usernames, counts and a sentence', () => {
     // D19 asserted as a shape rather than remembered as a rule. A field added to
     // the payload without a thought about what it says fails here.
     const { status } = serviceFor(createStubScrobbleTarget())
 
     expect(Object.keys(status.status().targets[0]).sort()).toEqual([
       'connected',
+      'held',
       'lastError',
       'queueDepth',
       'target',
@@ -108,7 +110,14 @@ describe('the scrobbling status the renderer receives', () => {
     const { status } = serviceFor(target)
 
     expect(status.status().targets).toEqual([
-      { target: 'lastfm', connected: false, username: null, queueDepth: 0, lastError: null }
+      {
+        target: 'lastfm',
+        connected: false,
+        username: null,
+        queueDepth: 0,
+        lastError: null,
+        held: []
+      }
     ])
   })
 
@@ -154,9 +163,42 @@ describe('the scrobbling status the renderer receives', () => {
     const { status } = serviceFor(lastfm, listenbrainz)
 
     expect(status.status().targets).toEqual([
-      { target: 'lastfm', connected: true, username: 'mdelally', queueDepth: 0, lastError: null },
-      { target: 'listenbrainz', connected: false, username: null, queueDepth: 1, lastError: null }
+      {
+        target: 'lastfm',
+        connected: true,
+        username: 'mdelally',
+        queueDepth: 0,
+        lastError: null,
+        held: []
+      },
+      {
+        target: 'listenbrainz',
+        connected: false,
+        username: null,
+        queueDepth: 1,
+        lastError: null,
+        held: []
+      }
     ])
+  })
+})
+
+describe('rows queued for another account', () => {
+  it('counts them apart from what this account is owed', () => {
+    enqueue({ account: 'alice' })
+    enqueue({ account: 'alice' })
+    enqueue({ account: 'bob' })
+    enqueue()
+    const target = createStubScrobbleTarget({ username: 'Bob' })
+    const { status } = serviceFor(target)
+
+    expect(status.status().targets[0]).toMatchObject({
+      queueDepth: 2,
+      held: [{ account: 'alice', count: 2 }]
+    })
+    // Signed out there is no "this account", and nothing should look lost.
+    target.setConnected(false)
+    expect(status.status().targets[0]).toMatchObject({ queueDepth: 4, held: [] })
   })
 })
 

@@ -11,6 +11,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   disconnectSummary,
+  heldLabel,
   scrobblingRows,
   waitingLabel
 } from '../../../src/renderer/panels/settings/scrobblingRows'
@@ -23,6 +24,7 @@ function status(overrides: Partial<ScrobbleTargetStatus> = {}): ScrobbleTargetSt
     username: 'mdelally',
     queueDepth: 0,
     lastError: null,
+    held: [],
     ...overrides
   }
 }
@@ -41,6 +43,14 @@ describe('the waiting count', () => {
 
   it('is plural otherwise', () => {
     expect(waitingLabel(3)).toBe('3 scrobbles waiting to send')
+  })
+})
+
+describe('what is kept for another account', () => {
+  it('names the account and what brings it back', () => {
+    expect(heldLabel({ account: 'alice', count: 1 })).toBe(
+      '1 scrobble kept for alice until that account is connected'
+    )
   })
 })
 

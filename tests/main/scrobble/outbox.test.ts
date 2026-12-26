@@ -125,6 +125,7 @@ describe('ScrobbleOutbox.enqueue', () => {
       id,
       target: 'lastfm',
       kind: 'scrobble',
+      account: null,
       listenId: 42,
       trackId: 7,
       attempts: 0,
