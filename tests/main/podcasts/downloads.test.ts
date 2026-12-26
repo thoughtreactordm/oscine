@@ -1,0 +1,139 @@
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
+import { stat } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import type Database from 'better-sqlite3'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { openDatabase } from '../../../src/main/db'
+import { SqlitePodcastService } from '../../../src/main/podcasts/service'
+
+/**
+ * Downloads against everything else that can happen to a show while they run:
+ * renames, unsubscribes, refreshes, and the auto-download fill.
+ */
+
+let dir: string
+let root: string
+let db: Database.Database
+let podcasts: SqlitePodcastService
+let host: ReturnType<typeof fakeHost>
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'oscine-podcast-downloads-'))
+  root = join(dir, 'podcasts')
+  db = openDatabase(join(dir, 'library.db')).db
+  host = fakeHost()
+  podcasts = new SqlitePodcastService({
+    db,
+    podcastsRoot: root,
+    artworkCacheDir: join(dir, 'artwork'),
+    fetchImpl: host.fetch
+  })
+})
+
+afterEach(() => {
+  db.close()
+  rmSync(dir, { recursive: true, force: true })
+})
+
+/** Feeds and audio by URL. A held URL sends its headers, then waits. */
+function fakeHost() {
+  const feeds = new Map<string, string>()
+  const held = new Map<string, Promise<void>>()
+  const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input)
+    await (url.endsWith('.mp3') ? undefined : held.get(url))
+    const feed = feeds.get(url)
+    if (feed !== undefined) return new Response(feed, { status: 200 })
+    if (!url.endsWith('.mp3')) return new Response('missing', { status: 404 })
+    const body = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const abort = (): void => controller.error(new DOMException('aborted', 'AbortError'))
+        if (init?.signal?.aborted) return abort()
+        init?.signal?.addEventListener('abort', abort)
+        await held.get(url)
+        if (init?.signal?.aborted) return
+        // The body names its source, so a file on disk says whose it is.
+        controller.enqueue(new TextEncoder().encode(url))
+        controller.close()
+      }
+    })
+    return new Response(body, { status: 200 })
+  })
+  return {
+    fetch: fetchImpl as unknown as typeof fetch,
+    feed: (url: string, title: string, episodes: readonly string[]) =>
+      feeds.set(url, feedXml(title, episodes)),
+    hold: (url: string): (() => void) => {
+      let release = (): void => undefined
+      held.set(
+        url,
+        new Promise<void>((resolve) => {
+          release = () => {
+            held.delete(url)
+            resolve()
+          }
+        })
+      )
+      return () => release()
+    },
+    requested: (url: string) => fetchImpl.mock.calls.some(([input]) => String(input) === url)
+  }
+}
+
+/** Newest last: `['a1', 'a2']` publishes `a2` a day after `a1`. */
+function feedXml(title: string, episodes: readonly string[]): string {
+  const items = episodes.map(
+    (name, i) => `<item><title>${name}</title><guid>${name}</guid>
+<pubDate>${new Date(Date.UTC(2024, 0, i + 1)).toUTCString()}</pubDate>
+<enclosure url="${audio(name)}" type="audio/mpeg"/></item>`
+  )
+  return `<rss><channel><title>${title}</title>${items.join('')}</channel></rss>`
+}
+
+function audio(name: string): string {
+  return `https://cdn.example/${name}.mp3`
+}
+
+async function episodes(podcastId: number) {
+  const listed = await podcasts.listEpisodes({ podcastId, offset: 0, limit: 50 })
+  return new Map(listed.episodes.map((episode) => [episode.title, episode]))
+}
+
+async function idOf(podcastId: number, title: string): Promise<number> {
+  return (await episodes(podcastId)).get(title)!.id
+}
+
+const FEED_A = 'https://example.com/a.xml'
+
+describe('a show that was renamed', () => {
+  async function renamedShow() {
+    host.feed(FEED_A, 'Old Name', ['a1', 'a2'])
+    const show = await podcasts.subscribe(FEED_A)
+    await podcasts.downloadEpisode(await idOf(show.id, 'a1'))
+    host.feed(FEED_A, 'New Name', ['a1', 'a2'])
+    await podcasts.refresh(show.id)
+    await podcasts.downloadEpisode(await idOf(show.id, 'a2'))
+    expect(readdirSync(root).sort()).toEqual([`${show.id}-new-name`, `${show.id}-old-name`])
+    return show
+  }
+
+  it('keeps playing what was downloaded under the old name', async () => {
+    const show = await renamedShow()
+    const path = await podcasts.resolveEpisodePath(await idOf(show.id, 'a1'))
+    expect((await stat(path!)).isFile()).toBe(true)
+  })
+
+  it('takes the old folder with it when unsubscribed', async () => {
+    const show = await renamedShow()
+    await podcasts.unsubscribe(show.id)
+    expect(readdirSync(root)).toEqual([])
+  })
+
+  it('takes the old folder with it when its downloads are removed', async () => {
+    const show = await renamedShow()
+    await podcasts.clearDownloads(show.id)
+    expect(readdirSync(root)).toEqual([])
+    expect((await podcasts.getPodcast(show.id))?.undownloadedCount).toBe(2)
+  })
+})

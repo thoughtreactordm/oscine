@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
 import { mkdir, rm, stat, unlink } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, posix } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Readable } from 'node:stream'
 import type Database from 'better-sqlite3'
@@ -194,12 +194,33 @@ export class SqlitePodcastService implements PodcastService {
     const podcast = this.store.getPodcast(podcastId)
     if (!podcast) throw new OscineError('not-found', 'That podcast is not in your subscriptions.')
 
-    // Always the show directory named from id+title — not only when rows still
-    // carry rel_paths — so unsub never leaves orphan audio behind.
-    const showDir = join(this.podcastsRoot, podcastDirName(podcastId, podcast.title))
+    const relPaths = this.store.listEpisodeRelPaths(podcastId)
     this.store.deletePodcast(podcastId)
     this.invalidateDiscoverCaches()
-    await rm(showDir, { recursive: true, force: true }).catch(() => undefined)
+    await this.removeShowFiles(podcast, relPaths)
+  }
+
+  /**
+   * Delete a show's audio: every recorded file, then the folders they were in.
+   *
+   * The recorded paths are what decide. A folder is named from the title the
+   * show had when it was made, so after a rename downloads sit in more than one
+   * and the current title names only the newest. That one is removed whether or
+   * not a row still points into it, so a partial file is not left behind. A
+   * folder counts as the show's only when it carries the show's id.
+   */
+  private async removeShowFiles(podcast: Podcast, relPaths: readonly string[]): Promise<void> {
+    const showDirs = new Set([podcastDirName(podcast.id, podcast.title)])
+    for (const relPath of relPaths) {
+      await unlink(resolveEpisodeAbsPath(this.podcastsRoot, relPath)).catch(() => undefined)
+      const dir = posix.dirname(relPath)
+      if (dir.startsWith(`${podcast.id}-`) && !dir.includes('/')) showDirs.add(dir)
+    }
+    for (const dir of showDirs) {
+      await rm(join(this.podcastsRoot, dir), { recursive: true, force: true }).catch(
+        () => undefined
+      )
+    }
   }
 
   async refresh(podcastId: number): Promise<Podcast> {
@@ -334,8 +355,7 @@ export class SqlitePodcastService implements PodcastService {
     const podcast = this.store.getPodcast(podcastId)
     if (!podcast) throw new OscineError('not-found', 'That podcast is not in your subscriptions.')
 
-    const showDir = join(this.podcastsRoot, podcastDirName(podcastId, podcast.title))
-    await rm(showDir, { recursive: true, force: true }).catch(() => undefined)
+    await this.removeShowFiles(podcast, this.store.listEpisodeRelPaths(podcastId))
     this.store.clearDownloadsForPodcast(podcastId)
 
     const updated = this.store.getPodcast(podcastId)
