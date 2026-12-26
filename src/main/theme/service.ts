@@ -13,7 +13,7 @@
  */
 
 import { shell } from 'electron'
-import { access, copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { access, mkdir, readdir, readFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { OscineError } from '@shared/errors'
 import { THEME_MODE_KEY, THEME_NAME_KEY, THEME_OVERRIDES_KEY } from '@shared/settings'
@@ -25,6 +25,7 @@ import {
   type ThemeFileMode,
   type ThemeOverrides
 } from '@shared/theme'
+import { writeExport, writeFileAtomic } from '../fileWrites'
 import type { SettingsService } from '../settings/service'
 
 export interface ThemeFileService {
@@ -119,12 +120,16 @@ export class FsThemeFileService implements ThemeFileService {
     // The extension is put on here rather than trusted from the dialog: GTK
     // hands back whatever was typed, and a theme that does not announce itself is
     // one the folder scan will not list.
-    const destination = picked.toLowerCase().endsWith(THEME_FILE_EXTENSION)
+    let destination = picked.toLowerCase().endsWith(THEME_FILE_EXTENSION)
       ? picked
       : `${picked}${THEME_FILE_EXTENSION}`
 
     try {
-      await writeFile(destination, `${JSON.stringify(themeFile, null, 2)}\n`, 'utf8')
+      destination = await writeExport(
+        picked,
+        destination,
+        `${JSON.stringify(themeFile, null, 2)}\n`
+      )
     } catch (error) {
       console.error(`[theme] export to ${destination} failed:`, error)
       throw new OscineError('io-error', 'That theme could not be written to disk.')
@@ -176,8 +181,10 @@ export class FsThemeFileService implements ThemeFileService {
     if (picked === null) return null
 
     let raw: unknown
+    let bytes: Buffer
     try {
-      raw = JSON.parse(await readFile(picked, 'utf8')) as unknown
+      bytes = await readFile(picked)
+      raw = JSON.parse(bytes.toString('utf8')) as unknown
     } catch (error) {
       throw new OscineError(
         'invalid-request',
@@ -210,7 +217,9 @@ export class FsThemeFileService implements ThemeFileService {
     }
 
     try {
-      await copyFile(picked, destination)
+      // The bytes that were just checked, landing whole: a copy cut short by a
+      // full disk would stay in the folder as a theme that never lists.
+      await writeFileAtomic(destination, bytes)
     } catch (error) {
       console.error(`[theme] import to ${destination} failed:`, error)
       throw new OscineError('io-error', 'That theme could not be copied into the themes folder.')

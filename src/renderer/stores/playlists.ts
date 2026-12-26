@@ -322,14 +322,22 @@ export const usePlaylistsStore = defineStore('playlists', () => {
   ): Promise<PlaylistExportResult | null> {
     try {
       const result = await playlists.exportM3u8({ playlistId, pathStyle })
-      // Entries whose files have gone missing are the one outcome an operator
-      // has to be told about: the file saved, and it is quietly shorter than
-      // the playlist they exported.
-      if (result !== null && result.skippedCount > 0) {
-        notice.value = `${result.fileName} left out ${result.skippedCount} ${
-          result.skippedCount === 1 ? 'track whose file' : 'tracks whose files'
-        } could not be found.`
+      if (result === null) return null
+      // Two outcomes an operator has to be told about, because the file saved
+      // and is quietly not what they expect: it is under another name than the
+      // one they typed, or it is shorter than the playlist they exported.
+      const notes: string[] = []
+      if (result.renamed) {
+        notes.push(`A file with that name was already there, so this is ${result.fileName}.`)
       }
+      if (result.skippedCount > 0) {
+        notes.push(
+          `${result.fileName} left out ${result.skippedCount} ${
+            result.skippedCount === 1 ? 'track whose file' : 'tracks whose files'
+          } could not be found.`
+        )
+      }
+      if (notes.length > 0) notice.value = notes.join(' ')
       return result
     } catch (cause) {
       report(cause, 'That playlist could not be exported.')

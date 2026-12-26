@@ -35,6 +35,7 @@ import {
   type NoctaliaSetupResult,
   type NoctaliaVersion
 } from '@shared/theme'
+import { writeFileAtomicSync } from '../fileWrites'
 
 const NAME = NOCTALIA_TEMPLATE_NAME
 
@@ -175,8 +176,9 @@ export function setupNoctalia({
   mkdirSync(dirname(templatePath), { recursive: true })
   mkdirSync(dirname(palettePath), { recursive: true })
   if (!previousTemplate) writeFileSync(templatePath, template, { flag: 'wx' })
-  // Written in place rather than renamed over, so a dotfile symlink survives.
-  if (next !== original) writeFileSync(configPath, next)
+  // This is the operator's own config, so it is replaced whole or not at all.
+  // A dotfile symlink survives: the write goes through it to the real file.
+  if (next !== original) writeFileAtomicSync(configPath, next)
 
   // Carry the last generated palette across a repoint, so sync lands now rather
   // than at the next scheme change.

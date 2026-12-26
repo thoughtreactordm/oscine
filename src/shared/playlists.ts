@@ -262,6 +262,12 @@ export interface PlaylistExportResult {
    * failure does — the operator chose the folder and already knows it.
    */
   fileName: string
+  /**
+   * The name chosen was taken by a file the dialog had not asked about — its
+   * extension was only added afterwards — so the export was saved beside it
+   * under `fileName` instead.
+   */
+  renamed: boolean
   /** Entries written. */
   entryCount: number
   /**
