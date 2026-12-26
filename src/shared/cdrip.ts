@@ -96,27 +96,41 @@ export function audioTocEntries(toc: CdToc): CdTocEntry[] {
 }
 
 /**
- * Red Book: 75 sectors per second. Uses the next track start (or lead-out),
- * not `sectorCount`, so a pregap belongs to the track before it.
+ * Lead-out, lead-in and pregap between an audio session and the data session
+ * after it on an enhanced CD. The disc ID leaves out the same sectors.
  */
+export const SESSION_GAP_SECTORS = 11400
+
+/**
+ * How many sectors the track at `index` plays for: up to the next track's start
+ * (or the lead-out), not its `sectorCount`, so a pregap belongs to the track
+ * before it. When a data track follows an audio one the disc has a second
+ * session, and the gap in front of that is not audio and usually cannot be read
+ * as such, so the last song ends where its session does.
+ */
+export function trackSectorCount(toc: CdToc, index: number): number {
+  const entry = toc.entries[index]
+  if (!entry) return 0
+  const next = toc.entries[index + 1]
+  const count = Math.max(0, (next?.startSector ?? toc.leadOutSector) - entry.startSector)
+  const endsSession = entry.isAudio && next !== undefined && !next.isAudio
+  return endsSession && count > SESSION_GAP_SECTORS ? count - SESSION_GAP_SECTORS : count
+}
+
+/** Red Book: 75 sectors per second. */
 export function audioDurationSec(toc: CdToc): number {
   let sectors = 0
   for (let i = 0; i < toc.entries.length; i++) {
-    const entry = toc.entries[i]!
-    if (!entry.isAudio) continue
-    const next = toc.entries[i + 1]?.startSector ?? toc.leadOutSector
-    sectors += Math.max(0, next - entry.startSector)
+    if (!toc.entries[i]!.isAudio) continue
+    sectors += trackSectorCount(toc, i)
   }
   return sectors / 75
 }
 
 export function trackDurationSec(toc: CdToc, number: number): number {
   const index = toc.entries.findIndex((entry) => entry.number === number)
-  if (index < 0) return 0
-  const entry = toc.entries[index]!
-  if (!entry.isAudio) return 0
-  const next = toc.entries[index + 1]?.startSector ?? toc.leadOutSector
-  return Math.max(0, next - entry.startSector) / 75
+  if (index < 0 || !toc.entries[index]!.isAudio) return 0
+  return trackSectorCount(toc, index) / 75
 }
 
 /** Available immediately, even while a lookup is pending. Data tracks are never ripped. */

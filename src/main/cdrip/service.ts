@@ -6,6 +6,7 @@ import { File as TagFile } from 'node-taglib-sharp'
 import type Database from 'better-sqlite3'
 import { OscineError } from '@shared/errors'
 import { computeDiscId } from '@shared/discId'
+import { trackSectorCount } from '@shared/cdrip'
 import { renderRipPath } from '@shared/ripPath'
 import type {
   CdDriveInfo,
@@ -739,18 +740,16 @@ interface TrackRange {
 }
 
 /**
- * Consecutive TOC offsets, so a pregap belongs to the track before it.
- * `sectorCount` on the entry is ignored: using the next start (or lead-out)
- * is the whole convention, and there is no special case for the gap.
+ * What to read for each track, from consecutive TOC offsets. The entry's own
+ * `sectorCount` is ignored; {@link trackSectorCount} holds the convention.
  */
 export function trackRanges(toc: CdToc): Map<number, TrackRange> {
   const out = new Map<number, TrackRange>()
   for (let i = 0; i < toc.entries.length; i++) {
     const entry = toc.entries[i]!
-    const next = toc.entries[i + 1]?.startSector ?? toc.leadOutSector
     out.set(entry.number, {
       start: entry.startSector,
-      count: Math.max(0, next - entry.startSector),
+      count: trackSectorCount(toc, i),
       isAudio: entry.isAudio
     })
   }

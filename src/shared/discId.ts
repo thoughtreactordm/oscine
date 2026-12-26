@@ -1,4 +1,4 @@
-import type { CdToc } from './cdrip'
+import { SESSION_GAP_SECTORS, type CdToc } from './cdrip'
 
 /** MusicBrainz's fixed 804-byte ASCII hash input. No Node imports in shared code. */
 export function discIdInput(toc: CdToc): string {
@@ -37,7 +37,7 @@ export function discIdInput(toc: CdToc): string {
   if (audio.length !== last - first + 1) throw new Error('Non-contiguous audio tracks')
   // https://musicbrainz.org/doc/Disc_ID_Calculation#Multi-session_(audio_+_data)_CD
   const data = toc.entries.find((t) => t.number > last)
-  const leadOut = data ? data.startSector - 11400 : toc.leadOutSector
+  const leadOut = data ? data.startSector - SESSION_GAP_SECTORS : toc.leadOutSector
   if (leadOut <= audio.at(-1)!.startSector) throw new Error('Invalid audio session lead-out')
   const offsets = Array<string>(99).fill('00000000')
   for (const track of audio) offsets[track.number - 1] = hex(track.startSector + 150, 8)

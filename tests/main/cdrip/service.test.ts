@@ -10,7 +10,14 @@ import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import { computeDiscId } from '@shared/discId'
-import type { CdToc, RipProgress, RipRequest, RipTrackSelection } from '@shared/cdrip'
+import {
+  audioDurationSec,
+  trackDurationSec,
+  type CdToc,
+  type RipProgress,
+  type RipRequest,
+  type RipTrackSelection
+} from '@shared/cdrip'
 import { OscineError } from '@shared/errors'
 import { MIGRATIONS, migrate } from '../../../src/main/db'
 import { CdDriveError, type CdDrive } from '../../../src/main/cdrip/drive'
@@ -169,6 +176,32 @@ describe('trackRanges', () => {
     const ranges = trackRanges(toc)
     expect(ranges.get(1)).toEqual({ start: 0, count: 150, isAudio: true })
     expect(ranges.get(2)).toEqual({ start: 150, count: 100, isAudio: true })
+  })
+})
+
+describe('an enhanced CD', () => {
+  // Two songs, then a data session. The gap in front of it is 11400 sectors.
+  const toc: CdToc = {
+    firstTrack: 1,
+    lastTrack: 3,
+    leadOutSector: 13_000,
+    entries: [audioEntry(1, 0, 100), audioEntry(2, 100, 11_500), audioEntry(3, 11_600, 1400, false)]
+  }
+
+  it('ends the last song before the gap', () => {
+    expect(trackRanges(toc).get(1)?.count).toBe(100)
+    expect(trackRanges(toc).get(2)?.count).toBe(100)
+    expect(trackDurationSec(toc, 2)).toBe(100 / 75)
+    expect(audioDurationSec(toc)).toBe(200 / 75)
+  })
+
+  it('leaves a data track in front of the audio alone', () => {
+    const mixed: CdToc = {
+      ...toc,
+      entries: [audioEntry(1, 0, 100, false), audioEntry(2, 100, 100), audioEntry(3, 200, 12_800)]
+    }
+    expect(trackRanges(mixed).get(2)?.count).toBe(100)
+    expect(trackRanges(mixed).get(3)?.count).toBe(12_800)
   })
 })
 
