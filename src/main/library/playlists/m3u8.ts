@@ -1,6 +1,11 @@
 import nodePath from 'node:path'
 import type { PlatformPath } from 'node:path'
-import { replaceUnsafeFilenameChars } from '@shared/pathSanitize'
+import {
+  MAX_PATH_COMPONENT_BYTES,
+  replaceUnsafeFilenameChars,
+  sanitizePathComponent,
+  truncateToBytes
+} from '@shared/pathSanitize'
 import type { PlaylistPathStyle } from '@shared/playlists'
 
 /**
@@ -137,9 +142,6 @@ function locationField(
 /** Windows rejects a name ending in a dot or a space, whatever precedes it. */
 const TRIMMABLE_EDGES = /^[. ]+|[. ]+$/g
 
-/** Reserved on Windows with or without an extension: `CON.m3u8` is as dead as `CON`. */
-const RESERVED_DEVICE_NAMES = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i
-
 /** Long enough for any name a human typed, short enough to leave room for a folder. */
 const MAX_FILENAME_STEM = 100
 
@@ -158,8 +160,12 @@ export function suggestedFileName(playlistName: string): string {
   // produces a name the filesystem may refuse, and non-ASCII names are exactly
   // the ones this is protecting.
   const clipped = [...sanitised].slice(0, MAX_FILENAME_STEM).join('').replace(TRIMMABLE_EDGES, '')
-  const stem = clipped === '' ? 'playlist' : clipped
-  return `${RESERVED_DEVICE_NAMES.test(stem) ? `_${stem}` : stem}${M3U8_EXTENSION}`
+  // A hundred emoji are four hundred bytes, and the limit filesystems enforce is
+  // in bytes. One is kept back for the `_` a reserved name is given below.
+  const fitted = truncateToBytes(clipped, MAX_PATH_COMPONENT_BYTES - M3U8_EXTENSION.length - 1)
+  // The shared rule for the rest, device names above all: `CON.mix` is as
+  // reserved on Windows as `CON`, and a second copy of that rule here missed it.
+  return `${sanitizePathComponent(fitted) || 'playlist'}${M3U8_EXTENSION}`
 }
 
 /**

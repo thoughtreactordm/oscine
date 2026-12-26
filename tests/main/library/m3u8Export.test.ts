@@ -208,6 +208,10 @@ describe('suggestedFileName', () => {
   it('escapes a reserved Windows device name', () => {
     expect(suggestedFileName('CON')).toBe(`_CON${M3U8_EXTENSION}`)
     expect(suggestedFileName('com1')).toBe(`_com1${M3U8_EXTENSION}`)
+    // The name before the first dot is the device, whatever follows it.
+    expect(suggestedFileName('CON.mix')).toBe(`_CON.mix${M3U8_EXTENSION}`)
+    expect(suggestedFileName('aux.1')).toBe(`_aux.1${M3U8_EXTENSION}`)
+    expect(suggestedFileName('Concert.mix')).toBe(`Concert.mix${M3U8_EXTENSION}`)
   })
 
   it('falls back rather than suggesting a bare extension', () => {
@@ -216,9 +220,13 @@ describe('suggestedFileName', () => {
   })
 
   it('clips a long name by code point, leaving no half surrogate behind', () => {
-    const suggested = suggestedFileName('🎵'.repeat(200))
+    const suggested = suggestedFileName('é'.repeat(200))
     expect([...suggested].length).toBe(100 + M3U8_EXTENSION.length)
-    expect(suggested.includes('\uFFFD')).toBe(false)
+    const emoji = suggestedFileName('🎵'.repeat(200))
+    expect(emoji.includes('\uFFFD')).toBe(false)
+    // And within the 255 bytes a filesystem allows one name.
+    expect(Buffer.byteLength(emoji)).toBeLessThanOrEqual(255)
+    expect(Buffer.byteLength(emoji)).toBeGreaterThan(240)
   })
 })
 
