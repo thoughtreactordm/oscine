@@ -117,6 +117,7 @@ import {
   type ImportSettingsProfileRequest,
   type ListSettingAssignmentsRequest,
   type ResetSettingsRequest,
+  AUDIO_EQ_PRESETS,
   type SetSettingRequest,
   type SettingScopeKind,
   type SettingScopeRef,
@@ -1797,6 +1798,17 @@ export function assertBrowsePodcastCategoryQuery(value: unknown): { genreId: str
 const MAX_SETTING_VALUE_CHARS = 64 * 1024
 
 /**
+ * The one key that is a collection rather than a setting.
+ *
+ * A preset with a full set of bands is over a kilobyte, so the ordinary ceiling is
+ * reached at about fifty, and what is refused there is the whole list and with it
+ * the preset being saved. This leaves room for a few thousand and is still a ceiling.
+ */
+const LARGE_SETTING_VALUE_CHARS: Readonly<Record<string, number>> = {
+  [AUDIO_EQ_PRESETS.key]: 4 * 1024 * 1024
+}
+
+/**
  * The value survives the trip to a TEXT column.
  *
  * Structured cloning carries things JSON does not — `undefined`, cyclic
@@ -1807,7 +1819,7 @@ const MAX_SETTING_VALUE_CHARS = 64 * 1024
  * What the value *means* is still the descriptor's validator's business, and the
  * settings service runs it before anything is written.
  */
-function assertSettingValue(value: unknown): unknown {
+function assertSettingValue(key: string, value: unknown): unknown {
   let json: string | undefined
   try {
     json = JSON.stringify(value)
@@ -1815,8 +1827,9 @@ function assertSettingValue(value: unknown): unknown {
     invalid('value must be JSON-serialisable.')
   }
   if (json === undefined) invalid('value must not be undefined.')
-  if (json.length > MAX_SETTING_VALUE_CHARS) {
-    invalid(`value must serialise to at most ${MAX_SETTING_VALUE_CHARS} characters.`)
+  const ceiling = LARGE_SETTING_VALUE_CHARS[key] ?? MAX_SETTING_VALUE_CHARS
+  if (json.length > ceiling) {
+    invalid(`value must serialise to at most ${ceiling} characters.`)
   }
   return value
 }
@@ -1851,7 +1864,7 @@ export function assertSetSettingRequest(value: unknown): SetSettingRequest {
   }
   return {
     key: raw.key,
-    value: assertSettingValue(raw.value),
+    value: assertSettingValue(raw.key, raw.value),
     ...(raw.scope === undefined ? {} : { scope: assertScopeRef(raw.scope) })
   }
 }
@@ -1935,7 +1948,7 @@ export function assertImportSettingsProfileRequest(value: unknown): ImportSettin
   if (keys.length > MAX_PROFILE_KEYS) {
     invalid(`profile must hold at most ${MAX_PROFILE_KEYS} settings.`)
   }
-  for (const key of keys) assertSettingValue(parsed.profile.settings[key].value)
+  for (const key of keys) assertSettingValue(key, parsed.profile.settings[key].value)
 
   return { profile: parsed.profile, mode: raw.mode as SettingsImportMode }
 }

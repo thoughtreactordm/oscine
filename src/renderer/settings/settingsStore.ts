@@ -238,6 +238,14 @@ export interface SettingsStore extends SettingsReader {
    * they have no row, but an export or a bug report wants them.
    */
   readonly changedKeys: ComputedRef<readonly string[]>
+  /**
+   * Hear about each change main refused, once the surface has been put back.
+   *
+   * `set` answers its caller, but most callers are bindings that do not listen,
+   * and a value that silently jumps back is work lost without a word. Returns an
+   * unsubscribe function.
+   */
+  onRefused(listener: (refusal: SettingRefusal) => void): () => void
   /** Writes anything either half's debounce is still holding. */
   flush(): Promise<void>
   /** False until `settings.getAll` has landed. Durable keys read defaults until then. */
@@ -258,6 +266,14 @@ export interface SettingsStore extends SettingsReader {
   readonly restartRequired: ComputedRef<readonly string[]>
   readonly descriptors: readonly SettingDescriptor[]
   dispose(): void
+}
+
+/** A change that did not take, and what main said about it. */
+export interface SettingRefusal {
+  action: 'save' | 'reset'
+  /** Several only for a sweep, which is one action and one answer. */
+  descriptors: readonly SettingDescriptor[]
+  reason: string
 }
 
 /** One queued write, and everyone waiting to hear how it went. */
@@ -327,6 +343,17 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
   /** Targets a broadcast has already spoken for, so a load cannot undo one. */
   const broadcast = new Set<string>()
   let timer: ReturnType<typeof setTimeout> | null = null
+
+  const refusalListeners = new Set<(refusal: SettingRefusal) => void>()
+
+  function refuse(refusal: SettingRefusal): void {
+    for (const listener of refusalListeners) listener(refusal)
+  }
+
+  function onRefused(listener: (refusal: SettingRefusal) => void): () => void {
+    refusalListeners.add(listener)
+    return () => void refusalListeners.delete(listener)
+  }
 
   function descriptorFor(key: string): SettingDescriptor {
     const descriptor = byKey.get(key)
@@ -687,6 +714,7 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
       // screen looking like it did.
       rollback(key, scope)
       settle(entry, rejectValue(reason))
+      refuse({ action: 'save', descriptors: [descriptorFor(key)], reason })
     } finally {
       inFlight.delete(target)
     }
@@ -984,6 +1012,7 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
     clearOverride,
     isStored,
     changedKeys,
+    onRefused,
     flush,
     hydrated,
     ready,

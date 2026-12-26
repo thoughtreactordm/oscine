@@ -15,6 +15,7 @@ import { useIdleAutoShow } from '@renderer/shell/useIdleAutoShow'
 import { useStageTransport } from '@renderer/shell/useStageTransport'
 import { useReplayGainNudge } from '@renderer/shell/useReplayGainNudge'
 import { useTrayBridge } from '@renderer/shell/useTrayBridge'
+import { useRefusedSettingNotice } from '@renderer/shell/useRefusedSettingNotice'
 import { useUpdateLaunchNotice } from '@renderer/shell/useUpdateLaunchNotice'
 import { useContainerHeight, useContainerWidth } from '@renderer/shell/useContainerWidth'
 import { useZenMode } from '@renderer/shell/useZenMode'
@@ -73,6 +74,7 @@ const replayGain = useReplayGainStore()
 useReplayGainNudge()
 useTrayBridge()
 useUpdateLaunchNotice()
+useRefusedSettingNotice()
 const playback = usePlaybackStore()
 const playlists = usePlaylistsStore()
 const shell = useShellStore()
