@@ -132,6 +132,8 @@ export class SqlitePodcastService implements PodcastService {
   private readonly now: () => number
   private readonly downloading = new Set<number>()
   private readonly downloadJobs = new Map<number, Promise<Episode>>()
+  /** In-flight downloads nobody asked for by hand; only these are recorded as auto. */
+  private readonly autoDownloads = new Set<number>()
   /** User-driven cancels for in-flight downloads, keyed by episode id. */
   private readonly downloadAborts = new Map<number, () => void>()
   private recommendCache: { at: number; result: PodcastRecommendResult } | null = null
@@ -300,6 +302,9 @@ export class SqlitePodcastService implements PodcastService {
   }
 
   async downloadEpisode(episodeId: number): Promise<Episode> {
+    // Said before the transfer ends, since the click may have landed on an
+    // auto-download already under way and that one is about to be recorded.
+    this.autoDownloads.delete(episodeId)
     const episode = await this.enqueueDownload(episodeId)
     // A hand-pulled download is manually kept: clear any auto flag so prune,
     // which only ever touches auto-downloaded rows, can never remove it.
@@ -316,6 +321,7 @@ export class SqlitePodcastService implements PodcastService {
       this.downloadJobs.delete(episodeId)
       this.downloading.delete(episodeId)
       this.downloadAborts.delete(episodeId)
+      this.autoDownloads.delete(episodeId)
     })
     this.downloadJobs.set(episodeId, job)
     return job
@@ -668,11 +674,16 @@ export class SqlitePodcastService implements PodcastService {
     await this.pruneAutoDownloads(podcastId)
   }
 
-  /** Download one episode and, if it lands, mark it auto-retained. */
+  /**
+   * Download one episode for the retention window.
+   *
+   * One already on its way was asked for by hand, or by a fill that has claimed
+   * it, so it is waited for and not claimed again.
+   */
   private async autoDownload(episodeId: number): Promise<void> {
+    if (!this.downloadJobs.has(episodeId)) this.autoDownloads.add(episodeId)
     try {
-      const episode = await this.enqueueDownload(episodeId)
-      if (episode.downloadStatus === 'ready') this.store.setAutoDownloaded(episodeId, true)
+      await this.enqueueDownload(episodeId)
     } catch {
       // One failed auto-download must not abort the rest of the window.
     }
@@ -806,6 +817,7 @@ export class SqlitePodcastService implements PodcastService {
       guard.release()
       const size = (await stat(absPath)).size
       this.store.markDownloaded(episodeId, relPath, size, this.now())
+      if (this.autoDownloads.has(episodeId)) this.store.setAutoDownloaded(episodeId, true)
       this.downloading.delete(episodeId)
       this.onDownloadProgress({
         episodeId,

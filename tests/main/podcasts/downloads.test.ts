@@ -137,3 +137,58 @@ describe('a show that was renamed', () => {
     expect((await podcasts.getPodcast(show.id))?.undownloadedCount).toBe(2)
   })
 })
+
+describe('a hand-made download beside the auto-download fill', () => {
+  /** Follows with a window of one, so anything auto but the newest is pruned. */
+  async function followNewest() {
+    host.feed(FEED_A, 'Show', ['a1', 'a2'])
+    const show = await podcasts.subscribe(FEED_A)
+    await podcasts.setKeepLast(show.id, 1)
+    return show
+  }
+
+  async function publishNext(showId: number) {
+    host.feed(FEED_A, 'Show', ['a1', 'a2', 'a3'])
+    await podcasts.refresh(showId)
+    await vi.waitFor(async () => {
+      expect((await episodes(showId)).get('a3')?.downloadStatus).toBe('ready')
+    })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+
+  it('is kept when the fill meets it in flight', async () => {
+    const show = await followNewest()
+    const release = host.hold(audio('a2'))
+    const byHand = podcasts.downloadEpisode(await idOf(show.id, 'a2'))
+    await vi.waitFor(() => expect(host.requested(audio('a2'))).toBe(true))
+    await podcasts.setAutoDownload(show.id, true)
+    release()
+    await byHand
+
+    await publishNext(show.id)
+    expect((await episodes(show.id)).get('a2')?.downloadStatus).toBe('ready')
+  })
+
+  it('is kept when it joins an auto-download in flight', async () => {
+    const show = await followNewest()
+    const release = host.hold(audio('a2'))
+    await podcasts.setAutoDownload(show.id, true)
+    await vi.waitFor(() => expect(host.requested(audio('a2'))).toBe(true))
+    const byHand = podcasts.downloadEpisode(await idOf(show.id, 'a2'))
+    release()
+    await byHand
+
+    await publishNext(show.id)
+    expect((await episodes(show.id)).get('a2')?.downloadStatus).toBe('ready')
+  })
+
+  it('still lets the fill prune what only it asked for', async () => {
+    const show = await followNewest()
+    await podcasts.setAutoDownload(show.id, true)
+    await vi.waitFor(async () => {
+      expect((await episodes(show.id)).get('a2')?.downloadStatus).toBe('ready')
+    })
+    await publishNext(show.id)
+    expect((await episodes(show.id)).get('a2')?.downloadStatus).toBe('remote')
+  })
+})
