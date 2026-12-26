@@ -1050,7 +1050,12 @@ if (!app.requestSingleInstanceLock()) {
       albumOf: trackAlbumResolver(db)
     })
 
-    const journalEntities = createJournalEntities({ db, playlists, library, tags })
+    const journalEntities = createJournalEntities({
+      db,
+      playlists: playlists.edits,
+      overrides: library.overrideEdits,
+      tags
+    })
     const agentProvenance = createAgentProvenance({ db, entities: journalEntities })
     const agentJournal = createAgentJournal({
       db,
@@ -1076,10 +1081,15 @@ if (!app.requestSingleInstanceLock()) {
         query: queryHost,
         journal: agentJournal,
         // Organize (W24-7): the same playlist service and tag store IPC uses.
-        organize: { playlists, tags, reads: createOrganizeReads(db) },
+        organize: { playlists, edits: playlists.edits, tags, reads: createOrganizeReads(db) },
         // Stage corrections (W24-8): the override services IPC calls, and the
         // review's preview — never its apply (D36.5).
-        stage: { library, writeback: tagWriteback, reads: createStageReads(db) }
+        stage: {
+          library,
+          edits: library.overrideEdits,
+          writeback: tagWriteback,
+          reads: createStageReads(db)
+        }
       },
       version: app.getVersion(),
       onStatusChanged: broadcastAgentAccess
@@ -1281,6 +1291,8 @@ if (!app.requestSingleInstanceLock()) {
 
       // A tag write-back finishes the file it is on and records it as written.
       { name: 'tag write-back', run: () => tagWriteback.close(), limitMs: 15_000 },
+      // An agent's write or revert finishes the change it is on, record and all.
+      { name: 'agent journal', run: () => agentJournal.close() },
 
       // Then wait for worker termination before closing SQLite. This avoids
       // both a native worker keeping the app alive and a final checkpoint

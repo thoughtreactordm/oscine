@@ -118,7 +118,12 @@ describe('stage tools', () => {
     })
     const playlists = new SqlitePlaylistService({ db, changes, pickExportFile: async () => null })
     const tags = new TagStore(db, changes)
-    const entities = createJournalEntities({ db, playlists, tags, library })
+    const entities = createJournalEntities({
+      db,
+      playlists: playlists.edits,
+      overrides: library.overrideEdits,
+      tags
+    })
     const provenance = createAgentProvenance({ db, entities })
     writeback = new TagWritebackService({
       differ: new TagWritebackDiffer(db, readFile, async () => new Map()),
@@ -131,8 +136,8 @@ describe('stage tools', () => {
       {
         ...overviewOnlyTools(OVERVIEW),
         journal,
-        organize: { playlists, tags, reads: createOrganizeReads(db) },
-        stage: { library, writeback, reads: createStageReads(db) }
+        organize: { playlists, edits: playlists.edits, tags, reads: createOrganizeReads(db) },
+        stage: { library, edits: library.overrideEdits, writeback, reads: createStageReads(db) }
       },
       '0.0.0-test'
     )

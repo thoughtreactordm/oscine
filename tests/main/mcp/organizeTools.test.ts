@@ -78,7 +78,7 @@ describe('organize tools', () => {
     )()
     playlists = new SqlitePlaylistService({ db, changes, pickExportFile: async () => null })
     tags = new TagStore(db, changes)
-    const noWrites = async (): Promise<never> => {
+    const noWrites = (): never => {
       throw new Error('unused')
     }
     journal = createAgentJournal({
@@ -86,9 +86,10 @@ describe('organize tools', () => {
       changes,
       entities: createJournalEntities({
         db,
-        playlists,
+        playlists: playlists.edits,
         tags,
-        library: {
+        overrides: {
+          readFiles: noWrites,
           setOverrides: noWrites,
           clearOverrides: noWrites,
           setTagOverrides: noWrites,
@@ -100,7 +101,7 @@ describe('organize tools', () => {
       {
         ...overviewOnlyTools(OVERVIEW),
         journal,
-        organize: { playlists, tags, reads: createOrganizeReads(db) }
+        organize: { playlists, edits: playlists.edits, tags, reads: createOrganizeReads(db) }
       },
       '0.0.0-test'
     )

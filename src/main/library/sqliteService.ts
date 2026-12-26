@@ -46,12 +46,10 @@ import {
   type OverridePatch
 } from '@shared/overrides'
 import {
-  isEditableTagField,
   isFlushableTagField,
   prefillTagFieldKeys,
   REPLAYGAIN_TAG_KEYS,
   TAG_FIELDS,
-  tagField,
   type TagFieldEditState,
   type TagFieldKey,
   type TagFieldPatch
@@ -63,8 +61,7 @@ import {
   readTrackFormatDetail,
   readTrackTags,
   type FormatDetailReader,
-  type MetadataReader,
-  type TrackTags
+  type MetadataReader
 } from './metadata'
 import type { EmbeddedArtworkReader } from './metadata'
 import { readSidecarLyrics } from './lyrics/sidecar'
@@ -72,6 +69,7 @@ import { resolveLyrics } from './lyrics/service'
 import type { LyricsNetworkService } from './lyrics/network'
 import { reconcilePaths, scanRoot } from './scanner'
 import { LibraryStore, type RootConflict, type RootRow } from './store'
+import { OverrideEdits } from './overrides/edits'
 import { TagOverrideStore } from './overrides/tagOverrides'
 import {
   buildTagFieldEditState,
@@ -224,6 +222,8 @@ export class SqliteLibraryService implements LibraryService {
   private readonly store: LibraryStore
   private readonly agentReads: AgentReadStore
   private readonly tagOverrides: TagOverrideStore
+  /** The correction writes in synchronous form, for the agent journal. */
+  readonly overrideEdits: OverrideEdits
   private readonly readMetadata: MetadataReader
   private readonly readFormatDetail: FormatDetailReader
   private readonly readTagFields: TagFieldReader
@@ -262,6 +262,12 @@ export class SqliteLibraryService implements LibraryService {
     this.discover = new DiscoverEngine(deps.db)
     this.changes = deps.changes ?? NO_LIBRARY_CHANGES
     this.readMetadata = deps.readMetadata ?? readTrackTags
+    this.overrideEdits = new OverrideEdits({
+      store: this.store,
+      tagOverrides: this.tagOverrides,
+      changes: this.changes,
+      readMetadata: this.readMetadata
+    })
     this.readFormatDetail = deps.readFormatDetail ?? readTrackFormatDetail
     this.readTagFields = deps.readTagFields ?? readTagFields
     this.readSidecarLyrics = deps.readSidecarLyrics ?? ((path) => readSidecarLyrics(path))
@@ -463,37 +469,15 @@ export class SqliteLibraryService implements LibraryService {
     trackIds: readonly number[]
     patch: OverridePatch
   }): Promise<void> {
-    this.store.setOverrides(request.trackIds, request.patch, Date.now())
-    if (Object.keys(request.patch).length > 0) this.changes.notify({ overrides: request.trackIds })
+    this.overrideEdits.setOverrides(request)
   }
 
   async clearOverrides(request: {
     trackIds: readonly number[]
     fields: readonly OverrideField[]
   }): Promise<void> {
-    const entries = await this.readForRevert(request.trackIds)
-    this.store.revertOverrides(entries, request.fields, Date.now())
-    this.changes.notify({ overrides: entries.map((entry) => entry.trackId) })
-  }
-
-  /**
-   * The files' own tags, which is what a revert puts back; the store does not read
-   * files. A track whose file cannot be read is left out and keeps its correction.
-   */
-  private async readForRevert(
-    trackIds: readonly number[]
-  ): Promise<{ trackId: number; file: TrackTags }[]> {
-    const entries: { trackId: number; file: TrackTags }[] = []
-    for (const trackId of new Set(trackIds)) {
-      const absPath = this.store.resolveTrackPath(trackId)
-      if (absPath === null) continue
-      try {
-        entries.push({ trackId, file: await this.readMetadata(absPath) })
-      } catch {
-        // Unreadable file — leave its override in place rather than guess a revert.
-      }
-    }
-    return entries
+    const files = await this.overrideEdits.readFiles(request.trackIds)
+    this.overrideEdits.clearOverrides({ files, fields: request.fields })
   }
 
   async pendingWritebackTrackIds(): Promise<number[]> {
@@ -504,7 +488,7 @@ export class SqliteLibraryService implements LibraryService {
     // Reverting every field of every track named re-reads each file and restores
     // it — a deliberate, bounded cost for a deliberate destructive action. A file
     // that has become unreadable since the review keeps all of its corrections.
-    const entries = await this.readForRevert(trackIds)
+    const entries = await this.overrideEdits.readFiles(trackIds)
     if (entries.length === 0) return
     const reverted = entries.map((entry) => entry.trackId)
     this.store.revertOverrides(entries, OVERRIDE_FIELDS, Date.now())
@@ -520,28 +504,14 @@ export class SqliteLibraryService implements LibraryService {
     trackIds: readonly number[]
     patch: TagFieldPatch
   }): Promise<void> {
-    // The hand-edit sink `tagOverrides.set` and MCP `stage_tag_changes` share.
-    // Both validate first; this is the backstop that keeps a hand-typed gain out
-    // of `track_tag_overrides` whoever calls it (D37 Decision B). ReplayGain
-    // staging writes through its own path, never this one.
-    for (const key of Object.keys(request.patch)) {
-      const field = tagField(key)
-      if (field === undefined || !isEditableTagField(field)) {
-        throw new OscineError('invalid-request', `${key} is not a hand-editable tag field.`)
-      }
-    }
-    this.tagOverrides.set(request.trackIds, request.patch, Date.now())
-    if (Object.keys(request.patch).length > 0) {
-      this.changes.notify({ tagOverrides: request.trackIds })
-    }
+    this.overrideEdits.setTagOverrides(request)
   }
 
   async revertTagOverrides(request: {
     trackIds: readonly number[]
     fields: readonly TagFieldKey[]
   }): Promise<void> {
-    this.tagOverrides.revert(request.trackIds, request.fields)
-    if (request.fields.length > 0) this.changes.notify({ tagOverrides: request.trackIds })
+    this.overrideEdits.revertTagOverrides(request)
   }
 
   async getTagFieldEditState(trackIds: readonly number[]): Promise<TagFieldEditState> {

@@ -68,7 +68,12 @@ describe('agent change journal', () => {
     journal = createAgentJournal({
       db,
       changes,
-      entities: createJournalEntities({ db, playlists, library, tags }),
+      entities: createJournalEntities({
+        db,
+        playlists: playlists.edits,
+        overrides: library.overrideEdits,
+        tags
+      }),
       onChanged: () => (changed += 1)
     })
   })
@@ -111,13 +116,13 @@ describe('agent change journal', () => {
       const cs = open()
       const { result: created } = await journal.record(cs, {
         targets: [],
-        apply: () => playlists.create('Late night'),
+        apply: () => playlists.edits.create('Late night'),
         created: (playlist) => [{ kind: 'playlist', entityId: playlist.id, field: 'name' }]
       })
       await journal.record(cs, {
         targets: [{ kind: 'playlistEntries', entityId: created.id, field: 'entries' }],
         apply: () =>
-          playlists.addTracks({
+          playlists.edits.addTracks({
             playlistId: created.id,
             trackIds: [tracks[2]!, tracks[0]!],
             insertion: { at: 'end' }
@@ -125,7 +130,7 @@ describe('agent change journal', () => {
       })
       await journal.record(cs, {
         targets: [{ kind: 'playlist', entityId: created.id, field: 'name' }],
-        apply: () => playlists.rename(created.id, 'Later night')
+        apply: () => playlists.edits.rename(created.id, 'Later night')
       })
       expect(changesOf(cs)).toEqual([
         {
@@ -158,15 +163,20 @@ describe('agent change journal', () => {
       const track = tracks[0]!
       await journal.record(cs, {
         targets: [{ kind: 'override', entityId: track, field: 'title' }],
-        apply: () => library.setOverrides({ trackIds: [track], patch: { title: 'Fixed' } })
+        apply: () =>
+          library.overrideEdits.setOverrides({ trackIds: [track], patch: { title: 'Fixed' } })
       })
       await journal.record(cs, {
         targets: [{ kind: 'tagOverride', entityId: track, field: 'conductor' }],
-        apply: () => library.setTagOverrides({ trackIds: [track], patch: { conductor: 'Someone' } })
+        apply: () =>
+          library.overrideEdits.setTagOverrides({
+            trackIds: [track],
+            patch: { conductor: 'Someone' }
+          })
       })
       await journal.record(cs, {
         targets: [{ kind: 'tags', entityId: track, field: 'labels' }],
-        apply: async () => tags.addTag([track], 'Late Night', 'user')
+        apply: () => tags.addTag([track], 'Late Night', 'user')
       })
       expect(changesOf(cs)).toEqual([
         { kind: 'override', entityId: track, field: 'title', before: 'null', after: '"Fixed"' },
@@ -191,7 +201,11 @@ describe('agent change journal', () => {
       const cs = open()
       const { recorded } = await journal.record(cs, {
         targets: tracks.map((id) => ({ kind: 'override' as const, entityId: id, field: 'title' })),
-        apply: () => library.setOverrides({ trackIds: [tracks[1]!], patch: { title: 'Only one' } })
+        apply: () =>
+          library.overrideEdits.setOverrides({
+            trackIds: [tracks[1]!],
+            patch: { title: 'Only one' }
+          })
       })
       expect(recorded).toBe(1)
       expect(changesOf(cs)).toHaveLength(1)
@@ -202,8 +216,11 @@ describe('agent change journal', () => {
       await expect(
         journal.record(cs, {
           targets: [{ kind: 'override', entityId: tracks[0]!, field: 'title' }],
-          apply: async () => {
-            await library.setOverrides({ trackIds: [tracks[0]!], patch: { title: 'Doomed' } })
+          apply: () => {
+            library.overrideEdits.setOverrides({
+              trackIds: [tracks[0]!],
+              patch: { title: 'Doomed' }
+            })
             throw new Error('tool failed after writing')
           }
         })
@@ -215,26 +232,38 @@ describe('agent change journal', () => {
       expect(title.title).toBe(FILE_TITLE)
     })
 
+    it('refuses a write that would hold the transaction open to wait', async () => {
+      const cs = open()
+      await expect(
+        journal.record(cs, {
+          targets: [{ kind: 'override', entityId: tracks[0]!, field: 'title' }],
+          apply: () => library.setOverrides({ trackIds: [tracks[0]!], patch: { title: 'Late' } })
+        })
+      ).rejects.toThrow('must not wait')
+      expect(changesOf(cs)).toEqual([])
+      expect(db.prepare('SELECT COUNT(*) AS n FROM track_overrides').get()).toEqual({ n: 0 })
+    })
+
     it('stamps the write as the agent’s and sends one library.changed per call', async () => {
       const cs = open()
       await journal.record(cs, {
         targets: tracks.map((id) => ({ kind: 'tags' as const, entityId: id, field: 'labels' })),
-        apply: async () => tags.addTag(tracks, 'Bulk', 'user')
+        apply: () => tags.addTag(tracks, 'Bulk', 'user')
       })
       expect(events).toHaveLength(1)
       expect(events[0]!.origin).toBe('agent')
     })
 
     it('refuses an unknown changeset and an unknown field before writing', async () => {
-      await expect(
-        journal.record(999, { targets: [], apply: async () => null })
-      ).rejects.toBeInstanceOf(ChangesetNotFoundError)
+      await expect(journal.record(999, { targets: [], apply: () => null })).rejects.toBeInstanceOf(
+        ChangesetNotFoundError
+      )
       const cs = open()
       let ran = false
       await expect(
         journal.record(cs, {
           targets: [{ kind: 'override', entityId: tracks[0]!, field: 'composer' }],
-          apply: async () => {
+          apply: () => {
             ran = true
           }
         })
@@ -254,17 +283,24 @@ describe('agent change journal', () => {
           { kind: 'override', entityId: track, field: 'year' }
         ],
         apply: () =>
-          library.setOverrides({ trackIds: [track], patch: { title: 'Fixed', year: 1999 } })
+          library.overrideEdits.setOverrides({
+            trackIds: [track],
+            patch: { title: 'Fixed', year: 1999 }
+          })
       })
       await library.setTagOverrides({ trackIds: [track], patch: { conductor: 'Before' } })
       await journal.record(cs, {
         targets: [{ kind: 'tagOverride', entityId: track, field: 'conductor' }],
-        apply: () => library.setTagOverrides({ trackIds: [track], patch: { conductor: 'After' } })
+        apply: () =>
+          library.overrideEdits.setTagOverrides({
+            trackIds: [track],
+            patch: { conductor: 'After' }
+          })
       })
       tags.addTag([track], 'Keep', 'suggested')
       await journal.record(cs, {
         targets: [{ kind: 'tags', entityId: track, field: 'labels' }],
-        apply: async () => {
+        apply: () => {
           tags.addTag([track], 'Added', 'user')
           const keep = tags.tagsForTrack(track).user.find((tag) => tag.label === 'Keep')!
           tags.removeTag([track], keep.id)
@@ -272,7 +308,7 @@ describe('agent change journal', () => {
       })
       await journal.record(cs, {
         targets: [{ kind: 'playlist', entityId: playlist.id, field: 'name' }],
-        apply: () => playlists.rename(playlist.id, 'Renamed by agent')
+        apply: () => playlists.edits.rename(playlist.id, 'Renamed by agent')
       })
 
       const result = await journal.revert(cs)
@@ -304,7 +340,10 @@ describe('agent change journal', () => {
           .slice(0, 2)
           .map((id) => ({ kind: 'override' as const, entityId: id, field: 'title' })),
         apply: () =>
-          library.setOverrides({ trackIds: tracks.slice(0, 2), patch: { title: 'Agent' } })
+          library.overrideEdits.setOverrides({
+            trackIds: tracks.slice(0, 2),
+            patch: { title: 'Agent' }
+          })
       })
       // The operator corrects one of them by hand afterwards.
       await library.setOverrides({ trackIds: [tracks[1]!], patch: { title: 'Operator' } })
@@ -326,12 +365,12 @@ describe('agent change journal', () => {
       const playlist = await playlists.create('A')
       await journal.record(first, {
         targets: [{ kind: 'playlist', entityId: playlist.id, field: 'name' }],
-        apply: () => playlists.rename(playlist.id, 'B')
+        apply: () => playlists.edits.rename(playlist.id, 'B')
       })
       const second = open()
       await journal.record(second, {
         targets: [{ kind: 'playlist', entityId: playlist.id, field: 'name' }],
-        apply: () => playlists.rename(playlist.id, 'C')
+        apply: () => playlists.edits.rename(playlist.id, 'C')
       })
       expect(await journal.revert(first)).toMatchObject({ restored: 0, skipped: 1 })
       expect(await journal.revert(second)).toMatchObject({ restored: 1, skipped: 0 })
@@ -344,7 +383,8 @@ describe('agent change journal', () => {
       const cs = open()
       await journal.record(cs, {
         targets: [{ kind: 'override', entityId: tracks[0]!, field: 'title' }],
-        apply: () => library.setOverrides({ trackIds: [tracks[0]!], patch: { title: 'X' } })
+        apply: () =>
+          library.overrideEdits.setOverrides({ trackIds: [tracks[0]!], patch: { title: 'X' } })
       })
       expect(await journal.revert(cs)).toMatchObject({ restored: 1, skipped: 0 })
       events.length = 0
@@ -384,7 +424,7 @@ describe('agent change journal', () => {
       const cs = open()
       await journal.record(cs, {
         targets: [{ kind: 'playlistEntries', entityId: playlist.id, field: 'entries' }],
-        apply: async () => {
+        apply: () => {
           const all = (
             db
               .prepare('SELECT id FROM playlist_entries WHERE playlist_id = ?')
@@ -392,7 +432,7 @@ describe('agent change journal', () => {
               id: number
             }[]
           ).map((row) => row.id)
-          return playlists.removeEntries({ playlistId: playlist.id, entryIds: all })
+          return playlists.edits.removeEntries({ playlistId: playlist.id, entryIds: all })
         }
       })
       expect(entryTracks(playlist.id)).toEqual([])
@@ -406,14 +446,14 @@ describe('agent change journal', () => {
       const create = (name: string) =>
         journal.record(cs, {
           targets: [],
-          apply: () => playlists.create(name),
+          apply: () => playlists.edits.create(name),
           created: (p) => [{ kind: 'playlist', entityId: p.id, field: 'name' }]
         })
       const { result: gone } = await create('Agent only')
       await journal.record(cs, {
         targets: [{ kind: 'playlistEntries', entityId: gone.id, field: 'entries' }],
         apply: () =>
-          playlists.addTracks({
+          playlists.edits.addTracks({
             playlistId: gone.id,
             trackIds: [tracks[0]!],
             insertion: { at: 'end' }
@@ -449,12 +489,18 @@ describe('agent change journal', () => {
       const strict = createAgentJournal({
         db,
         changes: createLibraryChangeNotifier({ emit: () => {} }),
-        entities: createJournalEntities({ db, playlists, library: unreadable, tags })
+        entities: createJournalEntities({
+          db,
+          playlists: playlists.edits,
+          overrides: unreadable.overrideEdits,
+          tags
+        })
       })
       const cs = strict.openChangeset({ clientName: null, description: null, origin: 'session' })
       await strict.record(cs, {
         targets: [{ kind: 'override', entityId: tracks[0]!, field: 'title' }],
-        apply: () => unreadable.setOverrides({ trackIds: [tracks[0]!], patch: { title: 'Y' } })
+        apply: () =>
+          unreadable.overrideEdits.setOverrides({ trackIds: [tracks[0]!], patch: { title: 'Y' } })
       })
       const warn = console.warn
       console.warn = () => {}
@@ -475,11 +521,12 @@ describe('agent change journal', () => {
       const playlist = await playlists.create('P')
       await journal.record(cs, {
         targets: [{ kind: 'playlist', entityId: playlist.id, field: 'name' }],
-        apply: () => playlists.rename(playlist.id, 'Q')
+        apply: () => playlists.edits.rename(playlist.id, 'Q')
       })
       await journal.record(cs, {
         targets: [{ kind: 'override', entityId: tracks[0]!, field: 'title' }],
-        apply: () => library.setOverrides({ trackIds: [tracks[0]!], patch: { title: 'Z' } })
+        apply: () =>
+          library.overrideEdits.setOverrides({ trackIds: [tracks[0]!], patch: { title: 'Z' } })
       })
       const result = await journal.revert(cs, {
         allowed: (capability) => capability === 'organize'
@@ -490,6 +537,99 @@ describe('agent change journal', () => {
 
     it('refuses an unknown changeset', async () => {
       await expect(journal.revert(12345)).rejects.toBeInstanceOf(ChangesetNotFoundError)
+    })
+  })
+
+  /**
+   * There is one connection, so anything written while a transaction waits for a
+   * file is part of it, and goes when it does.
+   */
+  describe('while a revert is reading files', () => {
+    let reading: Promise<void>
+    let finishReading: () => void
+    let slow: AgentJournal
+    let cs: number
+
+    beforeEach(async () => {
+      let started!: () => void
+      reading = new Promise((resolve) => (started = resolve))
+      const gate = new Promise<void>((resolve) => (finishReading = resolve))
+      const slowLibrary = new SqliteLibraryService({
+        db,
+        pickFolder: async () => null,
+        onProgress: () => {},
+        readMetadata: async () => {
+          started()
+          await gate
+          return { title: FILE_TITLE } as TrackTags
+        }
+      })
+      slow = createAgentJournal({
+        db,
+        changes: createLibraryChangeNotifier({ emit: () => {} }),
+        entities: createJournalEntities({
+          db,
+          playlists: playlists.edits,
+          overrides: slowLibrary.overrideEdits,
+          tags
+        })
+      })
+      cs = slow.openChangeset({ clientName: null, description: null, origin: 'session' })
+      await slow.record(cs, {
+        targets: tracks
+          .slice(0, 2)
+          .map((id) => ({ kind: 'override' as const, entityId: id, field: 'title' })),
+        apply: () =>
+          library.overrideEdits.setOverrides({
+            trackIds: tracks.slice(0, 2),
+            patch: { title: 'Agent' }
+          })
+      })
+    })
+
+    const title = (id: number): string =>
+      (db.prepare('SELECT title FROM tracks WHERE id = ?').get(id) as { title: string }).title
+
+    it('leaves the connection to everyone else', async () => {
+      const reverting = slow.revert(cs)
+      await reading
+      expect(db.inTransaction).toBe(false)
+      const made = await playlists.create('Made meanwhile')
+      finishReading()
+      expect(await reverting).toMatchObject({ restored: 2, skipped: 0 })
+      expect((await playlists.list()).map((p) => p.id)).toEqual([made.id])
+      expect(title(tracks[0]!)).toBe(FILE_TITLE)
+    })
+
+    it('keeps an edit the operator makes to the very change being restored', async () => {
+      const reverting = slow.revert(cs)
+      await reading
+      // The newest change is restored first: the second track's.
+      await library.setOverrides({ trackIds: [tracks[1]!], patch: { title: 'Operator' } })
+      finishReading()
+      expect(await reverting).toMatchObject({
+        restored: 1,
+        skipped: 1,
+        skippedChanges: [{ entityId: tracks[1], reason: 'conflict' }]
+      })
+      expect(title(tracks[1]!)).toBe('Operator')
+    })
+
+    it('finishes the change it is on before closing, and leaves the rest to be reverted', async () => {
+      const reverting = slow.revert(cs)
+      await reading
+      const closed = slow.close()
+      finishReading()
+      await closed
+      await reverting
+      expect(slow.get(cs)).toMatchObject({ changeCount: 2, revertedCount: 1 })
+      expect(title(tracks[1]!)).toBe(FILE_TITLE)
+      expect(title(tracks[0]!)).toBe('Agent')
+      await expect(slow.revert(cs)).rejects.toThrow('closing')
+
+      // The next run picks up what is left.
+      expect(await journal.revert(cs)).toMatchObject({ restored: 1, skipped: 0 })
+      expect(title(tracks[0]!)).toBe(FILE_TITLE)
     })
   })
 
@@ -507,11 +647,13 @@ describe('agent change journal', () => {
       expect(session.current()).toBeNull()
       const first = await session.write({
         targets: [{ kind: 'override', entityId: tracks[0]!, field: 'title' }],
-        apply: () => library.setOverrides({ trackIds: [tracks[0]!], patch: { title: 'One' } })
+        apply: () =>
+          library.overrideEdits.setOverrides({ trackIds: [tracks[0]!], patch: { title: 'One' } })
       })
       const again = await session.write({
         targets: [{ kind: 'override', entityId: tracks[1]!, field: 'title' }],
-        apply: () => library.setOverrides({ trackIds: [tracks[1]!], patch: { title: 'Two' } })
+        apply: () =>
+          library.overrideEdits.setOverrides({ trackIds: [tracks[1]!], patch: { title: 'Two' } })
       })
       expect(again.changesetId).toBe(first.changesetId)
       expect(writes).toBe(0)
@@ -536,7 +678,12 @@ describe('agent change journal', () => {
       createAgentJournal({
         db,
         changes: createLibraryChangeNotifier({ emit: () => {} }),
-        entities: createJournalEntities({ db, playlists, library, tags })
+        entities: createJournalEntities({
+          db,
+          playlists: playlists.edits,
+          overrides: library.overrideEdits,
+          tags
+        })
       })
       expect(journal.get(id)!.endedAt).not.toBeNull()
     })

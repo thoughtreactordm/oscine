@@ -25,6 +25,7 @@ import {
   assertSetOverridesRequest,
   assertSetTagOverridesRequest
 } from '../../ipc/validate'
+import type { OverrideEdits } from '../../library/overrides/edits'
 import type { LibraryService } from '../../library/service'
 import type { TagWritebackService } from '../../library/writeback/service'
 import type { JournalTarget } from '../journal/journal'
@@ -64,13 +65,11 @@ import {
  */
 
 export interface StageDeps {
-  library: Pick<
-    LibraryService,
-    | 'setOverrides'
-    | 'clearOverrides'
-    | 'setTagOverrides'
-    | 'revertTagOverrides'
-    | 'pendingWritebackTrackIds'
+  library: Pick<LibraryService, 'pendingWritebackTrackIds'>
+  /** The override service's writes, synchronous as the journal needs them. */
+  edits: Pick<
+    OverrideEdits,
+    'readFiles' | 'setOverrides' | 'clearOverrides' | 'setTagOverrides' | 'revertTagOverrides'
   >
   /** The review's diff, and only that: the flush is the operator's. */
   writeback: Pick<TagWritebackService, 'preview'>
@@ -264,7 +263,7 @@ export function registerStageTools(
   deps: StageDeps,
   session: { journal: AgentSessionJournal }
 ): RegisteredTool[] {
-  const { library, writeback, reads } = deps
+  const { library, edits, writeback, reads } = deps
 
   function requireTracks(trackIds: readonly number[]): Map<number, { writable: boolean }> {
     const found = reads.tracks(trackIds)
@@ -342,13 +341,13 @@ export function registerStageTools(
         if (dryRun) return jsonResult({ dryRun: true, ...plan })
         const done = await session.journal.write({
           targets,
-          apply: async () => {
+          apply: () => {
             for (const group of groups) {
               if (group.grouped !== null) {
-                await library.setOverrides({ trackIds: group.trackIds, patch: group.grouped })
+                edits.setOverrides({ trackIds: group.trackIds, patch: group.grouped })
               }
               if (group.registry !== null) {
-                await library.setTagOverrides({ trackIds: group.trackIds, patch: group.registry })
+                edits.setTagOverrides({ trackIds: group.trackIds, patch: group.registry })
               }
             }
           }
@@ -483,14 +482,20 @@ export function registerStageTools(
           byField
         }
         if (dryRun || targets.length === 0) return jsonResult({ dryRun: dryRun ?? false, ...plan })
+        // Read before the journal opens its transaction, never inside it.
+        const files = await edits.readFiles([...new Set([...groupedByField.values()].flat())])
         const done = await session.journal.write({
           targets,
-          apply: async () => {
+          apply: () => {
             for (const [field, tracks] of groupedByField) {
-              await library.clearOverrides({ trackIds: tracks, fields: [field] })
+              const clearing = new Set(tracks)
+              edits.clearOverrides({
+                files: files.filter((entry) => clearing.has(entry.trackId)),
+                fields: [field]
+              })
             }
             for (const [field, tracks] of registryByField) {
-              await library.revertTagOverrides({ trackIds: tracks, fields: [field] })
+              edits.revertTagOverrides({ trackIds: tracks, fields: [field] })
             }
           }
         })
