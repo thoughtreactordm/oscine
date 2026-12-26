@@ -366,6 +366,14 @@ describe('ReplayGainJobService', () => {
       await job.cancel(started.jobId)
       db.prepare('UPDATE tracks SET rg_album_gain = NULL WHERE album_id = ?').run(albumId)
 
+      // Not while its gains wait to be written: finishing it would unstage them.
+      db.exec(`INSERT INTO track_tag_overrides
+        SELECT id, 'replayGainTrackGain', '-6.00 dB', 1 FROM tracks WHERE rel_path = 'a.flac'`)
+      service(stuckOnOne)
+      expect(missingAlbumGain(albumId)).toBe(2)
+      expect(db.prepare('SELECT count(*) FROM track_tag_overrides').pluck().get()).toBe(1)
+
+      db.exec('DELETE FROM track_tag_overrides')
       service(stuckOnOne)
       expect(missingAlbumGain(albumId)).toBe(0)
     })

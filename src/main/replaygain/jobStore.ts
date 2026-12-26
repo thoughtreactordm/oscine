@@ -338,6 +338,9 @@ export class ReplayGainJobStore {
    * Earlier versions finalized only when a job ran to its end, so albums
    * measured by one that was canceled and then replaced were left like this,
    * and no later job had a reason to visit them. The histograms are still here.
+   *
+   * An album with gains staged for writing is left as it is. Finishing it would
+   * unstage them, which at a launch nobody is there to be told about.
    */
   finalizeMissedAlbums(): void {
     const albums = this.db
@@ -346,7 +349,10 @@ export class ReplayGainJobStore {
          FROM tracks t
          WHERE t.rg_source = 'computed' AND t.rg_album_gain IS NULL AND t.album_id IS NOT NULL
            AND NOT EXISTS (
-             SELECT 1 FROM tracks m WHERE m.album_id = t.album_id AND m.rg_source IS NULL)`
+             SELECT 1 FROM tracks m WHERE m.album_id = t.album_id AND m.rg_source IS NULL)
+           AND NOT EXISTS (
+             SELECT 1 FROM tracks m JOIN track_tag_overrides o ON o.track_id = m.id
+             WHERE m.album_id = t.album_id AND o.field IN (${RG_KEYS_SQL}))`
       )
       .all() as Array<{ albumId: number }>
     for (const { albumId } of albums) this.finalizeAlbum(albumId)

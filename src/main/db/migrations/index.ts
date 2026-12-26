@@ -36,6 +36,7 @@ import { entitySettingsCleanup } from './034-entity-settings-cleanup'
 import { mcpViewsLiveRows } from './035-mcp-views-live-rows'
 import { scrobbleAccounts } from './036-scrobble-accounts'
 import { lostTracks } from './037-lost-tracks'
+import { replayGainItemTrackIndex } from './038-replaygain-item-track-index'
 
 /**
  * Every migration, in order.
@@ -83,5 +84,6 @@ export const MIGRATIONS: readonly Migration[] = [
   entitySettingsCleanup,
   mcpViewsLiveRows,
   scrobbleAccounts,
-  lostTracks
+  lostTracks,
+  replayGainItemTrackIndex
 ]
