@@ -589,7 +589,7 @@ export class SqliteLibraryService implements LibraryService {
   /** Releases originals no live artwork override still names (R8). */
   private async gcArtworkOriginals(): Promise<void> {
     if (!this.originals) return
-    await this.originals.gc(this.store.listReferencedOverrideImageHashes())
+    await this.originals.gc(() => this.store.listReferencedOverrideImageHashes())
   }
 
   /**

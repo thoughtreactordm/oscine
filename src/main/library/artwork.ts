@@ -212,8 +212,9 @@ export class ArtworkCacheService {
     }
     // The originals store keys on the same SHA-256 the thumbnail did, so the
     // full-res bytes, their thumbnail and every override row agree on one hash.
-    const hash = await this.originals.put(bytes)
-    this.store.setArtworkOverrides(trackIds, hash, mime, this.now())
+    const hash = await this.originals.put(bytes, (stored) =>
+      this.store.setArtworkOverrides(trackIds, stored, mime, this.now())
+    )
     return { present: true, hash, mime }
   }
 
@@ -240,7 +241,7 @@ export class ArtworkCacheService {
   /** Releases originals no live override still names — the refcount GC (R8). */
   private async gcOriginals(): Promise<void> {
     if (!this.originals) return
-    await this.originals.gc(this.store.listReferencedOverrideImageHashes())
+    await this.originals.gc(() => this.store.listReferencedOverrideImageHashes())
   }
 
   private async selectArtwork(
@@ -323,7 +324,7 @@ export class ArtworkCacheService {
       await yieldToEventLoop()
     }
 
-    const pruned = await this.originals.gc(this.store.listReferencedOverrideImageHashes())
+    const pruned = await this.originals.gc(() => this.store.listReferencedOverrideImageHashes())
     return { retired, pruned }
   }
 
