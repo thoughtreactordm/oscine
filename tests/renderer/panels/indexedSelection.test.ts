@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest'
-import { createIndexedSelection } from '../../../src/renderer/panels/indexedSelection'
+import {
+  clickActivates,
+  createIndexedSelection
+} from '../../../src/renderer/panels/indexedSelection'
 
 /**
  * Gestures that overlap, over a list whose far rows have to be asked for.
@@ -33,6 +36,18 @@ function harness(loaded = 100) {
     settle
   }
 }
+
+describe('clickActivates', () => {
+  it('activates once in a run of clicks, however long it is', () => {
+    expect([1, 2, 3, 4].map((detail) => clickActivates('replace', detail))).toEqual([
+      false,
+      true,
+      false,
+      false
+    ])
+    expect(clickActivates('toggle', 2)).toBe(false)
+  })
+})
 
 describe('createIndexedSelection under overlapping gestures', () => {
   it('lets a click made while a range is resolving have the last word', async () => {

@@ -53,6 +53,20 @@ export function selectionIntent(modifiers: SelectionModifiers): SelectionIntent 
 }
 
 /**
+ * Whether this click is the one that activates a row.
+ *
+ * The second of a run and no other. `detail` goes on counting, so "two or more"
+ * makes a triple click activate twice, and where activating adds to a playlist or
+ * the queue that is the track in there twice.
+ *
+ * Only a plain click: a modified double-click is a selection gesture, since
+ * Ctrl+clicking the same row twice is how an overshot toggle is undone.
+ */
+export function clickActivates(intent: SelectionIntent, detail: number): boolean {
+  return intent === 'replace' && detail === 2
+}
+
+/**
  * Where a navigation key moves the focus, or `null` when the key is not a
  * navigation key and the event should be left alone.
  *

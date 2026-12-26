@@ -7,7 +7,7 @@ import {
   type TrackColumnSpec
 } from '@renderer/panels/columnLayout'
 import { createHeldMenu } from '@renderer/panels/heldMenu'
-import { selectionIntent } from '@renderer/panels/indexedSelection'
+import { clickActivates, selectionIntent } from '@renderer/panels/indexedSelection'
 import {
   nowPlayingIcon,
   nowPlayingLabel,
@@ -635,9 +635,7 @@ function onTableSelect(event: Event, row: TableRow<TrackTableRow>): void {
   const track = props.source.rowAt(index)
   if (!track) return
   emit('select', track)
-  // A modified double-click is a selection gesture, not a request to play:
-  // Ctrl+clicking the same row twice is how an overshot toggle is undone.
-  if (intent === 'replace' && event instanceof MouseEvent && event.detail >= 2) {
+  if (event instanceof MouseEvent && clickActivates(intent, event.detail)) {
     emit('activate', track, index)
   }
 }
