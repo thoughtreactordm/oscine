@@ -148,7 +148,7 @@ export const overrides = {
   clear: (trackIds: readonly number[], fields: readonly OverrideField[]) =>
     unwrap(window.oscine.overrides.clear(trackIds, fields)),
   /** Discard every pending edit — revert the whole correction layer to the files. */
-  discardAll: () => unwrap(window.oscine.overrides.discardAll())
+  discard: (trackIds: readonly number[]) => unwrap(window.oscine.overrides.discard(trackIds))
 }
 
 /**

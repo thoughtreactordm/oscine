@@ -64,6 +64,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Tag write-back**: A correction you change while its file is being written is kept instead of being cleared with the one that was written.
 - **Tag write-back**: Corrections you uncheck stay unchecked when the review reloads, after a write, or when you leave the tool and come back. Before, they were checked again and the next write included them.
 - **Tag write-back**: If the list cannot be refreshed after a write, the write is still reported as done. A failed Discard all, or a write that stops, now says so instead of showing nothing or closing the review.
+- **Tag write-back**: Discard all discards the edits it counts in its question. Edits on files that cannot be read right now, which the review does not list, are kept, and so is ReplayGain staged for later.
 
 ## [1.2.2] - 2026-12-21
 

@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import type { TagFieldKey, TagFieldValue } from '@shared/tagFields'
 import { openDatabase } from '../../../../src/main/db'
@@ -60,7 +60,12 @@ describe('generic corrections through the library service (synthesised files)', 
   let fieldReads: number
   let trackId: number
 
-  const readMetadata: MetadataReader = async () => tags()
+  const unreadable = new Set<string>()
+
+  const readMetadata: MetadataReader = async (path) => {
+    if (unreadable.has(basename(path))) throw new Error('drive is away')
+    return tags()
+  }
   const readFields: TagFieldReader = async (_path, keys) => {
     fieldReads += 1
     return new Map(keys.map((key) => [key, fileFields.get(key) ?? null]))
@@ -74,6 +79,7 @@ describe('generic corrections through the library service (synthesised files)', 
     db = openDatabase(join(workDir, 'library.db')).db
     fileFields = new Map([['conductor', 'Old']])
     fieldReads = 0
+    unreadable.clear()
     service = new SqliteLibraryService({
       db,
       pickFolder: async () => music,
@@ -138,6 +144,36 @@ describe('generic corrections through the library service (synthesised files)', 
       .all(trackId) as Array<{ field: string }>
     expect(rows.map((row) => row.field)).toEqual(['bpm'])
     expect(await service.pendingWritebackTrackIds()).toEqual([trackId])
+  })
+
+  it('discards the tracks it is given, and keeps what the review never listed', async () => {
+    const insert = db.prepare(
+      `INSERT INTO tracks (root_id, rel_path, mtime, size, title)
+       SELECT root_id, ?, 1, 1, ? FROM tracks WHERE id = ?`
+    )
+    const away = Number(insert.run('away.flac', 'Away', trackId).lastInsertRowid)
+    const unlisted = Number(insert.run('unlisted.flac', 'Unlisted', trackId).lastInsertRowid)
+    unreadable.add('away.flac')
+    const all = [trackId, away, unlisted]
+    await service.setOverrides({ trackIds: all, patch: { title: 'Corrected' } })
+    await service.setTagOverrides({ trackIds: all, patch: { conductor: 'New' } })
+    const held = db.prepare(
+      `INSERT INTO track_tag_overrides (track_id, field, value, updated_at)
+       VALUES (?, 'musicBrainzArtistId', '"x"', 1)`
+    )
+    held.run(trackId)
+
+    // The review listed two; one of their drives has gone since.
+    await service.discardOverrides([trackId, away])
+
+    const left = (id: number) =>
+      db.prepare('SELECT field FROM track_tag_overrides WHERE track_id = ?').pluck().all(id)
+    expect(left(trackId)).toEqual(['musicBrainzArtistId'])
+    expect(left(away)).toEqual(['conductor'])
+    expect(left(unlisted)).toEqual(['conductor'])
+    expect(await service.pendingWritebackTrackIds()).toEqual(
+      expect.arrayContaining([away, unlisted])
+    )
   })
 
   it('prefills from the file, overlaid by corrections', async () => {

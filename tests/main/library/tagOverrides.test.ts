@@ -119,7 +119,6 @@ describe('track tag overrides', () => {
     expect([...store.get(track).keys()]).toEqual(['conductor'])
 
     store.revert([track], ['conductor'])
-    store.revertAll()
     expect(rawRows(track)).toEqual([{ field: 'someFutureField', value: '"kept"' }])
   })
 
@@ -129,16 +128,6 @@ describe('track tag overrides', () => {
     insertRaw(track, 'composers', 'not json')
     expect(store.get(track).size).toBe(0)
     expect(rawRows(track)).toHaveLength(2)
-  })
-
-  it('discards every known correction on revertAll', () => {
-    const a = insertTrack('a.flac')
-    const b = insertTrack('b.flac')
-    store.set([a], { conductor: 'Karajan' }, NOW)
-    store.set([b], { bpm: 120, isrc: null }, NOW)
-    store.revertAll()
-    expect(rawRows(a)).toEqual([])
-    expect(rawRows(b)).toEqual([])
   })
 
   it('cascades on track delete, unknown keys included', () => {

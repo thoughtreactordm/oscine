@@ -141,8 +141,8 @@ export interface LibraryService {
   }): Promise<void>
   /** The tracks with an unwritten correction — the write-back's pending set (W16). */
   pendingWritebackTrackIds(): Promise<number[]>
-  /** Reverts every pending edit to what the files hold — the "discard all" gate (W16). */
-  discardAllOverrides(): Promise<void>
+  /** Reverts every edit the review offers on these tracks — the "discard all" gate (W16). */
+  discardOverrides(trackIds: readonly number[]): Promise<void>
   /**
    * Applies a generic tag edit to a batch — **W16-15**. Records each field in
    * `track_tag_overrides` (a value sets, `null` clears the frame on flush) and

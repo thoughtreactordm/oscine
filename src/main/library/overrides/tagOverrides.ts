@@ -1,6 +1,5 @@
 import type Database from 'better-sqlite3'
 import {
-  TAG_FIELDS,
   tagField,
   type TagFieldDef,
   type TagFieldKey,
@@ -53,8 +52,6 @@ function decode(field: TagFieldDef, json: string): TagFieldValue | null | undefi
   if (value === null) return null
   return fitsKind(field, value) ? value : undefined
 }
-
-const KNOWN_KEYS: readonly string[] = TAG_FIELDS.map((field) => field.key)
 
 export class TagOverrideStore {
   private readonly upsert: Database.Statement
@@ -115,18 +112,6 @@ export class TagOverrideStore {
     this.db.transaction(() => {
       for (const field of fields) this.retireWritten.run(trackId, field, readAt)
     })()
-  }
-
-  /**
-   * Drops every correction this build understands — the generic half of
-   * "discard all". Rows under unknown keys survive, per the preservation rule.
-   */
-  revertAll(): void {
-    this.db
-      .prepare(
-        `DELETE FROM track_tag_overrides WHERE field IN (${KNOWN_KEYS.map(() => '?').join(', ')})`
-      )
-      .run(...KNOWN_KEYS)
   }
 
   /** One track's corrections, registry fields only, in key order. */

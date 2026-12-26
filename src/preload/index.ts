@@ -226,8 +226,9 @@ const api = {
     /** Revert the named fields on a batch to what the files hold. */
     clear: (trackIds: readonly number[], fields: readonly OverrideField[]) =>
       request('overrides.clear', { trackIds: [...trackIds], fields: [...fields] }),
-    /** Discard every pending edit — revert the whole correction layer to the files. */
-    discardAll: () => request('overrides.discardAll', null)
+    /** Discard every pending edit on a set of tracks — revert them to their files. */
+    discard: (trackIds: readonly number[]) =>
+      request('overrides.discard', { trackIds: [...trackIds] })
   },
   /**
    * Generic tag editing — **W16-15**. Records corrections in

@@ -8,7 +8,7 @@ export const useTagWritebackStore = defineStore('tagWriteback', () => {
   const libraryRoots = useLibraryRootsStore()
   return createTagWritebackState({
     bridge: tagWriteback,
-    discardAll: () => overrides.discardAll(),
+    discard: (trackIds) => overrides.discard(trackIds),
     stageComputedReplayGain: () => library.stageComputedReplayGain(),
     markChanged: () => libraryRoots.markChanged()
   })

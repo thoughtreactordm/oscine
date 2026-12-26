@@ -11,6 +11,7 @@ import {
   type LibraryChangeNotifier
 } from '../../../src/main/library/changes'
 import { SqlitePlaylistService } from '../../../src/main/library/playlists/service'
+import type { MetadataReader, TrackTags } from '../../../src/main/library/metadata'
 import { SqliteLibraryService } from '../../../src/main/library/sqliteService'
 import { TagStore } from '../../../src/main/tags/store'
 import type { LibraryChanged } from '@shared/libraryChanges'
@@ -130,16 +131,17 @@ describe('write services announce once per call', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  function library(): SqliteLibraryService {
+  // Unreadable by default: a revert keeps its correction rather than guess.
+  const noFile: MetadataReader = async () => {
+    throw new Error('no file')
+  }
+  function library(readMetadata = noFile): SqliteLibraryService {
     return new SqliteLibraryService({
       db,
       changes,
       pickFolder: async () => null,
       onProgress: () => {},
-      // Unreadable: a revert keeps its correction rather than guess.
-      readMetadata: async () => {
-        throw new Error('no file')
-      }
+      readMetadata
     })
   }
 
@@ -159,13 +161,13 @@ describe('write services announce once per call', () => {
   })
 
   it('discarding every correction is one event however many steps it takes', async () => {
-    const service = library()
+    const service = library(async () => ({ title: 'From the file', album: null }) as TrackTags)
     await service.setOverrides({ trackIds: trackIds.slice(0, 3), patch: { title: 'X' } })
     await service.setTagOverrides({ trackIds: trackIds.slice(0, 2), patch: { conductor: 'Y' } })
     events.length = 0
-    await service.discardAllOverrides()
+    await service.discardOverrides(trackIds.slice(0, 3))
     expect(events).toHaveLength(1)
-    expect(events[0].changes.tagOverrides).toBe('all')
+    expect(events[0].changes.tagOverrides).toEqual(trackIds.slice(0, 3))
     expect(events[0].changes.overrides).toEqual(trackIds.slice(0, 3))
   })
 

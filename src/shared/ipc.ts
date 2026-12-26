@@ -441,12 +441,14 @@ export interface IpcContract {
     response: null
   }
   /**
-   * Discards every pending edit — reverts all corrected tracks to their files.
+   * Discards the pending edits of the tracks named — reverts them to their files.
    *
-   * The escape hatch: one deliberate action to clear the whole correction layer.
-   * Destructive, and gated behind a confirmation in the renderer.
+   * The escape hatch: one deliberate action to clear every correction the review
+   * lists. Destructive, and gated behind a confirmation in the renderer that
+   * counts those rows, which is why it takes them and not "all": a correction on a
+   * file that cannot be read has no row there, and nobody was asked about it.
    */
-  'overrides.discardAll': { request: null; response: null }
+  'overrides.discard': { request: { trackIds: number[] }; response: null }
   /**
    * Applies a generic tag edit — **W16-15**, the registry tier of Decision E.
    *
@@ -1684,7 +1686,7 @@ export const IPC_CHANNELS = [
   'overrides.getEditState',
   'overrides.set',
   'overrides.clear',
-  'overrides.discardAll',
+  'overrides.discard',
   'tagOverrides.set',
   'tagOverrides.revert',
   'tagOverrides.getEditState',

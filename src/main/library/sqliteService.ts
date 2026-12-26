@@ -47,8 +47,10 @@ import {
 } from '@shared/overrides'
 import {
   isEditableTagField,
+  isFlushableTagField,
   prefillTagFieldKeys,
   REPLAYGAIN_TAG_KEYS,
+  TAG_FIELDS,
   tagField,
   type TagFieldEditState,
   type TagFieldKey,
@@ -469,10 +471,20 @@ export class SqliteLibraryService implements LibraryService {
     trackIds: readonly number[]
     fields: readonly OverrideField[]
   }): Promise<void> {
-    // Reverting needs the file's current tags; main reads them here and the store
-    // re-materialises them. A file that cannot be read keeps its correction.
+    const entries = await this.readForRevert(request.trackIds)
+    this.store.revertOverrides(entries, request.fields, Date.now())
+    this.changes.notify({ overrides: entries.map((entry) => entry.trackId) })
+  }
+
+  /**
+   * The files' own tags, which is what a revert puts back; the store does not read
+   * files. A track whose file cannot be read is left out and keeps its correction.
+   */
+  private async readForRevert(
+    trackIds: readonly number[]
+  ): Promise<{ trackId: number; file: TrackTags }[]> {
     const entries: { trackId: number; file: TrackTags }[] = []
-    for (const trackId of new Set(request.trackIds)) {
+    for (const trackId of new Set(trackIds)) {
       const absPath = this.store.resolveTrackPath(trackId)
       if (absPath === null) continue
       try {
@@ -481,29 +493,27 @@ export class SqliteLibraryService implements LibraryService {
         // Unreadable file — leave its override in place rather than guess a revert.
       }
     }
-    this.store.revertOverrides(entries, request.fields, Date.now())
-    this.changes.notify({ overrides: entries.map((entry) => entry.trackId) })
+    return entries
   }
 
   async pendingWritebackTrackIds(): Promise<number[]> {
     return this.store.pendingWritebackTrackIds()
   }
 
-  async discardAllOverrides(): Promise<void> {
-    // One announcement for the whole discard, however many steps it takes.
-    await this.changes.batch(async () => {
-      // Generic corrections are rows and nothing else — no file read to revert them.
-      this.tagOverrides.revertAll()
-      this.changes.notify({ tagOverrides: 'all' })
-      const trackIds = this.store.pendingWritebackTrackIds()
-      if (trackIds.length === 0) return
-      // Reverting every field of every edited track re-reads each file and restores
-      // it — a deliberate, bounded cost for a deliberate destructive action.
-      await this.clearOverrides({ trackIds, fields: OVERRIDE_FIELDS })
-      this.store.removeArtworkOverrides(trackIds)
-      this.changes.notify({ overrides: trackIds })
-      await this.gcArtworkOriginals()
-    })
+  async discardOverrides(trackIds: readonly number[]): Promise<void> {
+    // Reverting every field of every track named re-reads each file and restores
+    // it — a deliberate, bounded cost for a deliberate destructive action. A file
+    // that has become unreadable since the review keeps all of its corrections.
+    const entries = await this.readForRevert(trackIds)
+    if (entries.length === 0) return
+    const reverted = entries.map((entry) => entry.trackId)
+    this.store.revertOverrides(entries, OVERRIDE_FIELDS, Date.now())
+    this.store.removeArtworkOverrides(reverted)
+    // A held field is not in the review, so it is not in what was confirmed.
+    const offered = TAG_FIELDS.filter(isFlushableTagField).map((field) => field.key)
+    this.tagOverrides.revert(reverted, offered)
+    this.changes.notify({ overrides: reverted, tagOverrides: reverted })
+    await this.gcArtworkOriginals()
   }
 
   async setTagOverrides(request: {

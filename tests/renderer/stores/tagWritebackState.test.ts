@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import { ABSENT_ARTWORK } from '@shared/artwork'
+import { MAX_OVERRIDE_TRACKS } from '@shared/overrides'
 import type {
   FieldDiff,
   PendingWrite,
@@ -64,7 +65,7 @@ function setup(rows: PendingWrite[]) {
       cancelApply: vi.fn(async () => {}),
       onApplyProgress: vi.fn()
     },
-    discardAll: vi.fn(async () => {}),
+    discard: vi.fn(async () => {}),
     stageComputedReplayGain: vi.fn(),
     markChanged: vi.fn()
   } satisfies TagWritebackDeps
@@ -170,10 +171,29 @@ describe('a step after the write that fails', () => {
 })
 
 describe('discardAll', () => {
+  it('discards the rows the confirmation counted, the filtered ones included', async () => {
+    const agent = { fields: ['title' as const], changesetIds: [1] }
+    const { state, deps } = setup([row(1), row(4, { agent })])
+    await state.reviewPending()
+    state.provenanceFilter.value = 'agent'
+    await state.discardAll()
+    expect(deps.discard).toHaveBeenCalledWith([1, 4])
+  })
+
+  it('goes in as many parts as one request takes', async () => {
+    const { state, deps } = setup(
+      Array.from({ length: MAX_OVERRIDE_TRACKS + 1 }, (_, index) => row(index + 1))
+    )
+    await state.reviewPending()
+    await state.discardAll()
+    const calls = deps.discard.mock.calls as unknown as Array<[readonly number[]]>
+    expect(calls.map(([ids]) => ids.length)).toEqual([MAX_OVERRIDE_TRACKS, 1])
+  })
+
   it('says when it failed, over the rows that are still there', async () => {
     const { state, deps } = setup([row(1)])
     await state.reviewPending()
-    deps.discardAll.mockRejectedValueOnce(new Error('database is locked'))
+    deps.discard.mockRejectedValueOnce(new Error('database is locked'))
 
     await state.discardAll()
 

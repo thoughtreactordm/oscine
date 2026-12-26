@@ -623,6 +623,11 @@ export function assertOverrideEditStateRequest(value: unknown): { trackIds: numb
   return { trackIds: assertOverrideTrackIds(raw.trackIds) }
 }
 
+/** The tracks whose every pending edit the operator confirmed discarding. */
+export function assertDiscardOverridesRequest(value: unknown): { trackIds: number[] } {
+  return assertOverrideEditStateRequest(value)
+}
+
 /** A metadata edit: the tracks to touch and the field changes to apply. */
 export function assertSetOverridesRequest(value: unknown): {
   trackIds: number[]

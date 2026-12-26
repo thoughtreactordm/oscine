@@ -1,5 +1,6 @@
 import { computed, ref } from 'vue'
 import type { ReplayGainStageResult } from '@shared/library'
+import { MAX_OVERRIDE_TRACKS } from '@shared/overrides'
 import type {
   PendingWrite,
   WritebackField,
@@ -47,7 +48,7 @@ export interface TagWritebackDeps {
     cancelApply(): Promise<unknown>
     onApplyProgress(listener: (progress: WritebackProgress) => void): unknown
   }
-  readonly discardAll: () => Promise<unknown>
+  readonly discard: (trackIds: readonly number[]) => Promise<unknown>
   readonly stageComputedReplayGain: () => Promise<ReplayGainStageResult>
   /** The library's rows moved: the track lists and facets reload. */
   readonly markChanged: () => void
@@ -256,14 +257,18 @@ export function createTagWritebackState(deps: TagWritebackDeps) {
   }
 
   /**
-   * Discards every pending edit — reverts the whole correction layer to the
-   * files. The escape hatch when the accumulated set is not what was wanted.
+   * Discards the edits of every row loaded, which is what the confirmation
+   * counted — reverts them to the files. The escape hatch when the accumulated set
+   * is not what was wanted.
    */
   async function discardAll(): Promise<void> {
     if (status.value === 'applying') return
     notice.value = null
     try {
-      await deps.discardAll()
+      const trackIds = pendingWrites.value.map((pending) => pending.trackId)
+      for (let from = 0; from < trackIds.length; from += MAX_OVERRIDE_TRACKS) {
+        await deps.discard(trackIds.slice(from, from + MAX_OVERRIDE_TRACKS))
+      }
     } catch (error) {
       // Part of it may have gone through, so the rows are read again either way.
       notice.value = `Your edits could not all be discarded: ${reason(error)}`

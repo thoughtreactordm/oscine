@@ -42,6 +42,7 @@ import {
   assertWritebackPreviewRequest,
   assertStageComputedReplayGainRequest,
   assertStartReplayGainRequest,
+  assertDiscardOverridesRequest,
   assertOverrideEditStateRequest,
   assertSetOverridesRequest,
   assertSetTagOverridesRequest,
@@ -390,8 +391,9 @@ export function registerIpcHandlers(
     return null
   })
 
-  handle('overrides.discardAll', async () => {
-    await library.discardAllOverrides()
+  handle('overrides.discard', async (request) => {
+    const { trackIds } = assertDiscardOverridesRequest(request)
+    await library.discardOverrides(trackIds)
     return null
   })
 
