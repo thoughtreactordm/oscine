@@ -867,10 +867,15 @@ export class SqliteLibraryService implements LibraryService {
   async close(): Promise<void> {
     this.closing = true
     this.watcher.close()
-    await Promise.allSettled([...this.inFlight.values(), ...this.watchQueues.values()])
-    await this.artworkQueue.catch(() => {})
-    await this.artwork?.close()
-    await this.replayGain.close()
+    const scans = async (): Promise<void> => {
+      await Promise.allSettled([...this.inFlight.values(), ...this.watchQueues.values()])
+      await this.artworkQueue.catch(() => {})
+      await this.artwork?.close()
+    }
+    // Side by side: a ReplayGain job is paused and its place written down at
+    // once, and must not wait for a scan the quit may give up on first.
+    const outcomes = await Promise.allSettled([scans(), this.replayGain.close()])
+    for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason
   }
 
   private startScan(rootId: number, incremental = false): Promise<ScanSummary> {

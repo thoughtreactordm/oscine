@@ -14,6 +14,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Playlist order**: Dropping many tracks into the same spot of a playlist no longer shuffles the whole playlist.
 - **Playlist export**: The suggested file name is one Windows accepts for playlists called things like "CON.mix", and is no longer too long to save when a name is mostly emoji.
 - **Exports**: Exporting a playlist, the settings or a theme no longer replaces an existing file without asking when you leave the extension off the name; the new file is saved beside it as "name (2)". If the disk fills up during an export, the older file is kept.
+- **Closing the window**: The track you are listening to is now counted, and scrobbled, when you close the window during it. Settings changed just before quitting are kept, and closing no longer takes two seconds.
 
 ## [1.2.2] - 2026-12-21
 
