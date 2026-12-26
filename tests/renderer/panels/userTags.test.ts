@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { TrackTagView } from '@shared/tags'
-import { countUserTags } from '../../../src/renderer/panels/tunedeck/userTags'
+import { countUserTags, removalPrompt } from '../../../src/renderer/panels/tunedeck/userTags'
 
 /** A track view with the two vocabularies kept apart, as the store hands it over. */
 function view(overrides: Partial<TrackTagView> = {}): TrackTagView {
@@ -37,5 +37,16 @@ describe('countUserTags', () => {
         })
       )
     ).toBe('2')
+  })
+})
+
+describe('removalPrompt', () => {
+  it('says how many tracks lose the tag, and whose', () => {
+    const tag = { id: 1, key: 'live', label: 'Live', carried: 312 }
+    expect(removalPrompt(tag, 'Low')).toEqual({
+      title: 'Remove “Live”?',
+      message: 'This takes the tag off 312 tracks by Low. It can’t be undone.'
+    })
+    expect(removalPrompt({ ...tag, carried: 1 }, null).message).toContain('1 track by this artist')
   })
 })

@@ -6,6 +6,7 @@ import type { ArtistTagsView, TagCoverage } from '@shared/tags'
 import { collectPagedIds } from '@renderer/panels/pagedIds'
 import { libraryTrackId } from '@renderer/panels/tunedeck/libraryTrack'
 import { createTagDraft } from '@renderer/panels/tunedeck/tagDraft'
+import { removalPrompt } from '@renderer/panels/tunedeck/userTags'
 import { library } from '@renderer/ipc'
 import { usePlaybackStore } from '@renderer/stores/playback'
 import { useTagsStore } from '@renderer/stores/tags'
@@ -174,9 +175,39 @@ async function applyToAll(label: string): Promise<void> {
   })
 }
 
-async function removeFromAll(tag: TagCoverage): Promise<void> {
-  const id = artistId.value
-  if (id === null) return
+/**
+ * A removal waiting for a yes, with the artist it was asked about.
+ *
+ * It clears the tag from a whole catalogue, tracks tagged one at a time included,
+ * and there is no undo, so it is asked about with the count. The artist is held
+ * for the reason a half-typed tag's is: the track can change while the question
+ * is on screen.
+ */
+const removal = ref<{
+  readonly artistId: number
+  readonly artistName: string | null
+  readonly tag: TagCoverage
+} | null>(null)
+const removalOpen = ref(false)
+
+const removalText = computed(() =>
+  removal.value ? removalPrompt(removal.value.tag, removal.value.artistName) : null
+)
+
+function askToRemove(tag: TagCoverage): void {
+  const about = subject.value
+  if (about === null || about.artistId === null) return
+  removal.value = { artistId: about.artistId, artistName: about.artistName, tag }
+  removalOpen.value = true
+}
+
+function confirmRemoval(): void {
+  removalOpen.value = false
+  const asked = removal.value
+  if (asked) void removeFromAll(asked.artistId, asked.tag)
+}
+
+async function removeFromAll(id: number, tag: TagCoverage): Promise<void> {
   problem.value = null
   await draft.run(async () => {
     const ids = await resolveArtistTrackIds(id).catch(() => null)
@@ -217,10 +248,10 @@ function chipItems(tag: TagCoverage): DropdownMenuItem[][] {
         onSelect: () => void applyToAll(tag.label)
       },
       {
-        label: 'Remove from everything by this artist',
+        label: 'Remove from everything by this artist…',
         icon: 'i-tabler-x',
         disabled: busy.value,
-        onSelect: () => void removeFromAll(tag)
+        onSelect: () => askToRemove(tag)
       }
     ]
   ]
@@ -319,5 +350,17 @@ function chipItems(tag: TagCoverage): DropdownMenuItem[][] {
         @create="commit"
       />
     </div>
+
+    <UModal
+      v-model:open="removalOpen"
+      :title="removalText?.title ?? ''"
+      :description="removalText?.message ?? ''"
+      :ui="{ footer: 'justify-end' }"
+    >
+      <template #footer>
+        <UButton color="neutral" variant="ghost" @click="removalOpen = false">Keep</UButton>
+        <UButton color="error" icon="i-tabler-trash" @click="confirmRemoval">Remove</UButton>
+      </template>
+    </UModal>
   </div>
 </template>

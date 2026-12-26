@@ -73,6 +73,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Tags**: Tagging everything by an artist, or an album, with more than 10,000 tracks works instead of doing nothing.
 - **Tunedeck**: Playing a podcast episode with the deck open no longer leaves its Tags panels stuck on "Looking…" and its library panels failing.
 - **Tunedeck**: A tag you are typing when the track changes stays with the track, album or artist you started it on, and says so, instead of landing on whatever plays next. A tag entered while another is being saved is no longer dropped, and one that could not be saved is given back to you.
+- **Tunedeck**: Removing a tag from everything by an artist now asks first, with the number of tracks.
 
 ## [1.2.2] - 2026-12-21
 
