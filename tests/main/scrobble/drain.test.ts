@@ -587,6 +587,17 @@ describe('the drain worker, waking', () => {
     expect(outbox.depth()).toBe(0)
   })
 
+  it('sends nothing once it is stopped, whoever wakes it', async () => {
+    const target = createStubScrobbleTarget()
+    enqueue()
+    const drain = worker([target])
+    drain.stop()
+
+    await expect(drain.wake()).resolves.toEqual({ targets: [] })
+    expect(target.calls.submitted).toEqual([])
+    expect(outbox.depth()).toBe(1)
+  })
+
   it('starts and stops its timer without keeping anything alive', () => {
     const drain = createScrobbleDrainWorker({
       outbox,

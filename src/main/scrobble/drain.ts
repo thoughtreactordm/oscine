@@ -144,7 +144,10 @@ export interface ScrobbleDrainWorker {
   wake(): Promise<ScrobbleDrainReport>
   /** Begin the timer. Idempotent. */
   start(): void
-  /** Stop the timer. Does not abandon a pass in flight — the scope does that. */
+  /**
+   * Stop the timer, and refuse every wake until the next start. Does not abandon
+   * a pass in flight — the scope does that.
+   */
   stop(): void
 }
 
@@ -188,6 +191,7 @@ export function createScrobbleDrainWorker(
 
   let running: Promise<ScrobbleDrainReport> | null = null
   let pending = false
+  let stopped = false
   let timer: ReturnType<typeof setInterval> | null = null
 
   /** Accumulates one target's pass so the failure handlers can add to it. */
@@ -456,6 +460,11 @@ export function createScrobbleDrainWorker(
   }
 
   function wake(): Promise<ScrobbleDrainReport> {
+    // The listen that quitting commits wakes this too. A send begun then would
+    // outlive the database, with the scrobble accepted and its row still queued
+    // to be sent a second time at the next launch.
+    if (stopped) return running ?? Promise.resolve({ targets: [] })
+
     // A wake arriving mid-pass schedules exactly one more pass rather than
     // queueing one per wake: five listens committed in a minute should cost one
     // extra drain, not five, and the rows are in the table either way.
@@ -484,6 +493,7 @@ export function createScrobbleDrainWorker(
   return {
     wake,
     start(): void {
+      stopped = false
       if (timer !== null) return
       timer = setInterval(() => {
         void wake()
@@ -493,6 +503,7 @@ export function createScrobbleDrainWorker(
       timer.unref?.()
     },
     stop(): void {
+      stopped = true
       if (timer === null) return
       clearInterval(timer)
       timer = null
