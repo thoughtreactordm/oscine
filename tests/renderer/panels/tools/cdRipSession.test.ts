@@ -694,6 +694,30 @@ describe('rip artwork auto-fetch from a matched release', () => {
     expect(session.artwork.value).toEqual(netCover)
   })
 
+  it('leaves a cover picked during the lookup alone', async () => {
+    vi.useFakeTimers()
+    let finish!: () => void
+    const { session, cdrip } = harness({
+      lookup: () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ discId: 'x', candidates: matched() })
+        })
+    })
+    cdrip.pickArtwork = async () => cover
+    cdrip.proposeArtwork = vi.fn(async () => netCover)
+    session.startPolling()
+    await settle()
+    await session.pickArtwork()
+    finish()
+    await settle()
+    session.selectCandidate(0)
+    session.confirmCandidate()
+    await settle()
+    expect(session.artwork.value).toEqual(cover)
+    // Main holds one cover, so even an ignored fetch would replace its bytes.
+    expect(cdrip.proposeArtwork).not.toHaveBeenCalled()
+  })
+
   it('does not fetch for a disc with no release match', async () => {
     vi.useFakeTimers()
     // The default harness lookup is a single manual candidate: no releaseMbid.

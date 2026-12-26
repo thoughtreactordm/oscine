@@ -104,6 +104,8 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
   const proposingArtwork = ref(false)
   const artworkError = ref('')
   let artworkSeq = 0
+  /** The cover in the slot is the operator's own, not a release's proposal. */
+  let artworkPicked = false
 
   const album = ref('')
   const albumArtist = ref('')
@@ -196,7 +198,10 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
     artworkError.value = ''
     try {
       const picked = await deps.cdrip.pickArtwork()
-      if (seq === artworkSeq && !ripping.value && picked) artwork.value = picked
+      if (seq === artworkSeq && !ripping.value && picked) {
+        artwork.value = picked
+        artworkPicked = true
+      }
     } catch (error) {
       if (seq === artworkSeq)
         artworkError.value =
@@ -209,7 +214,8 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
   /**
    * Prime the draft slot with the matched release's front cover — **W7-16**. A
    * proposal, not an application: it fills an empty slot the operator can then
-   * replace or clear. Best-effort, so a failed or empty fetch leaves the slot as
+   * replace or clear. A cover they have already picked is not up for
+   * replacement, so nothing is fetched. Best-effort, so a failed or empty fetch leaves the slot as
    * it was and never surfaces an error the operator must act on — the file
    * picker stays the way in.
    *
@@ -219,7 +225,7 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
    * result through `artworkSeq`.
    */
   async function proposeArtwork(releaseMbid: string | null): Promise<void> {
-    if (releaseMbid === null || !deps.settings.lookupsAllowed()) return
+    if (releaseMbid === null || artworkPicked || !deps.settings.lookupsAllowed()) return
     if (ripping.value || pickingArtwork.value || proposingArtwork.value) return
     const seq = ++artworkSeq
     proposingArtwork.value = true
@@ -237,12 +243,14 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
   function removeArtwork(): void {
     if (ripping.value || pickingArtwork.value || proposingArtwork.value) return
     artwork.value = null
+    artworkPicked = false
     artworkError.value = ''
   }
 
   function resetDraft(): void {
     artworkSeq++
     artwork.value = null
+    artworkPicked = false
     // A disc change abandons an in-flight auto-fetch: the bumped seq drops its
     // result, and the flag is cleared here so the pane is never stuck loading.
     proposingArtwork.value = false
