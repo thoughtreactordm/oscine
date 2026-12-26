@@ -445,6 +445,7 @@ export const settings = {
 export const theme = {
   export: (name: string) => unwrap(window.oscine.theme.export(name)),
   listInstalled: () => unwrap(window.oscine.theme.listInstalled()),
+  keepCurrent: () => unwrap(window.oscine.theme.keepCurrent()),
   import: () => unwrap(window.oscine.theme.import()),
   revealFolder: () => unwrap(window.oscine.theme.revealFolder()),
   noctaliaStatus: () => unwrap(window.oscine.theme.noctaliaStatus()),

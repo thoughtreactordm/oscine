@@ -1234,6 +1234,13 @@ export interface IpcContract {
    */
   'theme.listInstalled': { request: null; response: InstalledTheme[] }
   /**
+   * Save the theme in force into the themes folder, without a dialog.
+   *
+   * For a step that is about to replace the operator's own token overrides. `null`
+   * when there is nothing to keep: no overrides, or a file there already holds them.
+   */
+  'theme.keepCurrent': { request: null; response: { id: string; name: string } | null }
+  /**
    * Pick an `.osctheme` from anywhere and copy it into the themes folder.
    *
    * The convenience path for installing a theme without opening a file manager;
@@ -1802,6 +1809,7 @@ export const IPC_CHANNELS = [
   'settings.importProfile',
   'theme.export',
   'theme.listInstalled',
+  'theme.keepCurrent',
   'theme.import',
   'theme.revealFolder',
   'theme.noctaliaStatus',

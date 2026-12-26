@@ -520,6 +520,8 @@ const api = {
     export: (name: string) => request('theme.export', { name }),
     /** The parsed `.osctheme` files in the themes folder, for the picker. */
     listInstalled: () => request('theme.listInstalled', null),
+    /** Save the theme in force into the themes folder. `null` if there is nothing to keep. */
+    keepCurrent: () => request('theme.keepCurrent', null),
     /** Open dialog, then copy the chosen file into the themes folder. */
     import: () => request('theme.import', null),
     /** Reveal the themes folder in the OS file manager. */

@@ -16,16 +16,23 @@ import { shell } from 'electron'
 import { access, mkdir, readdir, readFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { OscineError } from '@shared/errors'
-import { THEME_MODE_KEY, THEME_NAME_KEY, THEME_OVERRIDES_KEY } from '@shared/settings'
+import {
+  sameSettingValue,
+  THEME_MODE_KEY,
+  THEME_NAME_KEY,
+  THEME_OVERRIDES_KEY
+} from '@shared/settings'
 import {
   buildThemeFile,
+  findTheme,
   parseThemeFile,
   THEME_FILE_EXTENSION,
   type InstalledTheme,
+  type ThemeFile,
   type ThemeFileMode,
   type ThemeOverrides
 } from '@shared/theme'
-import { writeExport, writeFileAtomic } from '../fileWrites'
+import { writeExport, writeFileAtomic, writeNewFile } from '../fileWrites'
 import type { SettingsService } from '../settings/service'
 
 export interface ThemeFileService {
@@ -33,6 +40,11 @@ export interface ThemeFileService {
   exportTheme(request: { name: string }): Promise<{ fileName: string } | null>
   /** The parsed `.osctheme` files in the themes folder, malformed ones skipped. */
   listInstalled(): Promise<InstalledTheme[]>
+  /**
+   * Save the theme in force into the themes folder, so that replacing its overrides
+   * loses nothing. `null` when there are none, or a file there already holds them.
+   */
+  keepCurrent(): Promise<{ id: string; name: string } | null>
   /** Copy a chosen `.osctheme` into the themes folder. `null` when cancelled. */
   importTheme(): Promise<{ id: string; name: string } | null>
   /** Reveal the themes folder in the OS file manager, creating it if absent. */
@@ -103,8 +115,9 @@ export class FsThemeFileService implements ThemeFileService {
     this.now = now
   }
 
-  async exportTheme({ name }: { name: string }): Promise<{ fileName: string } | null> {
-    const themeFile = buildThemeFile({
+  /** The three theme keys in force, as a file under this name. */
+  private currentTheme(name: string): ThemeFile {
+    return buildThemeFile({
       name,
       base: this.settings.get<string>(THEME_NAME_KEY),
       mode: this.settings.get<ThemeFileMode>(THEME_MODE_KEY),
@@ -112,6 +125,10 @@ export class FsThemeFileService implements ThemeFileService {
       ...(this.appVersion === undefined ? {} : { app: this.appVersion }),
       exportedAt: new Date(this.now()).toISOString()
     })
+  }
+
+  async exportTheme({ name }: { name: string }): Promise<{ fileName: string } | null> {
+    const themeFile = this.currentTheme(name)
 
     const suggested = `${toFileStem(themeFile.name)}${THEME_FILE_EXTENSION}`
     const picked = await this.pickExportFile(suggested)
@@ -176,6 +193,49 @@ export class FsThemeFileService implements ThemeFileService {
     return themes
   }
 
+  async keepCurrent(): Promise<{ id: string; name: string } | null> {
+    const { base, overrides } = this.currentTheme('')
+    if (Object.keys(overrides).length === 0) return null
+
+    const installed = await this.listInstalled()
+    if (
+      installed.some((theme) => theme.base === base && sameSettingValue(theme.overrides, overrides))
+    ) {
+      return null
+    }
+
+    // Numbered by name as well as by file: these are told apart in a menu that
+    // shows nothing else about them.
+    const label = findTheme(base)?.label ?? 'My theme'
+    const names = new Set(installed.map((theme) => theme.name))
+    let name = `${label} (edited)`
+    for (let n = 2; names.has(name); n += 1) name = `${label} (edited ${n})`
+
+    const destination = await this.freePath(name)
+    try {
+      const text = `${JSON.stringify(this.currentTheme(name), null, 2)}\n`
+      // Never over a file that is there, whatever `freePath` saw a moment ago.
+      const written = await writeNewFile(destination, text)
+      return { id: basename(written, extname(written)), name }
+    } catch (error) {
+      console.error(`[theme] keeping the current theme at ${destination} failed:`, error)
+      throw new OscineError('io-error', 'Your theme changes could not be saved to disk.')
+    }
+  }
+
+  /** A path in the themes folder, named for a theme, with nothing at it. */
+  private async freePath(name: string): Promise<string> {
+    await mkdir(this.themesDir, { recursive: true })
+    const stem = toFileStem(name)
+    let destination = join(this.themesDir, `${stem}${THEME_FILE_EXTENSION}`)
+    let n = 2
+    while (await pathExists(destination)) {
+      destination = join(this.themesDir, `${stem}-${n}${THEME_FILE_EXTENSION}`)
+      n += 1
+    }
+    return destination
+  }
+
   async importTheme(): Promise<{ id: string; name: string } | null> {
     const picked = await this.pickImportFile()
     if (picked === null) return null
@@ -208,14 +268,7 @@ export class FsThemeFileService implements ThemeFileService {
       return { id: basename(picked, extname(picked)), name: parsed.themeFile.name }
     }
 
-    const stem = toFileStem(parsed.themeFile.name)
-    let destination = join(this.themesDir, `${stem}${THEME_FILE_EXTENSION}`)
-    let n = 2
-    while (await pathExists(destination)) {
-      destination = join(this.themesDir, `${stem}-${n}${THEME_FILE_EXTENSION}`)
-      n += 1
-    }
-
+    const destination = await this.freePath(parsed.themeFile.name)
     try {
       // The bytes that were just checked, landing whole: a copy cut short by a
       // full disk would stay in the folder as a theme that never lists.

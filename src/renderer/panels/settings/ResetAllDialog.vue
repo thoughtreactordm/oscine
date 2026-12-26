@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useSettings } from '@renderer/settings'
+import { useKeepCurrentTheme } from './theme/useKeepCurrentTheme'
 
 /**
  * The confirmation in front of the one destructive action on this surface.
@@ -18,6 +19,7 @@ import { useSettings } from '@renderer/settings'
  * other settings intact and being surprised.
  */
 const settings = useSettings()
+const keepCurrentTheme = useKeepCurrentTheme()
 
 const open = ref(false)
 const running = ref(false)
@@ -25,6 +27,7 @@ const running = ref(false)
 async function confirm(): Promise<void> {
   running.value = true
   try {
+    if (!(await keepCurrentTheme())) return
     await settings.resetAll()
     open.value = false
   } finally {
@@ -60,7 +63,7 @@ async function confirm(): Promise<void> {
         </p>
         <p>
           What you have made yourself is kept: your equalizer presets and curve, and your visualizer
-          tuning.
+          tuning. Changes you have made to a theme are saved as a theme you can pick again.
         </p>
         <p class="text-xs text-dimmed">
           Settings belonging to a version of Oscine this build does not know about are left alone.

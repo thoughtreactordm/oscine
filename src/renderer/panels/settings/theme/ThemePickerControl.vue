@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useSettings } from '@renderer/settings'
 import { useInstalledThemes } from './useInstalledThemes'
+import { useKeepCurrentTheme } from './useKeepCurrentTheme'
 import { sameSettingValue, THEME_MODE_KEY, THEME_OVERRIDES_KEY } from '@shared/settings'
 import type { SettingDescriptor } from '@shared/settings'
 import {
@@ -24,7 +25,8 @@ import {
  * are cleared so the pick actually lands on the clean preset (see `update`).
  * Selecting a custom theme applies the *whole* authored look
  * — base, mode and overrides, three validated `settings.set` writes — because a
- * theme file is a complete look, not a patch. So unlike `ThemeEditorControl`,
+ * theme file is a complete look, not a patch. Overrides that no file holds are first
+ * saved as a theme of their own, since that write replaces them. So unlike `ThemeEditorControl`,
  * this one reaches for the store: one `update:modelValue` cannot carry three
  * keys.
  *
@@ -44,6 +46,7 @@ const emit = defineEmits<{ 'update:modelValue': [unknown] }>()
 
 const settings = useSettings()
 const { installed } = useInstalledThemes()
+const keepCurrentTheme = useKeepCurrentTheme()
 
 const CUSTOM_PREFIX = 'custom:'
 
@@ -95,7 +98,7 @@ const selectValue = computed(() => {
   return match ? `${CUSTOM_PREFIX}${match.id}` : String(props.modelValue ?? '')
 })
 
-function update(value: string): void {
+async function update(value: string): Promise<void> {
   if (!value.startsWith(CUSTOM_PREFIX)) {
     // A built-in. Normally this moves only the base theme and leaves any authored
     // overrides in place — pick a preset, keep your tweaks. But when a custom
@@ -104,6 +107,8 @@ function update(value: string): void {
     // custom, making it impossible to return to the plain preset. Breaking away
     // from a custom therefore clears the overrides, landing on the clean built-in.
     if (matchingCustom()) {
+      // A file held them when the list was read, and may have been deleted since.
+      if (!(await keepCurrentTheme())) return
       void settings.set(THEME_OVERRIDES_KEY, {})
     }
     emit('update:modelValue', value)
@@ -113,6 +118,7 @@ function update(value: string): void {
   const id = value.slice(CUSTOM_PREFIX.length)
   const chosen = installed.value.find((theme) => theme.id === id)
   if (!chosen) return
+  if (!(await keepCurrentTheme())) return
 
   // The whole authored look. Overrides and mode go straight to the store; the
   // base rides the descriptor's own v-model so its write path stays the one
