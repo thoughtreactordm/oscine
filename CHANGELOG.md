@@ -58,6 +58,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Covers in tag write-back**: Writing a new cover to an M4A file that holds several pictures replaces only the first one.
 - **Tag write-back**: A crash or a quit while tags are being written can no longer make a song disappear. A song that an earlier version left hidden this way is put back at the next scan, and a failed write that could not be undone now tells you where the original is.
 - **Tag write-back**: Writing tags to a linked file now changes the real file and keeps the link, and a file that another program saves in the meantime is left alone.
+- **Tag write-back**: Quitting during a write-back finishes the file being written, and records it as written, before Oscine closes.
 
 ## [1.2.2] - 2026-12-21
 

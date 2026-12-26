@@ -1279,6 +1279,9 @@ if (!app.requestSingleInstanceLock()) {
       { name: 'agent access', run: () => agentAccess.stop() },
       { name: 'agent queries', run: () => queryHost.close() },
 
+      // A tag write-back finishes the file it is on and records it as written.
+      { name: 'tag write-back', run: () => tagWriteback.close(), limitMs: 15_000 },
+
       // Then wait for worker termination before closing SQLite. This avoids
       // both a native worker keeping the app alive and a final checkpoint
       // racing a closed database connection. A scan in progress is waited for

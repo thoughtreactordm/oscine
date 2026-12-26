@@ -171,7 +171,8 @@ export class TagWritebackService {
   private readonly albumOf?: (trackIds: readonly number[]) => ReadonlyMap<number, number>
 
   /** Set for the lifetime of one flush; its `aborted` flag is what cancel flips. */
-  private inFlight: { aborted: boolean } | null = null
+  private inFlight: { aborted: boolean; settled: Promise<void> } | null = null
+  private closed = false
 
   constructor(deps: TagWritebackServiceDeps) {
     this.differ = deps.differ
@@ -256,7 +257,12 @@ export class TagWritebackService {
     if (this.inFlight !== null) {
       throw new OscineError('conflict', 'A tag write-back is already running.')
     }
-    const token = { aborted: false }
+    if (this.closed) throw new OscineError('conflict', 'Oscine is closing.')
+    let settle = (): void => {}
+    const token = {
+      aborted: false,
+      settled: new Promise<void>((resolve) => (settle = resolve))
+    }
     this.inFlight = token
 
     const total = selections.length
@@ -291,6 +297,7 @@ export class TagWritebackService {
       })
     } finally {
       this.inFlight = null
+      settle()
     }
 
     emitProgress(true)
@@ -300,6 +307,18 @@ export class TagWritebackService {
   /** Stops the running flush between files. A no-op when nothing is running. */
   cancel(): void {
     if (this.inFlight !== null) this.inFlight.aborted = true
+  }
+
+  /**
+   * Stops for good: no new flush starts, and this resolves once the file being
+   * written is finished and its corrections are retired. The quit waits for it
+   * before the database closes, or that file would hold the new tags while the
+   * library still listed them as unwritten.
+   */
+  async close(): Promise<void> {
+    this.closed = true
+    this.cancel()
+    await this.inFlight?.settled
   }
 
   /**

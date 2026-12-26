@@ -236,6 +236,47 @@ describe('TagWritebackService.apply — selection', () => {
   })
 })
 
+describe('TagWritebackService.close', () => {
+  it('finishes and retires the file in progress, then starts nothing else', async () => {
+    const { source } = differFrom(
+      new Map([1, 2].map((id) => [id, makePending(id, { title: changed('a', 'b') })]))
+    )
+    let finishWrite: (() => void) | null = null
+    const written: string[] = []
+    const retired: number[] = []
+    const service = new TagWritebackService({
+      differ: source,
+      resolvePath: resolveSimple,
+      write: async (path) => {
+        await new Promise<void>((resolve) => (finishWrite = resolve))
+        written.push(path)
+        return okOutcome(path)
+      },
+      retire: (trackId) => void retired.push(trackId)
+    })
+    const flush = service.apply(
+      [1, 2].map((trackId) => ({ trackId, fields: ['title'] })),
+      noProgress
+    )
+    await vi.waitFor(() => expect(finishWrite).not.toBeNull())
+
+    let closed = false
+    const closing = service.close().then(() => (closed = true))
+    await Promise.resolve()
+    expect(closed).toBe(false)
+    finishWrite!()
+    await closing
+
+    expect(written).toEqual(['/music/1.flac'])
+    expect(retired).toEqual([1])
+    expect(await flush).toMatchObject({ written: 1, cancelled: true })
+    await expect(
+      service.apply([{ trackId: 2, fields: ['title'] }], noProgress)
+    ).rejects.toMatchObject({ code: 'conflict' })
+    await service.close()
+  })
+})
+
 describe('TagWritebackService.apply — outcomes never leak a path', () => {
   it('names the hidden original beside the song when a rollback failed, without its folder', async () => {
     const { source } = differFrom(new Map([[1, makePending(1, { title: changed('a', 'b') })]]))
