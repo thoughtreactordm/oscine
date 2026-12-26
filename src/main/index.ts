@@ -1249,7 +1249,7 @@ if (!app.requestSingleInstanceLock()) {
       {
         name: 'CD rip',
         run: () => {
-          rip.cancel()
+          rip.suspend()
           net.cancelScope('cdrip')
         }
       },

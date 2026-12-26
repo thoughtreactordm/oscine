@@ -134,7 +134,7 @@ export class RipService {
   private readonly sessions: RipSessionStore | undefined
 
   /** Set for the lifetime of one rip; its `aborted` flag is what cancel flips. */
-  private inFlight: { aborted: boolean } | null = null
+  private inFlight: RipToken | null = null
 
   constructor(deps: RipServiceDeps) {
     this.drive = deps.drive
@@ -199,7 +199,7 @@ export class RipService {
     if (this.inFlight !== null) {
       throw new OscineError('conflict', 'A CD rip is already running.')
     }
-    const token = { aborted: false }
+    const token: RipToken = { aborted: false, shutdown: false }
     this.inFlight = token
 
     let toc: CdToc
@@ -237,7 +237,7 @@ export class RipService {
         cover
       )
       const trackIds = await this.ingestRipped(request.rootId, rippedAbs)
-      this.closeSession(sessionId, token.aborted ? 'cancelled' : 'complete')
+      this.closeSession(sessionId, token, outcomes.length === jobs.length)
       return {
         total: jobs.length,
         written,
@@ -274,7 +274,7 @@ export class RipService {
       throw new OscineError('conflict', 'That rip session cannot be resumed.')
     }
 
-    const token = { aborted: false }
+    const token: RipToken = { aborted: false, shutdown: false }
     this.inFlight = token
 
     let toc: CdToc
@@ -370,7 +370,7 @@ export class RipService {
       )
       rippedAbs.push(...next.rippedAbs)
       const trackIds = await this.ingestRipped(session.rootId, rippedAbs)
-      this.closeSession(session.id, token.aborted ? 'cancelled' : 'complete')
+      this.closeSession(session.id, token, next.outcomes.length === jobs.length)
       return {
         total: session.tracks.length,
         written: written + next.written,
@@ -396,6 +396,17 @@ export class RipService {
   /** Stops the running rip between chunks. A no-op when nothing is running. */
   cancel(): void {
     if (this.inFlight !== null) this.inFlight.aborted = true
+  }
+
+  /**
+   * Stops the running rip because the app is closing. Nobody decided against
+   * the rest of the disc, so the session stays resumable, as after a crash. A
+   * cancel the operator had already asked for keeps its meaning.
+   */
+  suspend(): void {
+    if (this.inFlight === null || this.inFlight.aborted) return
+    this.inFlight.aborted = true
+    this.inFlight.shutdown = true
   }
 
   private openSession(
@@ -428,9 +439,10 @@ export class RipService {
     })
   }
 
-  private closeSession(sessionId: number | null, state: 'cancelled' | 'complete'): void {
+  private closeSession(sessionId: number | null, token: RipToken, allTracksDone: boolean): void {
     if (sessionId === null || !this.sessions) return
-    this.sessions.setState(sessionId, state)
+    if (token.shutdown && !allTracksDone) return
+    this.sessions.setState(sessionId, token.aborted && !token.shutdown ? 'cancelled' : 'complete')
   }
 
   private async ingestRipped(rootId: number, rippedAbs: readonly string[]): Promise<number[]> {
@@ -731,6 +743,12 @@ export class RipService {
       throw toOscineDriveError(error)
     }
   }
+}
+
+interface RipToken {
+  aborted: boolean
+  /** The abort came from the app closing, not from the operator. */
+  shutdown: boolean
 }
 
 interface TrackRange {

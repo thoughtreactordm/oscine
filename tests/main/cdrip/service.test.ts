@@ -760,6 +760,47 @@ describe('RipService session persistence', () => {
     expect(sessions.load(id).tracks.filter((track) => track.status === 'written')).toHaveLength(12)
   })
 
+  /** Rips two tracks and calls `stop` as the second one is being read. */
+  async function interrupted(stop: (service: RipService) => void) {
+    const toc = consecutiveToc(3, 4)
+    const box: { service: RipService | null } = { service: null }
+    let stopped = false
+    const made = persisted(
+      fakeDrive(toc, {
+        onRead: (start) => {
+          if (start !== 4 || stopped) return
+          stopped = true
+          stop(box.service!)
+        }
+      })
+    )
+    box.service = made.service
+    const report = await made.service.start(request({ tracks: tracks(3) }), noProgress)
+    expect(report).toMatchObject({ cancelled: true, written: 1 })
+    return made
+  }
+
+  it('offers the rest of a rip that the app closing cut short', async () => {
+    const { service, sessions } = await interrupted((rip) => rip.suspend())
+    expect(service.unfinishedSession()).toMatchObject({ remaining: 2, written: 1 })
+
+    const { sessionId } = sessions.unfinished()!
+    const report = await service.resume(
+      { sessionId, driveId: 'fake', onCollision: 'overwrite' },
+      noProgress
+    )
+    expect(report.written).toBe(3)
+    expect(service.unfinishedSession()).toBeNull()
+  })
+
+  it('does not offer a rip the operator cancelled, even if the app closes next', async () => {
+    const { service } = await interrupted((rip) => {
+      rip.cancel()
+      rip.suspend()
+    })
+    expect(service.unfinishedSession()).toBeNull()
+  })
+
   it('refuses resume against a different disc', async () => {
     const original = consecutiveToc(12, 4)
     const other = consecutiveToc(10, 8)

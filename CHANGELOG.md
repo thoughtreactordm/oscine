@@ -37,6 +37,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **CD ripping**: Titles, artists, album and year you type are no longer wiped when the disc lookup finishes, when you confirm a release, or when the drive loses the disc for a moment. Only fields you haven't filled in are filled.
 - **CD ripping**: Leaving the Rip CD pane while a disc is being looked up no longer loses the lookup. It runs again when you come back.
 - **CD ripping**: Confirming a release no longer replaces a cover you picked yourself.
+- **CD ripping**: Quitting Oscine during a rip no longer counts as canceling it. The rest of the disc is offered for resuming next time, as it already was after a crash.
 
 ## [1.2.2] - 2026-12-21
 
