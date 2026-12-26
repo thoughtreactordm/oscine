@@ -120,6 +120,9 @@ async function encodeFlac(
       child.once('close', (code, death) => resolve({ code, death }))
     }
   )
+  // A failed spawn rejects while the pipeline below is still being awaited.
+  // The rejection is read further down; this only marks it as expected.
+  closed.catch(() => undefined)
   const abortTimer = setInterval(() => {
     if (signal.aborted && !child.killed) child.kill()
   }, 25)

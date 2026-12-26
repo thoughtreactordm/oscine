@@ -38,6 +38,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **CD ripping**: Leaving the Rip CD pane while a disc is being looked up no longer loses the lookup. It runs again when you come back.
 - **CD ripping**: Confirming a release no longer replaces a cover you picked yourself.
 - **CD ripping**: Quitting Oscine during a rip no longer counts as canceling it. The rest of the disc is offered for resuming next time, as it already was after a crash.
+- **CD ripping**: An encoder that can't be started is reported on the track instead of raising an unhandled error.
 
 ## [1.2.2] - 2026-12-21
 
