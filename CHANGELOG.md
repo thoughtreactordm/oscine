@@ -72,6 +72,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Tags**: Renaming one of your tags to a name that already exists as a suggestion keeps it as your own tag.
 - **Tags**: Tagging everything by an artist, or an album, with more than 10,000 tracks works instead of doing nothing.
 - **Tunedeck**: Playing a podcast episode with the deck open no longer leaves its Tags panels stuck on "Looking…" and its library panels failing.
+- **Tunedeck**: A tag you are typing when the track changes stays with the track, album or artist you started it on, and says so, instead of landing on whatever plays next. A tag entered while another is being saved is no longer dropped, and one that could not be saved is given back to you.
 
 ## [1.2.2] - 2026-12-21
 

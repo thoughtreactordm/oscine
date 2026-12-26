@@ -2,10 +2,10 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { MAX_TRACK_ID_PAGE } from '@shared/library'
-import type { TrackFacets } from '@shared/library'
 import type { ArtistTagsView, TagCoverage } from '@shared/tags'
 import { collectPagedIds } from '@renderer/panels/pagedIds'
 import { libraryTrackId } from '@renderer/panels/tunedeck/libraryTrack'
+import { createTagDraft } from '@renderer/panels/tunedeck/tagDraft'
 import { library } from '@renderer/ipc'
 import { usePlaybackStore } from '@renderer/stores/playback'
 import { useTagsStore } from '@renderer/stores/tags'
@@ -44,9 +44,14 @@ const playback = usePlaybackStore()
 const tags = useTagsStore()
 const tunedeck = useTunedeckStore()
 
-const facets = ref<TrackFacets | null>(null)
+/** The playing track's browse-dimension artist; its id is null for a track with none. */
+interface TagSubject {
+  readonly artistId: number | null
+  readonly artistName: string | null
+}
+
+const subject = ref<TagSubject | null>(null)
 const coverage = ref<ArtistTagsView | null>(null)
-const busy = ref(false)
 
 /** Loaded once, lazily — the vocabulary the add input autocompletes against is library-wide. */
 let vocabularyRequested = false
@@ -60,12 +65,25 @@ const artistName = computed(() => {
 })
 
 /** The browse-dimension artist the coverage is over, or null for a track with none. */
-const artistId = computed(() => facets.value?.artistId ?? null)
+const artistId = computed(() => subject.value?.artistId ?? null)
+
+const draft = createTagDraft<TagSubject & { readonly artistId: number }>({
+  subject: () => {
+    const about = subject.value
+    return about === null || about.artistId === null ? null : { ...about, artistId: about.artistId }
+  },
+  key: (about) => about.artistId,
+  apply: (about, label) => applyLabel(about.artistId, label)
+})
+const { text: draftText, target, held, failed, busy } = draft
+
+/** The write that did not go through, other than an add typed into the input. */
+const problem = ref<string | null>(null)
 
 const state = computed<'standby' | 'episode' | 'loading' | 'ready'>(() => {
   if (!playback.nowPlaying) return 'standby'
   if (playingId.value === null) return 'episode'
-  return facets.value === null || coverage.value === null ? 'loading' : 'ready'
+  return subject.value === null || coverage.value === null ? 'loading' : 'ready'
 })
 
 /** The coverage rows, most-covered first as the store ordered them. */
@@ -81,8 +99,9 @@ watch(
   ([showing, trackId]) => {
     // A new subject starts blank so a slow lookup can never paint the last
     // artist's coverage over this one's.
-    facets.value = null
+    subject.value = null
     coverage.value = null
+    problem.value = null
     if (!showing || trackId === null) return
     if (!vocabularyRequested) {
       vocabularyRequested = true
@@ -108,7 +127,7 @@ async function loadSubject(trackId: number): Promise<void> {
   const resolved = await library.trackFacets(trackId)
   // The subject can change across the await; only the current track's answer belongs.
   if (playingId.value !== trackId) return
-  facets.value = resolved
+  subject.value = { artistId: resolved.artistId, artistName: artistName.value }
   if (resolved.artistId === null) {
     coverage.value = { total: 0, tags: [] }
     return
@@ -139,28 +158,32 @@ async function resolveArtistTrackIds(id: number): Promise<number[]> {
   )
 }
 
-async function applyToAll(label: string): Promise<void> {
-  const id = artistId.value
-  if (id === null || busy.value) return
-  busy.value = true
-  try {
-    const ids = await resolveArtistTrackIds(id)
-    if (ids.length > 0) await tags.add(ids, label)
-  } finally {
-    busy.value = false
-  }
+/** Applies one label to the artist's every track. False when it did not all go through. */
+async function applyLabel(id: number, label: string): Promise<boolean> {
+  const ids = await resolveArtistTrackIds(id)
+  return ids.length === 0 || (await tags.add(ids, label)) !== null
 }
 
-async function removeFromAll(tagId: number): Promise<void> {
+async function applyToAll(label: string): Promise<void> {
   const id = artistId.value
-  if (id === null || busy.value) return
-  busy.value = true
-  try {
-    const ids = await resolveArtistTrackIds(id)
-    if (ids.length > 0) await tags.remove(ids, tagId)
-  } finally {
-    busy.value = false
-  }
+  if (id === null) return
+  problem.value = null
+  await draft.run(async () => {
+    const applied = await applyLabel(id, label).catch(() => false)
+    if (!applied) problem.value = `Couldn’t add “${label}” to every track. Try again.`
+  })
+}
+
+async function removeFromAll(tag: TagCoverage): Promise<void> {
+  const id = artistId.value
+  if (id === null) return
+  problem.value = null
+  await draft.run(async () => {
+    const ids = await resolveArtistTrackIds(id).catch(() => null)
+    if (ids === null || (await tags.remove(ids, tag.id)) === null) {
+      problem.value = `Couldn’t remove “${tag.label}” from every track. Try again.`
+    }
+  })
 }
 
 /**
@@ -176,7 +199,7 @@ function commit(raw: string): void {
   if (key === '' || committing.has(key)) return
   committing.add(key)
   void nextTick(() => committing.delete(key))
-  void applyToAll(label)
+  void draft.commit(label)
 }
 
 function onSelectExisting(value: string | undefined): void {
@@ -197,7 +220,7 @@ function chipItems(tag: TagCoverage): DropdownMenuItem[][] {
         label: 'Remove from everything by this artist',
         icon: 'i-tabler-x',
         disabled: busy.value,
-        onSelect: () => void removeFromAll(tag.id)
+        onSelect: () => void removeFromAll(tag)
       }
     ]
   ]
@@ -233,29 +256,6 @@ function chipItems(tag: TagCoverage): DropdownMenuItem[][] {
           <template v-else>No tags of your own across this artist’s catalog yet.</template>
         </p>
       </section>
-
-      <!--
-        Add reaches the whole artist: this pane's one write scope is the catalogue,
-        so unlike the Track pane there is no scope select — the input is the add,
-        and it lands on every track by this artist.
-      -->
-      <div v-if="artistId !== null" class="mt-auto pt-1">
-        <UInputMenu
-          :model-value="undefined"
-          :items="vocabularyItems"
-          :create-item="true"
-          :disabled="busy"
-          size="xs"
-          icon="i-tabler-tag"
-          :placeholder="
-            artistName ? `Tag everything by ${artistName}…` : 'Tag everything by this artist…'
-          "
-          class="w-full min-w-0"
-          aria-label="Tag everything by this artist"
-          @update:model-value="onSelectExisting"
-          @create="commit"
-        />
-      </div>
     </template>
 
     <p v-else-if="state === 'standby'" class="px-1 py-4 text-center text-xs text-muted">
@@ -267,5 +267,57 @@ function chipItems(tag: TagCoverage): DropdownMenuItem[][] {
     </p>
 
     <p v-else class="px-1 py-4 text-center text-xs text-dimmed">Looking…</p>
+
+    <!--
+      Add reaches the whole artist: this pane's one write scope is the catalogue,
+      so unlike the Track pane there is no scope select — the input is the add,
+      and it lands on every track by this artist.
+
+      Outside the block above because it outlives it: a tag half typed when the
+      artist changes stays, still about the one it was started on, and says so.
+      Hidden rather than unmounted, because the input wipes its text on mounting.
+    -->
+    <div
+      v-show="(state === 'ready' && artistId !== null) || draftText !== ''"
+      class="mt-auto flex flex-col gap-1 pt-1"
+    >
+      <p v-if="problem" role="alert" class="text-xs text-error">{{ problem }}</p>
+      <p v-if="failed !== null" role="alert" class="text-xs text-error">
+        Couldn’t add “{{ failed }}” to every track. Try again.
+      </p>
+      <p v-if="held" class="flex items-center gap-1 text-xs text-muted" aria-live="polite">
+        <span class="min-w-0 truncate"
+          >For everything by {{ held.artistName ?? 'the last artist' }}</span
+        >
+        <UButton
+          color="neutral"
+          variant="ghost"
+          size="xs"
+          icon="i-tabler-x"
+          class="size-4 shrink-0 justify-center p-0"
+          aria-label="Discard this tag"
+          title="Discard this tag"
+          @click="draft.discard()"
+        />
+      </p>
+      <UInputMenu
+        v-model:search-term="draftText"
+        :model-value="undefined"
+        :items="vocabularyItems"
+        :create-item="true"
+        :reset-search-term-on-blur="false"
+        size="xs"
+        icon="i-tabler-tag"
+        :placeholder="
+          target?.artistName
+            ? `Tag everything by ${target.artistName}…`
+            : 'Tag everything by this artist…'
+        "
+        class="w-full min-w-0"
+        aria-label="Tag everything by this artist"
+        @update:model-value="onSelectExisting"
+        @create="commit"
+      />
+    </div>
   </div>
 </template>

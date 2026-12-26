@@ -8,6 +8,7 @@ import type { TrackFacets } from '@shared/library'
 import type { TagSuggestion, TrackTagAssignment } from '@shared/tags'
 import { collectPagedIds } from '@renderer/panels/pagedIds'
 import { libraryTrackId } from '@renderer/panels/tunedeck/libraryTrack'
+import { createTagDraft } from '@renderer/panels/tunedeck/tagDraft'
 import { library } from '@renderer/ipc'
 import { useArtistIdentityStore } from '@renderer/stores/artistIdentity'
 import { useBrowseStore } from '@renderer/stores/browse'
@@ -83,7 +84,6 @@ type Scope = 'track' | 'album' | 'artist'
 
 const scope = ref<Scope>('track')
 const facets = ref<TrackFacets | null>(null)
-const busy = ref(false)
 
 /**
  * The D14 suggestions for the current subject — **W15-4**.
@@ -156,6 +156,46 @@ const scopeNoun = computed(() => {
   return 'this track'
 })
 
+/** What an add acts on: a track, and how far around it the label reaches. */
+interface TagSubject {
+  readonly trackId: number
+  readonly title: string
+  readonly artistName: string | null
+  readonly scope: Scope
+  readonly facets: TrackFacets | null
+}
+
+const subject = computed<TagSubject | null>(() => {
+  const track = playback.nowPlaying
+  if (!track || playingId.value === null) return null
+  return {
+    trackId: playingId.value,
+    title: track.title,
+    artistName: artistName.value,
+    scope: scope.value,
+    facets: facets.value
+  }
+})
+
+const draft = createTagDraft<TagSubject>({
+  subject: () => subject.value,
+  key: (about) => about.trackId,
+  apply: applyLabel
+})
+const { text: draftText, held, failed, busy } = draft
+
+/** The write that did not go through, other than an add typed into the input. */
+const problem = ref<string | null>(null)
+
+/** Whose tag is being typed, once that is no longer the track playing. */
+const heldNoun = computed(() => {
+  const about = held.value
+  if (!about) return null
+  if (about.scope === 'album') return `the album of “${about.title}”`
+  if (about.scope === 'artist') return `everything by ${about.artistName ?? 'that artist'}`
+  return `“${about.title}”`
+})
+
 const scopeItems = computed(() => [
   { label: 'This track', value: 'track' as const },
   {
@@ -172,11 +212,15 @@ const scopeItems = computed(() => [
 
 watch(
   [() => tunedeck.showing, playingId],
-  ([showing, trackId]) => {
+  ([showing, trackId], [, before]) => {
     // A new subject starts on its own track, never on the last one's album — a
-    // stale `Add to` is the one way this pane could tag a set nobody chose.
-    scope.value = 'track'
-    facets.value = null
+    // stale `Add to` is the one way this pane could tag a set nobody chose. The
+    // deck closing is not a new subject, and a tag half typed keeps its scope.
+    if (trackId !== before) {
+      scope.value = 'track'
+      facets.value = null
+      problem.value = null
+    }
     if (!showing || trackId === null) return
     // Defensive: `useDeckData` ensures this for the badge, but the pane must draw
     // even if it did not. Idempotent in the store.
@@ -229,10 +273,9 @@ async function loadFacets(trackId: number): Promise<void> {
   if (playingId.value === trackId) facets.value = resolved
 }
 
-async function resolveScopeTrackIds(target: Scope, trackId: number): Promise<number[]> {
-  const current = facets.value
-  const albumId = current?.albumId
-  if (target === 'album' && albumId != null) {
+async function resolveScopeTrackIds(about: TagSubject): Promise<number[]> {
+  const albumId = about.facets?.albumId
+  if (about.scope === 'album' && albumId != null) {
     return collectPagedIds(MAX_TRACK_ID_PAGE, (offset, limit) =>
       library.listTrackIds({
         albumIds: [albumId],
@@ -243,8 +286,8 @@ async function resolveScopeTrackIds(target: Scope, trackId: number): Promise<num
       })
     )
   }
-  const artistId = current?.artistId
-  if (target === 'artist' && artistId != null) {
+  const artistId = about.facets?.artistId
+  if (about.scope === 'artist' && artistId != null) {
     return collectPagedIds(MAX_TRACK_ID_PAGE, (offset, limit) =>
       library.listTrackIds({
         artistIds: [artistId],
@@ -255,7 +298,13 @@ async function resolveScopeTrackIds(target: Scope, trackId: number): Promise<num
       })
     )
   }
-  return [trackId]
+  return [about.trackId]
+}
+
+/** Applies one label to a subject's set. False when it did not all go through. */
+async function applyLabel(about: TagSubject, label: string): Promise<boolean> {
+  const ids = await resolveScopeTrackIds(about)
+  return ids.length === 0 || (await tags.add(ids, label)) !== null
 }
 
 /**
@@ -272,30 +321,24 @@ function commit(raw: string): void {
   if (key === '' || committing.has(key)) return
   committing.add(key)
   void nextTick(() => committing.delete(key))
-  void addToScope(label)
-}
-
-async function addToScope(label: string): Promise<void> {
-  await applyLabelToScope(label, scope.value)
+  void draft.commit(label)
 }
 
 /**
- * Applies one label to a named set around the current track — the add input's
+ * Applies one label to a named set around the current track — a suggestion chip's
  * gesture at `scope.value`, and a chip's elevate menu at an explicit `album`/
  * `artist`. Elevating is an ordinary add: the tag is already the operator's, so
  * lifting it to the album or artist just widens the set it sits on, and a track
  * that already carries it is a harmless re-cover (`tags.add` upserts).
  */
 async function applyLabelToScope(label: string, target: Scope): Promise<void> {
-  const track = playback.nowPlaying
-  if (!track || busy.value) return
-  busy.value = true
-  try {
-    const ids = await resolveScopeTrackIds(target, track.id)
-    if (ids.length > 0) await tags.add(ids, label)
-  } finally {
-    busy.value = false
-  }
+  const about = subject.value
+  if (!about) return
+  problem.value = null
+  await draft.run(async () => {
+    const applied = await applyLabel({ ...about, scope: target }, label).catch(() => false)
+    if (!applied) problem.value = `Couldn’t add “${label}”. Try again.`
+  })
 }
 
 /**
@@ -337,14 +380,14 @@ function onSelectExisting(value: string | undefined): void {
 }
 
 async function removeTag(tag: TrackTagAssignment): Promise<void> {
-  const track = playback.nowPlaying
-  if (!track || busy.value) return
-  busy.value = true
-  try {
-    await tags.remove([track.id], tag.id)
-  } finally {
-    busy.value = false
-  }
+  const about = subject.value
+  if (!about) return
+  problem.value = null
+  await draft.run(async () => {
+    if ((await tags.remove([about.trackId], tag.id)) === null) {
+      problem.value = `Couldn’t remove “${tag.label}”. Try again.`
+    }
+  })
 }
 </script>
 
@@ -434,7 +477,7 @@ async function removeTag(tag: TrackTagAssignment): Promise<void> {
               :disabled="busy"
               :aria-label="`Add ${tag.label} to ${scopeNoun}`"
               :title="`Suggested by MusicBrainz (${tag.count} votes). Adds to ${scopeNoun}.`"
-              @click="addToScope(tag.label)"
+              @click="applyLabelToScope(tag.label, scope)"
             >
               <UIcon name="i-tabler-plus" class="size-3 shrink-0 text-dimmed" aria-hidden="true" />
               {{ tag.label }}
@@ -442,36 +485,6 @@ async function removeTag(tag: TrackTagAssignment): Promise<void> {
           </li>
         </ul>
       </section>
-
-      <!--
-        Add is the one action with a reach. `Add to` names the set; removing a
-        chip above never touches anything but this track, which is why the scope
-        sits with the add and not over the whole pane.
-      -->
-      <div class="mt-auto flex items-center gap-1.5 pt-1">
-        <USelect
-          :model-value="scope"
-          value-key="value"
-          :items="scopeItems"
-          size="xs"
-          class="shrink-0"
-          aria-label="Add to"
-          @update:model-value="scope = $event"
-        />
-        <UInputMenu
-          :model-value="undefined"
-          :items="vocabularyItems"
-          :create-item="true"
-          :disabled="busy"
-          size="xs"
-          icon="i-tabler-tag"
-          placeholder="Add a tag…"
-          class="min-w-0 flex-1"
-          aria-label="Add a tag"
-          @update:model-value="onSelectExisting"
-          @create="commit"
-        />
-      </div>
     </template>
 
     <p v-else-if="state === 'standby'" class="px-1 py-4 text-center text-xs text-muted">
@@ -483,5 +496,60 @@ async function removeTag(tag: TrackTagAssignment): Promise<void> {
     </p>
 
     <p v-else class="px-1 py-4 text-center text-xs text-dimmed">Looking…</p>
+
+    <!--
+      Add is the one action with a reach. `Add to` names the set; removing a
+      chip above never touches anything but this track, which is why the scope
+      sits with the add and not over the whole pane.
+
+      Outside the block above because it outlives it: a tag half typed when the
+      track changes stays, still about the track it was started on, and says so.
+      Hidden rather than unmounted, because the input wipes its text on mounting.
+    -->
+    <div v-show="state === 'ready' || draftText !== ''" class="mt-auto flex flex-col gap-1 pt-1">
+      <p v-if="problem" role="alert" class="text-xs text-error">{{ problem }}</p>
+      <p v-if="failed !== null" role="alert" class="text-xs text-error">
+        Couldn’t add “{{ failed }}”. Try again.
+      </p>
+      <p v-if="heldNoun" class="flex items-center gap-1 text-xs text-muted" aria-live="polite">
+        <span class="min-w-0 truncate">For {{ heldNoun }}</span>
+        <UButton
+          color="neutral"
+          variant="ghost"
+          size="xs"
+          icon="i-tabler-x"
+          class="size-4 shrink-0 justify-center p-0"
+          aria-label="Discard this tag"
+          title="Discard this tag"
+          @click="draft.discard()"
+        />
+      </p>
+      <div class="flex items-center gap-1.5">
+        <USelect
+          v-if="!held"
+          :model-value="scope"
+          value-key="value"
+          :items="scopeItems"
+          size="xs"
+          class="shrink-0"
+          aria-label="Add to"
+          @update:model-value="scope = $event"
+        />
+        <UInputMenu
+          v-model:search-term="draftText"
+          :model-value="undefined"
+          :items="vocabularyItems"
+          :create-item="true"
+          :reset-search-term-on-blur="false"
+          size="xs"
+          icon="i-tabler-tag"
+          placeholder="Add a tag…"
+          class="min-w-0 flex-1"
+          aria-label="Add a tag"
+          @update:model-value="onSelectExisting"
+          @create="commit"
+        />
+      </div>
+    </div>
   </div>
 </template>
