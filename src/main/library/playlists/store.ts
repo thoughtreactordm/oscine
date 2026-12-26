@@ -338,8 +338,8 @@ function prepareStatements(db: Database.Database) {
     stampRefreshed: db.prepare('UPDATE playlists SET refreshed_at = ? WHERE id = ?'),
     listExclusions: db.prepare(`
       SELECT x.track_id   AS trackId,
-             COALESCE(o.title, t.title)            AS title,
-             COALESCE(o.artist_name, ar.name)      AS artist,
+             COALESCE(NULLIF(TRIM(o.title), ''), t.title)            AS title,
+             COALESCE(NULLIF(TRIM(o.artist_name), ''), ar.name)      AS artist,
              x.source     AS source,
              x.created_at AS createdAt
       FROM playlist_exclusions x

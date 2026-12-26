@@ -247,8 +247,8 @@ export class FavoriteStore {
       loveSnapshot: db.prepare(`
         SELECT
           t.id AS trackId,
-          COALESCE(o.title, t.title) AS title,
-          COALESCE(o.artist_name, ar.name) AS artistName
+          COALESCE(NULLIF(TRIM(o.title), ''), t.title) AS title,
+          COALESCE(NULLIF(TRIM(o.artist_name), ''), ar.name) AS artistName
         FROM tracks t
         LEFT JOIN track_overrides o ON o.track_id = t.id
         LEFT JOIN artists ar ON ar.id = t.artist_id
@@ -262,8 +262,8 @@ export class FavoriteStore {
       loveSnapshots: db.prepare(`
         SELECT
           t.id AS trackId,
-          COALESCE(o.title, t.title) AS title,
-          COALESCE(o.artist_name, ar.name) AS artistName
+          COALESCE(NULLIF(TRIM(o.title), ''), t.title) AS title,
+          COALESCE(NULLIF(TRIM(o.artist_name), ''), ar.name) AS artistName
         FROM json_each(@ids) requested
         JOIN track_favorites f ON f.track_id = requested.value
         JOIN tracks t ON t.id = f.track_id

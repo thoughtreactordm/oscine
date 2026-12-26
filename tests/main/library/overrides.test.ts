@@ -179,6 +179,21 @@ describe('track overrides', () => {
     expect(overrideRow.n).toBe(0)
   })
 
+  it('falls back to the filename when a title is cleared or an untagged file is reverted', () => {
+    const track = insertTrack('disc/01 Untitled Jam.flac', { title: '01 Untitled Jam' })
+    const title = (): unknown =>
+      opened.db.prepare('SELECT title FROM tracks WHERE id = ?').pluck().get(track)
+
+    store.setOverrides([track], { title: 'Jam' }, NOW)
+    store.revertOverrides([{ trackId: track, file: fileTags({ title: null }) }], ['title'], NOW)
+    expect(title()).toBe('01 Untitled Jam')
+
+    store.setOverrides([track], { title: '' }, NOW)
+    expect(title()).toBe('01 Untitled Jam')
+    // The editor still shows the correction itself, which is an empty title.
+    expect(store.overrideEditState([track]).title).toMatchObject({ value: '', overridden: true })
+  })
+
   it('marks a track modified and lists it pending until its write is retired', () => {
     const artist = insertArtist('A')
     const track = insertTrack('a.flac', { title: 'Old', artistId: artist })

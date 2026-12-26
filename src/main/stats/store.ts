@@ -300,9 +300,9 @@ function summarySql(by: StatsScopeBy | null): string {
  * happens to be the same answer but for a reason worth keeping separable.
  */
 const SNAPSHOT_SQL = `
-  SELECT COALESCE(o.title, t.title)        AS title,
-         COALESCE(o.artist_name, ar.name)  AS artistName,
-         COALESCE(o.album_title, al.title) AS albumTitle,
+  SELECT COALESCE(NULLIF(TRIM(o.title), ''), t.title)        AS title,
+         COALESCE(NULLIF(TRIM(o.artist_name), ''), ar.name)  AS artistName,
+         COALESCE(NULLIF(TRIM(o.album_title), ''), al.title) AS albumTitle,
          aa.name                           AS albumArtistName
   FROM tracks t
   LEFT JOIN track_overrides o ON o.track_id = t.id

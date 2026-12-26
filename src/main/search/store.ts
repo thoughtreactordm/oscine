@@ -125,8 +125,8 @@ function prepareStatements(db: Database.Database) {
     tracks: db.prepare(`
       SELECT
         t.id AS id,
-        COALESCE(o.title, t.title, '') AS title,
-        COALESCE(o.artist_name, ar.name) AS subtitle,
+        COALESCE(NULLIF(TRIM(o.title), ''), t.title, '') AS title,
+        COALESCE(NULLIF(TRIM(o.artist_name), ''), ar.name) AS subtitle,
         al.artwork_hash AS artworkHash,
         -bm25(tracks_fts, 10.0, 5.0, 3.0) AS score
       FROM tracks_fts

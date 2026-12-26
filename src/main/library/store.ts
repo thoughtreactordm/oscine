@@ -2215,7 +2215,7 @@ export class LibraryStore {
     const rows = this.db
       .prepare(
         `SELECT
-           t.title  AS title,
+           COALESCE(o.title, t.title) AS title,
            ar.name  AS artist,
            COALESCE(o.album_artist_name, aa.name) AS albumArtist,
            al.title AS album,
@@ -2338,7 +2338,7 @@ export class LibraryStore {
     if (patch.title !== undefined) {
       this.db
         .prepare('UPDATE tracks SET title = ? WHERE id = ?')
-        .run(normText(patch.title), trackId)
+        .run(this.displayTitle(trackId, normText(patch.title)), trackId)
       this.setOverrideColumn(trackId, 'title', patch.title, now)
     }
     if (patch.trackNo !== undefined) {
@@ -2387,6 +2387,17 @@ export class LibraryStore {
       // Genre feeds the write-back review and flush; browse genre stays W15's.
       this.setOverrideColumn(trackId, 'genre', patch.genre, now)
     }
+  }
+
+  /**
+   * The title a row shows, by the scanner's rule (`writeTrack`): a file with no
+   * title reads as its filename. A NULL here would be a blank row, and one whose
+   * plays are never recorded, because a listen needs a title.
+   */
+  private displayTitle(trackId: number, title: string | null): string | null {
+    if (title !== null) return title
+    const row = this.statements.resolveTrack.get(trackId) as { relPath: string } | undefined
+    return row === undefined ? null : fileStem(row.relPath)
   }
 
   /** What an edit or revert needs to know about a track's current album key. */
@@ -2481,7 +2492,9 @@ export class LibraryStore {
 
     let artistId = base.artistId
     if (has('title')) {
-      this.db.prepare('UPDATE tracks SET title = ? WHERE id = ?').run(file.title, trackId)
+      this.db
+        .prepare('UPDATE tracks SET title = ? WHERE id = ?')
+        .run(this.displayTitle(trackId, file.title), trackId)
       this.clearOverrideColumn(trackId, 'title', now)
     }
     if (has('trackNo')) {

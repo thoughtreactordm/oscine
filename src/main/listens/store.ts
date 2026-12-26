@@ -101,9 +101,10 @@ export class ListenStore {
       // as a predicate it is a listen that was not worth a row, which is what
       // the column means.
       //
-      // A correction that clears the artist or album is stored as an empty
-      // string, and here it means what an untagged file does. Left as it is it
-      // would be a blank entry in the charts beside the untagged one.
+      // An override of `''` is the operator saying the file has no such tag, not
+      // a value: `NULLIF` drops it so the listen takes what the row shows, which
+      // is the filename for a title and nothing for an artist or an album. Taken
+      // as text it would be a listen with a blank name.
       //
       // `album_artist_name` has no `COALESCE`: `track_overrides` (D7) carries
       // title, artist, album, track no and disc no, and no album artist. It
@@ -117,16 +118,16 @@ export class ListenStore {
           @startedAt,
           @msListened,
           t.duration_ms,
-          COALESCE(o.title, t.title),
-          NULLIF(COALESCE(o.artist_name, ar.name), ''),
-          NULLIF(COALESCE(o.album_title, al.title), ''),
+          COALESCE(NULLIF(TRIM(o.title), ''), t.title),
+          COALESCE(NULLIF(TRIM(o.artist_name), ''), ar.name),
+          COALESCE(NULLIF(TRIM(o.album_title), ''), al.title),
           aa.name
         FROM tracks t
         LEFT JOIN track_overrides o ON o.track_id = t.id
         LEFT JOIN artists ar ON ar.id = t.artist_id
         LEFT JOIN albums  al ON al.id = t.album_id
         LEFT JOIN artists aa ON aa.id = al.album_artist_id
-        WHERE t.id = @trackId AND COALESCE(o.title, t.title) IS NOT NULL
+        WHERE t.id = @trackId AND COALESCE(NULLIF(TRIM(o.title), ''), t.title) IS NOT NULL
       `),
       // Verbatim, both columns. `genre_key` groups and `genre` displays, and
       // copying only the key would make every rollup pick a spelling it has no
