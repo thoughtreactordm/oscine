@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type Database from 'better-sqlite3'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openDatabase } from '../../../src/main/db'
 import {
   SCROBBLE_BACKOFF_BASE_MS,
@@ -334,6 +334,29 @@ describe('the drain worker, failure classes', () => {
 
     expect(report.targets[0].stop).toBe('cancelled')
     expect(rows()[0].attempts).toBe(0)
+  })
+
+  it('leaves a trace of what it dropped and of what went wrong', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const target = createStubScrobbleTarget()
+    enqueue()
+    target.queueSubmit((batch) =>
+      netOk(batch.map((item) => ({ id: item.id, accepted: false as const, reason: 'Too old.' })))
+    )
+    await worker([target]).wake()
+    expect(warn).toHaveBeenCalledWith(
+      '[scrobble] lastfm: dropped a scrobble of "Talk Talk - I Believe In You": Too old.'
+    )
+
+    enqueue()
+    const broken = new Error('disk I/O error')
+    target.queueSubmit(() => {
+      throw broken
+    })
+    await worker([target]).wake()
+    expect(error).toHaveBeenCalledWith('[scrobble] lastfm: the drain failed:', broken)
+    vi.restoreAllMocks()
   })
 
   it('reports a thrown error against the target that threw and carries on', async () => {

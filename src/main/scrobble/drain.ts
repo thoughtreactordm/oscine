@@ -199,6 +199,20 @@ export function createScrobbleDrainWorker(
     failure?: NetFailure
   }
 
+  /**
+   * The one way a row leaves the queue unsent.
+   *
+   * It is on the report too, but the pass's only listener reads a count, and
+   * the row that would have carried the reason is the one being deleted. So it
+   * is written to the log, with the song, where somebody looking for a missing
+   * scrobble can find it.
+   */
+  function drop(target: ScrobbleTarget, row: ScrobbleQueueRow, reason: string, pass: Pass): void {
+    pass.dropped.push({ id: row.id, target: target.id, kind: row.kind, reason })
+    const song = `${row.payload.artistName} - ${row.payload.title}`
+    console.warn(`[scrobble] ${target.id}: dropped a ${row.kind} of "${song}": ${reason}`)
+  }
+
   function reschedule(rows: readonly ScrobbleQueueRow[], failure: NetFailure, pass: Pass): void {
     const at = now()
     outbox.reschedule(
@@ -299,12 +313,7 @@ export function createScrobbleDrainWorker(
         if (item.accepted) {
           pass.sent += 1
         } else {
-          pass.dropped.push({
-            id: row.id,
-            target: target.id,
-            kind: row.kind,
-            reason: item.reason
-          })
+          drop(target, row, item.reason, pass)
         }
       }
 
@@ -342,12 +351,7 @@ export function createScrobbleDrainWorker(
     // whole card exists to prevent — so they go, with a reason.
     if (!target.capabilities.supportsLove) {
       for (const row of rows) {
-        pass.dropped.push({
-          id: row.id,
-          target: target.id,
-          kind: row.kind,
-          reason: 'This service has no loves to record.'
-        })
+        drop(target, row, 'This service has no loves to record.', pass)
       }
       outbox.delete(rows.map((row) => row.id))
       return
@@ -379,12 +383,7 @@ export function createScrobbleDrainWorker(
         // between the guard above and this row has not refused the love — it has
         // not sent it. Dropping it then would lose a heart to a race.
         if (result.failure.kind === 'rejected' && target.connection().connected) {
-          pass.dropped.push({
-            id: row.id,
-            target: target.id,
-            kind: row.kind,
-            reason: result.failure.message
-          })
+          drop(target, row, result.failure.message, pass)
           outbox.delete([row.id])
           continue
         }
@@ -414,6 +413,7 @@ export function createScrobbleDrainWorker(
       await drainScrobbles(target, pass)
       if (pass.stop === 'drained') await drainLoves(target, pass)
     } catch (error) {
+      console.error(`[scrobble] ${target.id}: the drain failed:`, error)
       return {
         target: target.id,
         sent: pass.sent,
