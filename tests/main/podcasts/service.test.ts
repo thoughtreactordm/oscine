@@ -130,6 +130,9 @@ describe('SqlitePodcastService', () => {
       const recent = await podcasts.listRecent({ offset: 0, limit: 10 })
       expect(recent.episodes[0]?.podcastTitle).toBe('Test Pod')
 
+      const byId = await podcasts.getEpisodes({ episodeIds: [9999, downloaded.id] })
+      expect(byId).toEqual([downloaded])
+
       const removed = await podcasts.deleteDownload(downloaded.id)
       expect(removed.downloadStatus).toBe('remote')
       await expect(stat(abs!)).rejects.toMatchObject({ code: 'ENOENT' })

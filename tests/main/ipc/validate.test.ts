@@ -27,6 +27,7 @@ import {
   assertListFacetsQuery,
   assertListTrackIdsQuery,
   assertListTracksQuery,
+  assertGetEpisodesQuery,
   assertGetTracksByIdsQuery,
   assertFavoriteStateRequest,
   assertListFavoriteIdsQuery,
@@ -781,6 +782,18 @@ describe('tray now-playing IPC validation', () => {
     ).toThrow(OscineError)
     expect(() =>
       assertTrayNowPlaying({ title: 'x'.repeat(1001), artist: null, playing: true })
+    ).toThrow(OscineError)
+  })
+})
+
+describe('assertGetEpisodesQuery', () => {
+  it('accepts episode ids in order and refuses anything else', () => {
+    expect(assertGetEpisodesQuery({ episodeIds: [3, 1] })).toEqual({ episodeIds: [3, 1] })
+    for (const query of [{}, { episodeIds: 3 }, { episodeIds: [-3] }, { episodeIds: ['3'] }]) {
+      expect(() => assertGetEpisodesQuery(query)).toThrow(OscineError)
+    }
+    expect(() =>
+      assertGetEpisodesQuery({ episodeIds: Array.from({ length: 1001 }, () => 1) })
     ).toThrow(OscineError)
   })
 })

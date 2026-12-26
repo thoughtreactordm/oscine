@@ -14,6 +14,7 @@ import {
   library,
   listens,
   playlists,
+  podcasts,
   presence,
   settings as settingsIpc
 } from '@renderer/ipc'
@@ -22,6 +23,7 @@ import { createPlaybackController } from '@renderer/playback/controller'
 import { createEqAssignmentBinding } from '@renderer/playback/eqAssignmentBinding'
 import { createMediaSessionBinding } from '@renderer/playback/mediaSession'
 import { createPresenceEmitter } from '@renderer/playback/presenceEmitter'
+import { createTrackLookup } from '@renderer/playback/trackLookup'
 import { restoredQueueSession, useSettings } from '@renderer/settings'
 import { usePlayHistoryStore } from '@renderer/stores/playHistory'
 
@@ -92,7 +94,13 @@ export const usePlaybackStore = defineStore('playback', () => {
     // materializing the scope needed no new IPC surface, which is what made the
     // shuffle case affordable.
     fetchTrackIds: (query) => library.listTrackIds(query),
-    fetchTracksByIds: (query) => library.getTracksByIds(query),
+    // Through the lookup rather than straight to the library: a queue can hold
+    // podcast episodes too, and the library refuses a request that names one.
+    fetchTracksByIds: createTrackLookup({
+      getTracksByIds: (query) => library.getTracksByIds(query),
+      getEpisodes: (query) => podcasts.getEpisodes(query),
+      listPodcasts: () => podcasts.list()
+    }),
     // W7-4's trail. Every play, at the moment the transport commits to it,
     // skips included — see `shared/history.ts` for why that and not a
     // listened-threshold. Voided rather than awaited: nothing about a track

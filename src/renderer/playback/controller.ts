@@ -295,6 +295,13 @@ export interface PlayFromFavoritesParams {
   track?: Track
 }
 
+/** Where a restore picks a queue up. `elapsedMs` only where the saved one is moot. */
+interface RestoredRow {
+  index: number
+  track: Track
+  elapsedMs?: number
+}
+
 function normalizeCrossfadeMs(milliseconds: number | undefined): number {
   return Number.isFinite(milliseconds) && (milliseconds ?? 0) > 0 ? (milliseconds ?? 0) : 0
 }
@@ -1107,16 +1114,18 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
    * variant fetches its rows before it can order them; the paged three resolve a
    * row at a time exactly as their live counterparts do.
    *
-   * `indexOf` is supplied only for `tracks`, whose whole order is materialized
+   * `locate` is supplied only for `tracks`, whose whole order is materialized
    * here and so can be searched for the current row after some of it has gone
    * missing. The paged orders trust the saved base index instead — locating a
-   * track in one is a scan the live app never performs either.
+   * track in one is a scan the live app never performs either. `trackIds` is that
+   * order as it is now, for the same reason.
    */
   async function intentToOrder(intent: QueueIntent): Promise<{
     base: PlayOrder
     scope: SessionRowReader
     playlistId: number | null
-    indexOf?: (trackId: number) => number
+    locate?: (session: QueueSession, found: Track | undefined) => RestoredRow | null
+    trackIds?: number[]
   } | null> {
     switch (intent.kind) {
       case 'list':
@@ -1176,7 +1185,21 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
             return out
           },
           playlistId: null,
-          indexOf: (trackId) => orderTracks.findIndex((row) => row.id === trackId)
+          trackIds: orderTracks.map((row) => row.id),
+          locate: (session, found) => {
+            const index = orderTracks.findIndex((row) => row.id === session.trackId)
+            const row = orderTracks[index]
+            if (row) return { index, track: row }
+
+            // Not a row of the list: either it was a detour, which resumes at
+            // the row it interrupted, or it has gone — a finished episode whose
+            // download was cleared — and the next one that is left takes over.
+            const at = intent.trackIds.slice(0, session.baseIndex + 1)
+            const before = at.filter((id) => byId.has(id)).length
+            if (found) return { index: Math.max(0, before - 1), track: found }
+            const next = orderTracks[before]
+            return next ? { index: before, track: next, elapsedMs: 0 } : null
+          }
         }
       }
     }
@@ -1214,9 +1237,10 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
    * Refuses to act once anything is already loaded: a media key pressed during
    * startup, or a track the operator started before the restore resolved, both
    * win over a session from last time — hence the guard before *and* after the
-   * two awaits. The current track is fetched by id first, and its absence — an
-   * episode deleted, a file moved out of the library — drops the whole restore
-   * rather than resuming onto whatever row now sits at the saved index.
+   * two awaits. The current track is fetched by id first, and its absence from a
+   * paged order — a file moved out of the library — drops the whole restore
+   * rather than resuming onto whatever row now sits at the saved index. A fixed
+   * list knows which row came next, so it carries on from there instead.
    */
   async function hydrateSession(session: QueueSession): Promise<void> {
     const intent = session.intent
@@ -1226,16 +1250,14 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
     const built = await intentToOrder(intent)
     if (!built) return
 
-    const [opener] = await deps.fetchTracksByIds({ ids: [session.trackId] })
-    if (!opener) return
+    const [found] = await deps.fetchTracksByIds({ ids: [session.trackId] })
+    const row = built.locate
+      ? built.locate(session, found)
+      : found
+        ? { index: session.baseIndex, track: found }
+        : null
+    if (!row) return
     if (order || nowPlaying.value) return
-
-    let index = session.baseIndex
-    if (built.indexOf) {
-      const found = built.indexOf(session.trackId)
-      if (found < 0) return
-      index = found
-    }
 
     // A restored playlist resolves its crossfade override the same way a live
     // one does; without this the first boundary would use the global value.
@@ -1244,10 +1266,13 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
     }
 
     playingPlaylistId.value = built.playlistId
-    currentIntent.value = intent
-    await startOrder(built.base, index, built.scope, opener, {
+    // What is saved next is counted in the list that is playing, so it has to be
+    // saved with that list: a fixed one has left out what is gone.
+    currentIntent.value =
+      intent.kind === 'tracks' && built.trackIds ? { ...intent, trackIds: built.trackIds } : intent
+    await startOrder(built.base, row.index, built.scope, row.track, {
       autostart: false,
-      resumeElapsedMs: session.elapsedMs
+      resumeElapsedMs: row.elapsedMs ?? session.elapsedMs
     })
   }
 

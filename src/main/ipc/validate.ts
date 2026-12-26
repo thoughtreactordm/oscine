@@ -108,7 +108,7 @@ import {
   type ScrobbleTargetId,
   type ScrobbleTargetRequest
 } from '@shared/scrobble'
-import { PODCAST_BROWSE_CATEGORIES } from '@shared/podcasts'
+import { MAX_EPISODE_IDS, PODCAST_BROWSE_CATEGORIES, type GetEpisodesQuery } from '@shared/podcasts'
 import {
   parseSettingsProfile,
   SETTING_SCOPE_KINDS,
@@ -1731,6 +1731,17 @@ export function assertListRecentEpisodesQuery(value: unknown): {
   const raw = assertRecord(value, 'request')
   assertOnlyKeys(raw, ['offset', 'limit'])
   return assertWindow(raw, MAX_PODCAST_RECENT_PAGE)
+}
+
+export function assertGetEpisodesQuery(value: unknown): GetEpisodesQuery {
+  const raw = assertRecord(value, 'request')
+  assertOnlyKeys(raw, ['episodeIds'])
+  const ids = raw.episodeIds
+  if (!Array.isArray(ids)) invalid('episodeIds must be an array.')
+  if (ids.length > MAX_EPISODE_IDS) {
+    invalid(`episodeIds must not exceed ${MAX_EPISODE_IDS} entries.`)
+  }
+  return { episodeIds: ids.map((id) => assertPositiveInt(id, 'episodeIds entry')) }
 }
 
 const MAX_CATALOG_SEARCH_TERM = 200

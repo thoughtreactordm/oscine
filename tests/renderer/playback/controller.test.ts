@@ -3382,6 +3382,59 @@ describe('createPlaybackController', () => {
       expect(h.controller.playingPlaylistId.value).toBeNull()
     })
 
+    /** A saved list of episodes, of which only `present` are still on disk. */
+    async function restoredEpisodes(
+      present: readonly number[],
+      trackId: number,
+      baseIndex: number
+    ): Promise<ReturnType<typeof harness>> {
+      const restored = harness()
+      restored.fetchTracksByIds.mockImplementation(async (query: GetTracksByIdsQuery) =>
+        query.ids.filter((id) => present.includes(id)).map(track)
+      )
+      await restored.controller.hydrateSession({
+        intent: { kind: 'tracks', trackIds: [-1, -2, -3, -4] },
+        baseIndex,
+        trackId,
+        elapsedMs: 30_000
+      })
+      await settle()
+      return restored
+    }
+
+    it('carries a fixed list on from the next episode when the current one is gone', async () => {
+      const restored = await restoredEpisodes([-1, -3, -4], -2, 1)
+      expect(restored.controller.nowPlaying.value?.id).toBe(-3)
+      // From its start. The position belonged to the one that has gone.
+      expect(restored.controller.currentTime.value).toBe(0)
+      expect(restored.controller.queuedSessionEntries.value.map((row) => row.trackId)).toEqual([-4])
+
+      const finished = await restoredEpisodes([-1, -2, -3], -4, 3)
+      expect(finished.controller.hasTrack.value).toBe(false)
+    })
+
+    it('saves the place it carried on from in the list that is left', async () => {
+      // -1 and -2 have gone. What is saved next is counted from -3.
+      const first = await restoredEpisodes([-3, -4, -5], -4, 3)
+      const saved = await first.controller.snapshotSession()
+      expect(saved).toMatchObject({
+        baseIndex: 1,
+        trackId: -4,
+        intent: { trackIds: [-3, -4] }
+      })
+    })
+
+    it('restores a track that had cut in front of a fixed list', async () => {
+      const restored = await restoredEpisodes([-1, -2, -3, -4, 90], 90, 1)
+      expect(restored.controller.nowPlaying.value?.id).toBe(90)
+      await restored.controller.resume()
+      expect(restored.engine.loaded).toEqual([90])
+      expect(restored.engine.seeks).toEqual([30])
+
+      await restored.controller.next()
+      expect(restored.controller.nowPlaying.value?.id).toBe(-3)
+    })
+
     it('recomputes a fixed order index around a track that has since gone', async () => {
       const restored = harness({ total: 5 })
       // The saved order was [1, 2, 3] with track 2 current at base index 1.

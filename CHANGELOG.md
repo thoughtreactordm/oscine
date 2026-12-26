@@ -80,6 +80,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Up next**: Removing or reordering a track in the Continuing list now sticks. Pressing Next used to bring removed tracks back and drop the ones a moved track had been placed above.
 - **Restored queue**: The queue Oscine reopens now shows the position it was saved at, lets you seek before you press Play, and keeps that position if you close the app without playing or if the track fails to load the first time.
 - **Restored queue**: Next, Previous, jumping to a queued track and the shuffle button now work on the queue Oscine reopens before you have pressed Play. Next used to remove tracks from the list without playing any.
+- **Restored queue**: A queue of podcast episodes is now reopened like any other. If the episode you were on has since been removed, the queue carries on from the next one that is still downloaded.
 
 ## [1.2.2] - 2026-12-21
 

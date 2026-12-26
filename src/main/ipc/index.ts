@@ -83,6 +83,7 @@ import {
   assertListPlaylistEntriesQuery,
   assertListPlaylistEntryGroupsQuery,
   assertListPlaylistEntryIdsQuery,
+  assertGetEpisodesQuery,
   assertListRecentEpisodesQuery,
   assertListTrackGroupsQuery,
   assertListTrackIdsQuery,
@@ -733,6 +734,8 @@ export function registerIpcHandlers(
   handle('podcasts.listRecent', (request) =>
     podcasts.listRecent(assertListRecentEpisodesQuery(request))
   )
+
+  handle('podcasts.getEpisodes', (request) => podcasts.getEpisodes(assertGetEpisodesQuery(request)))
 
   handle('podcasts.downloadEpisode', (request) => {
     const { episodeId } = assertRecord(request, 'request')

@@ -15,6 +15,7 @@ import type {
   ImportOpmlResult,
   ListEpisodesQuery,
   ListEpisodesResult,
+  GetEpisodesQuery,
   ListRecentEpisodesQuery,
   ListRecentEpisodesResult,
   Podcast,
@@ -86,6 +87,8 @@ export interface PodcastService {
   refreshAll(): Promise<Podcast[]>
   listEpisodes(query: ListEpisodesQuery): Promise<ListEpisodesResult>
   listRecent(query: ListRecentEpisodesQuery): Promise<ListRecentEpisodesResult>
+  /** Episodes by id, in the order asked for, leaving out any that are gone. */
+  getEpisodes(query: GetEpisodesQuery): Promise<Episode[]>
   downloadEpisode(episodeId: number): Promise<Episode>
   /** Aborts a download in progress; the episode returns to remote (idle). */
   cancelDownload(episodeId: number): Promise<Episode>
@@ -326,6 +329,12 @@ export class SqlitePodcastService implements PodcastService {
       },
       this.downloading
     )
+  }
+
+  async getEpisodes(query: GetEpisodesQuery): Promise<Episode[]> {
+    return query.episodeIds
+      .map((id) => this.store.getEpisode(id, this.downloading))
+      .filter((episode) => episode !== null)
   }
 
   async listRecent(query: ListRecentEpisodesQuery): Promise<ListRecentEpisodesResult> {

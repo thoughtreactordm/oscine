@@ -142,6 +142,14 @@ function isRowId(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0
 }
 
+/**
+ * An id the transport can play: a library track's, or a podcast episode's, which
+ * is negative. See `episodePlaybackTrackId`.
+ */
+function isPlaybackId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value !== 0
+}
+
 function stringList(raw: unknown): string[] {
   return Array.isArray(raw) ? [...new Set(raw.filter((entry) => typeof entry === 'string'))] : []
 }
@@ -279,7 +287,7 @@ function sanitizeIntent(raw: unknown): QueueIntent | null {
     case 'favorites':
       return { kind: 'favorites' }
     case 'tracks': {
-      const trackIds = Array.isArray(source.trackIds) ? source.trackIds.filter(isRowId) : []
+      const trackIds = Array.isArray(source.trackIds) ? source.trackIds.filter(isPlaybackId) : []
       return trackIds.length > 0 ? { kind: 'tracks', trackIds } : null
     }
     default:
@@ -311,7 +319,7 @@ function queueSessionValue(): SettingValidator<QueueSession> {
       source.baseIndex >= 0
         ? source.baseIndex
         : 0
-    const trackId = isRowId(source.trackId) ? source.trackId : null
+    const trackId = isPlaybackId(source.trackId) ? source.trackId : null
     const elapsedMs =
       typeof source.elapsedMs === 'number' &&
       Number.isFinite(source.elapsedMs) &&

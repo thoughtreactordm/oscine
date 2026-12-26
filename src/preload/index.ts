@@ -51,6 +51,7 @@ import type {
   BrowsePodcastCategoryQuery,
   EpisodeDownloadProgress,
   ListEpisodesQuery,
+  GetEpisodesQuery,
   ListRecentEpisodesQuery,
   SearchPodcastCatalogQuery
 } from '@shared/podcasts'
@@ -469,6 +470,7 @@ const api = {
     refreshAll: () => request('podcasts.refreshAll', null),
     listEpisodes: (query: ListEpisodesQuery) => request('podcasts.listEpisodes', query),
     listRecent: (query: ListRecentEpisodesQuery) => request('podcasts.listRecent', query),
+    getEpisodes: (query: GetEpisodesQuery) => request('podcasts.getEpisodes', query),
     downloadEpisode: (episodeId: number) => request('podcasts.downloadEpisode', { episodeId }),
     cancelDownload: (episodeId: number) => request('podcasts.cancelDownload', { episodeId }),
     deleteDownload: (episodeId: number) => request('podcasts.deleteDownload', { episodeId }),

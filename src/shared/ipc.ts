@@ -122,6 +122,7 @@ import type {
   ImportOpmlResult,
   ListEpisodesQuery,
   ListEpisodesResult,
+  GetEpisodesQuery,
   ListRecentEpisodesQuery,
   ListRecentEpisodesResult,
   Podcast,
@@ -1092,6 +1093,13 @@ export interface IpcContract {
   'podcasts.refreshAll': { request: null; response: Podcast[] }
   'podcasts.listEpisodes': { request: ListEpisodesQuery; response: ListEpisodesResult }
   'podcasts.listRecent': { request: ListRecentEpisodesQuery; response: ListRecentEpisodesResult }
+  /**
+   * Episodes by id, in the order asked for, leaving out any that are gone.
+   *
+   * What a saved podcast queue is rebuilt from: it holds ids, and nothing else
+   * says which show an episode is from.
+   */
+  'podcasts.getEpisodes': { request: GetEpisodesQuery; response: Episode[] }
   'podcasts.downloadEpisode': { request: { episodeId: number }; response: Episode }
   /** Aborts a download in progress; the episode returns to remote (idle). */
   'podcasts.cancelDownload': { request: { episodeId: number }; response: Episode }
@@ -1770,6 +1778,7 @@ export const IPC_CHANNELS = [
   'podcasts.refreshAll',
   'podcasts.listEpisodes',
   'podcasts.listRecent',
+  'podcasts.getEpisodes',
   'podcasts.downloadEpisode',
   'podcasts.cancelDownload',
   'podcasts.deleteDownload',
