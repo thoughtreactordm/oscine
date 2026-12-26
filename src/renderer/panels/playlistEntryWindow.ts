@@ -410,7 +410,8 @@ export function createPlaylistEntryWindow(deps: PlaylistEntryWindowDeps) {
    *
    * The selection is dropped rather than carried across: entry ids are unique
    * per row and not per playlist, so a set held over from the previous tab would
-   * highlight unrelated rows in this one.
+   * highlight unrelated rows in this one. The keyboard's row goes with it, or
+   * Enter and Shift+Arrow would start from a row nobody put it on here.
    */
   function setPlaylist(next: number | null): void {
     if (playlistId.value === next) return
@@ -418,7 +419,7 @@ export function createPlaylistEntryWindow(deps: PlaylistEntryWindowDeps) {
     pages.clear()
     total.value = 0
     error.value = null
-    selection.clear()
+    selection.reset()
     range = { first: 0, last: 0 }
     revision.value++
     ordering.value++

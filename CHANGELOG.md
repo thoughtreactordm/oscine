@@ -95,6 +95,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Themes**: Picking another theme no longer throws away token overrides you made by hand. They are first saved as a theme, such as “Oscine (edited)”, that you can pick again from the same menu. Reverting the Theme section and resetting all settings do the same.
 - **Upgrading from Fermata**: Window layout, open tabs and column settings from the old version are no longer removed if copying them to the new location failed.
 - **Track lists**: Clicking a row while a long Shift-selection is still loading now keeps your click. The long selection used to replace it a moment later, so the next delete or drag took the wrong tracks.
+- **Playlists**: Opening another playlist no longer keeps the keyboard's place from the last one, so Enter and the arrow keys start from the top.
 
 ## [1.2.2] - 2026-12-21
 
