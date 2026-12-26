@@ -78,6 +78,8 @@ export interface CdRipSessionDeps {
   }
 }
 
+type TypedFields = Map<string, string | number>
+
 export function createCdRipSession(deps: CdRipSessionDeps) {
   // Browser timers require the global receiver, not the clock adapter object.
   const clock = deps.interval ?? {
@@ -107,6 +109,15 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
   const albumArtist = ref('')
   const year = ref<number | null>(null)
   const tracks = ref<RipDraftTrack[]>([])
+
+  /**
+   * What the operator typed, by disc and field. A lookup finishes whenever it
+   * finishes, a release can be confirmed after typing has begun, and a drive
+   * can lose its disc for one poll, so typed values are kept apart from the
+   * draft and win over anything that would fill it. Clearing a field gives it up
+   * for filling again.
+   */
+  const typedByDisc = new Map<string, TypedFields>()
 
   const destination = ref(deps.settings.getDestination())
   const template = ref(deps.settings.getTemplate())
@@ -265,12 +276,37 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
     }))
   }
 
+  function noteTyped(field: string, value: string | number | null): void {
+    const id = discId.value
+    if (id === null) return
+    const typed = typedByDisc.get(id) ?? new Map<string, string | number>()
+    typedByDisc.set(id, typed)
+    if (value === null || value === '') typed.delete(field)
+    else typed.set(field, value)
+  }
+
+  /** Puts the operator's own values back over whatever has just been filled in. */
+  function restoreTyped(): void {
+    const typed = discId.value === null ? undefined : typedByDisc.get(discId.value)
+    if (!typed) return
+    const text = (field: string, filled: string): string => String(typed.get(field) ?? filled)
+    album.value = text('album', album.value)
+    albumArtist.value = text('albumArtist', albumArtist.value)
+    if (typed.has('year')) year.value = Number(typed.get('year'))
+    tracks.value = tracks.value.map((track) => ({
+      ...track,
+      title: text(`title:${track.number}`, track.title),
+      artist: text(`artist:${track.number}`, track.artist)
+    }))
+  }
+
   function applyCandidate(proposal: DiscMetadataProposal): void {
     album.value = proposal.album
     albumArtist.value = proposal.albumArtist
     year.value = proposal.year
     releaseMbid.value = proposal.releaseMbid ?? null
     tracks.value = applyProposal(tracks.value, proposal)
+    restoreTyped()
   }
 
   async function lookupDisc(id: string): Promise<void> {
@@ -316,6 +352,7 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
     discId.value = nextId
     resetDraft()
     seedTracks(next)
+    restoreTyped()
     if (status.value !== 'ripping') void lookupDisc(id)
   }
 
@@ -436,23 +473,28 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
   }
 
   function setAlbum(next: string): void {
+    noteTyped('album', next)
     album.value = next
   }
 
   function setAlbumArtist(next: string): void {
+    noteTyped('albumArtist', next)
     albumArtist.value = next
   }
 
   function setYear(next: number | null): void {
+    noteTyped('year', next)
     year.value = next
   }
 
   function setTrackTitle(number: number, title: string): void {
+    noteTyped(`title:${number}`, title)
     const row = tracks.value.find((track) => track.number === number)
     if (row) row.title = title
   }
 
   function setTrackArtist(number: number, artist: string): void {
+    noteTyped(`artist:${number}`, artist)
     const row = tracks.value.find((track) => track.number === number)
     if (row) row.artist = artist
   }

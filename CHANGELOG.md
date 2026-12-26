@@ -34,6 +34,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **CD ripping**: Two tracks on a disc that end up with the same file name, such as two called "Interlude", are both kept. The second gets " (2)" instead of replacing the first or being skipped.
 - **CD ripping**: The last song on an enhanced CD (one with a data part) is ripped to its real end. Before, the rip ran 2.5 minutes past it into sectors most drives can't read, so that track usually failed.
 - **CD ripping**: Tracks with very long titles can be ripped. The file name is shortened enough to fit its extension.
+- **CD ripping**: Titles, artists, album and year you type are no longer wiped when the disc lookup finishes, when you confirm a release, or when the drive loses the disc for a moment. Only fields you haven't filled in are filled.
 
 ## [1.2.2] - 2026-12-21
 
