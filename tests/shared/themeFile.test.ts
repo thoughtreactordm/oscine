@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { SETTINGS_REGISTRY } from '@shared/settings'
 import {
+  MAX_THEME_NAME_LENGTH,
   buildThemeFile,
   parseThemeFile,
   THEME_FILE_FORMAT,
@@ -40,6 +41,14 @@ describe('buildThemeFile', () => {
     expect(file.overrides).toEqual(overrides)
   })
 
+  it('cuts a long name to one it can read back', () => {
+    const name = `${'a'.repeat(MAX_THEME_NAME_LENGTH - 1)}🎧 and more`
+    const file = buildThemeFile({ name, base: 'oscine', mode: 'dark', overrides })
+
+    expect(file.name).toBe('a'.repeat(MAX_THEME_NAME_LENGTH - 1))
+    expect(parseThemeFile(JSON.parse(JSON.stringify(file)))).toEqual({ ok: true, themeFile: file })
+  })
+
   it('omits app and exportedAt when not given', () => {
     const file = buildThemeFile({ name: 'Dusk', base: 'oscine', mode: 'system', overrides: {} })
     expect('app' in file).toBe(false)
@@ -48,6 +57,15 @@ describe('buildThemeFile', () => {
 })
 
 describe('parseThemeFile', () => {
+  it('reads a file whose name was written without a limit', () => {
+    const file = { ...buildThemeFile({ name: 'x', base: 'oscine', mode: 'dark', overrides }) }
+    const parsed = parseThemeFile({ ...file, name: 'b'.repeat(100) })
+    expect(parsed).toMatchObject({
+      ok: true,
+      themeFile: { name: 'b'.repeat(MAX_THEME_NAME_LENGTH), overrides }
+    })
+  })
+
   it('reads a file buildThemeFile wrote back unchanged', () => {
     const built = buildThemeFile({
       name: 'Dusk',

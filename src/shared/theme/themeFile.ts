@@ -44,7 +44,26 @@ export type ThemeFileMode = 'system' | 'light' | 'dark'
 const THEME_FILE_MODES: readonly ThemeFileMode[] = ['system', 'light', 'dark']
 
 /** The longest a theme name may be — the cap `theme.name`'s validator uses. */
-const MAX_NAME_LENGTH = 64
+export const MAX_THEME_NAME_LENGTH = 64
+
+/**
+ * A name as a theme file carries it: trimmed, and cut to length.
+ *
+ * Cut on both ways through rather than refused. A name is a label, and turning a
+ * whole theme away over the end of one strands a file that is otherwise sound —
+ * including the ones an earlier build wrote without a limit.
+ */
+function themeFileName(name: string): string {
+  const trimmed = name.trim()
+  if (trimmed.length <= MAX_THEME_NAME_LENGTH) return trimmed
+  let cut = ''
+  // By character, so the cut cannot land inside a surrogate pair.
+  for (const character of trimmed) {
+    if (cut.length + character.length > MAX_THEME_NAME_LENGTH) break
+    cut += character
+  }
+  return cut.trimEnd()
+}
 
 export interface ThemeFile {
   format: typeof THEME_FILE_FORMAT
@@ -75,8 +94,8 @@ export interface BuildThemeFileOptions {
 /**
  * Assemble a theme file from the three theme keys in force, plus a name.
  *
- * The name is trimmed here so the file never carries the operator's stray
- * whitespace, and the overrides are passed through `parseOverrides` so a file
+ * The name is trimmed and cut here so the file never carries the operator's stray
+ * whitespace or more name than a picker shows, and the overrides are passed through `parseOverrides` so a file
  * this build wrote is one this build would accept back unchanged.
  */
 export function buildThemeFile({
@@ -90,7 +109,7 @@ export function buildThemeFile({
   return {
     format: THEME_FILE_FORMAT,
     formatVersion: THEME_FILE_VERSION,
-    name: name.trim(),
+    name: themeFileName(name),
     ...(app === undefined ? {} : { app }),
     ...(exportedAt === undefined ? {} : { exportedAt }),
     base,
@@ -134,9 +153,8 @@ export function parseThemeFile(raw: unknown): ThemeFileParse {
   }
 
   if (typeof raw.name !== 'string') return { ok: false, reason: 'name must be a string' }
-  const name = raw.name.trim()
+  const name = themeFileName(raw.name)
   if (name.length === 0) return { ok: false, reason: 'name is empty' }
-  if (name.length > MAX_NAME_LENGTH) return { ok: false, reason: 'name is too long' }
 
   if (typeof raw.base !== 'string' || raw.base.trim().length === 0) {
     return { ok: false, reason: 'base must be a non-empty theme id' }

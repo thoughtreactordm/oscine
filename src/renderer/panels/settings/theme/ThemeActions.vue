@@ -4,7 +4,7 @@ import { useSettings } from '@renderer/settings'
 import { useInstalledThemes } from './useInstalledThemes'
 import { theme as themeIpc } from '@renderer/ipc'
 import { THEME_NAME_KEY } from '@shared/settings'
-import { findTheme } from '@shared/theme'
+import { findTheme, MAX_THEME_NAME_LENGTH } from '@shared/theme'
 
 /**
  * The Theme section's file actions — take a theme somewhere else, or bring one
@@ -149,6 +149,7 @@ async function openFolder(): Promise<void> {
         <UInput
           v-model="draftName"
           autofocus
+          :maxlength="MAX_THEME_NAME_LENGTH"
           placeholder="My theme"
           class="w-full"
           @keydown.enter.prevent="confirmExport"
