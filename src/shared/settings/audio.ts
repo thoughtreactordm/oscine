@@ -30,6 +30,7 @@ import {
   integerValue,
   numberValue,
   rejectValue,
+  sameSettingValue,
   stringValue,
   type SettingDescriptor,
   type SettingValidator
@@ -288,12 +289,54 @@ function equalizerPresetsValue(): SettingValidator<readonly EqualizerPreset[]> {
   }
 }
 
+/**
+ * The file's presets added to the ones here, losing none of either.
+ *
+ * A preset keeps its id through every edit, so the same id with another curve is
+ * one preset changed in two places. The one here stays as it is — albums and
+ * playlists are assigned to it by that id — and the file's comes in beside it under
+ * an id made from its own, which is what lets a second import of the same file
+ * find it already here.
+ */
+function mergeEqualizerPresets(
+  current: readonly EqualizerPreset[],
+  incoming: readonly EqualizerPreset[]
+): readonly EqualizerPreset[] {
+  const merged = [...current]
+  for (const preset of incoming) {
+    const here = merged.find((one) => one.id === preset.id)
+    if (!here) {
+      merged.push(preset)
+      continue
+    }
+    if (merged.some((one) => isCopyOf(one, preset))) continue
+
+    let copy = 1
+    while (merged.some((one) => one.id === `${preset.id}-imported-${copy}`)) copy += 1
+    merged.push({
+      ...preset,
+      id: `${preset.id}-imported-${copy}`,
+      name: here.name === preset.name ? `${preset.name} (imported)` : preset.name
+    })
+  }
+  return merged
+}
+
+/** `one` is `preset`, or came from it, and has the same curve. */
+function isCopyOf(one: EqualizerPreset, preset: EqualizerPreset): boolean {
+  return (
+    (one.id === preset.id || one.id.startsWith(`${preset.id}-imported-`)) &&
+    sameSettingValue(one.spec, preset.spec)
+  )
+}
+
 export const AUDIO_EQ_PRESETS = defineSetting<readonly EqualizerPreset[]>({
   key: 'audio.eq.presets',
   scope: 'durable',
   version: 1,
   default: [],
   validate: equalizerPresetsValue(),
+  merge: mergeEqualizerPresets,
   category: 'audio',
   internal: true,
   authored: true,

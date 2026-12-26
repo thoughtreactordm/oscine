@@ -223,6 +223,16 @@ export interface SettingDefinition<
    */
   authored?: boolean
   /**
+   * How a merge import joins the file's value to the one here. Omit for the usual
+   * answer, which is that the file's value replaces it.
+   *
+   * For a value that is a collection, where replacing it is not what "merge" says:
+   * the file's presets would arrive by deleting these. Called on both sides of IPC,
+   * for the preview and for the write, so it has to answer the same to the same
+   * inputs — no generated ids — and to importing the same file again.
+   */
+  merge?: (current: T, incoming: T) => T
+  /**
    * The platforms whose settings surface draws this row. Omit for all of them.
    *
    * Presentation only, like the flags below: the key is registered, validated
@@ -271,6 +281,8 @@ export interface SettingDescriptor<
   readonly gatedBy: SettingGate | null
   readonly internal: boolean
   readonly authored: boolean
+  /** Untyped, or a list of descriptors of different types could not be one array. */
+  readonly merge: ((current: unknown, incoming: unknown) => unknown) | null
   /** Null for every platform. */
   readonly platforms: readonly SettingPlatform[] | null
   readonly advanced: boolean
@@ -316,6 +328,7 @@ export function defineSetting<
     gatedBy,
     internal = false,
     authored = false,
+    merge,
     platforms,
     advanced = false,
     requiresRestart = false
@@ -391,6 +404,7 @@ export function defineSetting<
     gatedBy: gatedBy ? Object.freeze({ ...gatedBy }) : null,
     internal,
     authored,
+    merge: (merge as SettingDescriptor['merge'] | undefined) ?? null,
     platforms: platforms ? Object.freeze([...platforms]) : null,
     advanced,
     requiresRestart

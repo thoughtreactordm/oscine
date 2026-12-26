@@ -68,7 +68,8 @@ export interface SettingsProfile {
 export const SETTINGS_IMPORT_MODES = ['merge', 'replace'] as const
 
 /**
- * Merge applies what the file names. Replace also resets what it does not.
+ * Merge applies what the file names, and joins a collection to the one here where
+ * its descriptor says how. Replace also resets what the file does not name.
  *
  * Two operations, not one with a flag: an operator restoring a known-good
  * configuration means replace, and one taking two settings off a colleague's
@@ -358,14 +359,20 @@ export function planSettingsImport({
     }
 
     const current = values[key]
-    const status = sameSettingValue(resolved.value, current)
+    // The joined value is what the preview shows as well as what is written, so a
+    // list says how long it will be and not how long the file's was.
+    const next =
+      mode === 'merge' && descriptor.merge && stored.has(key)
+        ? descriptor.merge(current, resolved.value)
+        : resolved.value
+    const status = sameSettingValue(next, current)
       ? 'unchanged'
       : stored.has(key)
         ? 'changed'
         : 'new'
 
-    apply.push({ key, value: resolved.value, version: descriptor.version })
-    entries.push({ ...named, status, from: current, to: resolved.value })
+    apply.push({ key, value: next, version: descriptor.version })
+    entries.push({ ...named, status, from: current, to: next })
   }
 
   if (mode === 'replace') {
