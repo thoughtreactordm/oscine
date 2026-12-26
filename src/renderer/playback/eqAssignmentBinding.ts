@@ -24,10 +24,11 @@
  * during the crossfade out of the last one.
  */
 
-import { computed, ref, watch, type Ref } from 'vue'
+import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
 import {
   AUDIO_EQ_PRESETS,
   AUDIO_EQ_PRESET_ID,
+  sameSettingValue,
   type CascadeScopeRef,
   type SettingCascade,
   type SettingDescriptor,
@@ -96,6 +97,11 @@ export interface EqAssignmentBindingDeps {
    * the global — the one and only way an assignment reaches the audio.
    */
   applyOverride: (spec: EqualizerSpec | null) => void
+  /**
+   * The override as it stands, which the pane's in-situ editor (W19-11) may have
+   * changed since it was pushed. Read so that such an edit is not overwritten.
+   */
+  currentOverride?: () => EqualizerSpec | null
 }
 
 /** One assignment as the pane lists it: the entity, the preset, and its health. */
@@ -118,14 +124,20 @@ export interface EqAssignmentBinding {
   assign: (scope: AssignmentScope, presetId: string | null) => Promise<void>
   /** The preset id currently assigned at an entity, or null — for a menu's check mark. */
   assignedAt: (scope: AssignmentScope) => string | null
+  /** The preset the current override comes from, or null while there is no override. */
+  currentPresetId: ComputedRef<string | null>
 }
+
+const NO_FACETS = { albumId: null, artistId: null }
 
 export function createEqAssignmentBinding(deps: EqAssignmentBindingDeps): EqAssignmentBinding {
   const { nowPlaying, playingPlaylistId, settings, library, applyOverride } = deps
 
   // The current track's entity ids. A track carries names, so these come from a
-  // facets probe and are held here, reset the instant the track changes so a
-  // stale album can never resolve against a new track.
+  // facets probe and are held here until the next track's have landed. Clearing
+  // them as the track changes would drop the override for the length of a round
+  // trip and push it again, on every track of an album that shares one — a gap in
+  // the sound, and the end of any edit being made to it.
   const albumId = ref<number | null>(null)
   const artistId = ref<number | null>(null)
 
@@ -136,17 +148,22 @@ export function createEqAssignmentBinding(deps: EqAssignmentBindingDeps): EqAssi
   watch(
     () => nowPlaying.value?.id ?? null,
     async (trackId) => {
-      albumId.value = null
-      artistId.value = null
-      if (trackId === null) return
-      const facets = await library.trackFacets(trackId)
+      // A podcast episode has a negative id and no row in the library to ask about.
+      const facets =
+        trackId === null || trackId <= 0
+          ? NO_FACETS
+          : await library.trackFacets(trackId).catch(() => NO_FACETS)
+      // Loaded before the ids are taken up, for the reason they are held: an album
+      // whose rows have not arrived reads as one with no assignment.
+      await Promise.all([
+        facets.albumId === null ? null : loadScope({ kind: 'album', id: facets.albumId }),
+        facets.artistId === null ? null : loadScope({ kind: 'artist', id: facets.artistId })
+      ])
       // A newer track may have started while the probe was in flight; its watch
       // run owns the ids now, so drop this stale answer.
       if ((nowPlaying.value?.id ?? null) !== trackId) return
       albumId.value = facets.albumId
       artistId.value = facets.artistId
-      if (facets.albumId !== null) void loadScope({ kind: 'album', id: facets.albumId })
-      if (facets.artistId !== null) void loadScope({ kind: 'artist', id: facets.artistId })
     },
     { immediate: true }
   )
@@ -184,9 +201,39 @@ export function createEqAssignmentBinding(deps: EqAssignmentBindingDeps): EqAssi
   // not this binding's concern; `bindAudioPreferences` layers this over them.
   const overrideKey = computed(() => {
     const target = assignment.value
-    return JSON.stringify([target.spec])
+    return JSON.stringify([target.presetId, target.spec])
   })
-  watch(overrideKey, () => applyOverride(assignment.value.spec), { immediate: true })
+
+  /**
+   * Overrides edited in the pane and not saved, by the preset they were made on.
+   *
+   * An override is edited by ear while its track plays, and the track ends when it
+   * ends. The preset is only written by Save, so the edit is neither thrown away
+   * nor written for the operator: it is kept here for the session, and comes back
+   * as the live override when that preset next plays.
+   */
+  const drafts = new Map<string, EqualizerSpec>()
+  let pushed: { presetId: string; spec: EqualizerSpec } | null = null
+
+  function pushOverride(): void {
+    const live = deps.currentOverride?.() ?? null
+    if (pushed !== null && live !== null) {
+      if (sameSettingValue(live, pushed.spec)) drafts.delete(pushed.presetId)
+      else drafts.set(pushed.presetId, live)
+    }
+
+    const { presetId, spec } = assignment.value
+    pushed = presetId !== null && spec !== null ? { presetId, spec } : null
+    let next = spec
+    if (pushed !== null) {
+      const draft = drafts.get(pushed.presetId)
+      // Saved, the usual way for the two to come to agree.
+      if (draft && sameSettingValue(draft, spec)) drafts.delete(pushed.presetId)
+      else next = draft ?? spec
+    }
+    if (!deps.currentOverride || !sameSettingValue(live, next)) applyOverride(next)
+  }
+  watch(overrideKey, pushOverride, { immediate: true })
 
   const assignments = ref<AssignmentRow[]>([])
 
@@ -254,5 +301,9 @@ export function createEqAssignmentBinding(deps: EqAssignmentBindingDeps): EqAssi
     return resolved.overridden ? resolved.value : null
   }
 
-  return { assignments, refreshAssignments, assign, assignedAt }
+  const currentPresetId = computed(() =>
+    assignment.value.spec === null ? null : assignment.value.presetId
+  )
+
+  return { assignments, refreshAssignments, assign, assignedAt, currentPresetId }
 }

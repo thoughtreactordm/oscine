@@ -83,6 +83,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Restored queue**: A queue of podcast episodes is now reopened like any other. If the episode you were on has since been removed, the queue carries on from the next one that is still downloaded.
 - **Restored queue**: The position in the current track is now really saved when you quit, and every ten seconds while playing in case Oscine is closed abruptly. A queue used to reopen at the start of the track.
 - **Up next**: Pressing Enter on a row's Remove button no longer also jumps playback to that track, and double-clicking a button in a podcast's episode list no longer plays the episode.
+- **Equalizer**: Changes made with Edit override on are kept when the track changes. They carry on through an album that shares the preset, and come back, still unsaved, the next time that preset plays. Undo can no longer put your own curve into a track's override.
 
 ## [1.2.2] - 2026-12-21
 
