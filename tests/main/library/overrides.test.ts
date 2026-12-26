@@ -194,6 +194,25 @@ describe('track overrides', () => {
     expect(store.overrideEditState([track]).title).toMatchObject({ value: '', overridden: true })
   })
 
+  it('forgets an artist it minted when the edit, or a transaction around it, rolls back', () => {
+    const track = insertTrack('a.flac', { title: 'Song' })
+
+    expect(() =>
+      opened.db.transaction(() => {
+        store.setOverrides([track], { artist: 'Outer', album: 'Outer Album' }, NOW)
+        throw new Error('rolled back around it')
+      })()
+    ).toThrow('rolled back around it')
+    store.setOverrides([track], { artist: 'Outer', album: 'Outer Album' }, NOW)
+    expect(trackById(track)).toMatchObject({ artist: 'Outer', album: 'Outer Album' })
+
+    // The last field cannot be bound, so the edit fails after the artist is minted.
+    const unbindable = { artist: 'Inner', genre: {} } as unknown as { artist: string }
+    expect(() => store.setOverrides([track], unbindable, NOW)).toThrow()
+    store.setOverrides([track], { artist: 'Inner' }, NOW)
+    expect(trackById(track).artist).toBe('Inner')
+  })
+
   it('marks a track modified and lists it pending until its write is retired', () => {
     const artist = insertArtist('A')
     const track = insertTrack('a.flac', { title: 'Old', artistId: artist })

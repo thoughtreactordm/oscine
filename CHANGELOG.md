@@ -51,6 +51,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Measure ReplayGain**: The number of tracks that couldn't be measured no longer drops to zero after you measure a few other tracks.
 - **Stats**: Plays of a track whose artist or album you cleared no longer add a blank entry next to the untagged ones.
 - **Cleared titles**: Reverting or clearing the title of an untagged file shows its filename again instead of a blank row, and its plays are recorded. A cleared artist or album no longer logs plays under a blank name.
+- **Metadata edits**: An edit that fails part way no longer makes later edits to the same artist or album fail until a restart.
 
 ## [1.2.2] - 2026-12-21
 

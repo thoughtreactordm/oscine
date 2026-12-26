@@ -1430,7 +1430,7 @@ export class LibraryStore {
    *
    * The transaction also makes the id caches safe. They are populated as rows
    * are written, so a rollback would leave them naming rows that no longer
-   * exist — hence the clear on failure.
+   * exist — hence {@link writeWithIds}.
    */
   writeTracks(
     rootId: number,
@@ -1440,20 +1440,33 @@ export class LibraryStore {
     const albumIds = new Set<number>()
     if (entries.length === 0) return albumIds
 
-    const write = this.db.transaction((items: readonly ScannedTrack[]) => {
-      for (const item of items) {
+    this.writeWithIds(() => {
+      for (const item of entries) {
         for (const albumId of this.writeTrack(rootId, item, indexedAt)) albumIds.add(albumId)
       }
     })
-
-    try {
-      write(entries)
-    } catch (error) {
-      this.artistIds.clear()
-      this.albumIds.clear()
-      throw error
-    }
     return albumIds
+  }
+
+  /**
+   * Runs a write that finds or creates artists and albums, in one transaction.
+   *
+   * The id caches must never name a row that was rolled back: the next write to
+   * trust the entry would fail on its foreign key. So they are emptied when this
+   * write fails, and also when it was nested in a caller's transaction, which
+   * can still roll back after this returns.
+   */
+  private writeWithIds(write: () => void): void {
+    let kept = false
+    try {
+      this.db.transaction(write)()
+      kept = !this.db.inTransaction
+    } finally {
+      if (!kept) {
+        this.artistIds.clear()
+        this.albumIds.clear()
+      }
+    }
   }
 
   private writeTrack(rootId: number, { file, tags }: ScannedTrack, indexedAt: number): Set<number> {
@@ -2260,12 +2273,11 @@ export class LibraryStore {
   setOverrides(trackIds: readonly number[], patch: OverridePatch, now: number): void {
     const unique = [...new Set(trackIds)]
     if (unique.length === 0) return
-    const write = this.db.transaction(() => {
+    this.writeWithIds(() => {
       this.carryingEntityData(unique, () => {
         for (const trackId of unique) this.applyOverride(trackId, patch, now)
       })
     })
-    write()
   }
 
   /**
@@ -2469,7 +2481,7 @@ export class LibraryStore {
     now: number
   ): void {
     if (entries.length === 0 || fields.length === 0) return
-    const write = this.db.transaction(() => {
+    this.writeWithIds(() => {
       this.carryingEntityData(
         entries.map((entry) => entry.trackId),
         () => {
@@ -2477,7 +2489,6 @@ export class LibraryStore {
         }
       )
     })
-    write()
   }
 
   private revertOverride(
