@@ -442,6 +442,23 @@ describe('RipService.start', () => {
     })
   })
 
+  it('rips titles too long for a file name, and keeps two that shorten alike', async () => {
+    const long = 'é'.repeat(200)
+    const { service } = makeService(fakeDrive(consecutiveToc(2, 4)))
+    const report = await service.start(
+      request({
+        template: '{title}',
+        tracks: [
+          { number: 1, title: `${long} one`, artist: 'Artist' },
+          { number: 2, title: `${long} two`, artist: 'Artist' }
+        ]
+      }),
+      noProgress
+    )
+    expect(report.outcomes.map((outcome) => outcome.status)).toEqual(['written', 'written'])
+    expect(readdirSync(dir)).toHaveLength(2)
+  })
+
   it('ingests written paths once after the last rename', async () => {
     const ingest = vi.fn(async () => [41, 42])
     const drive = fakeDrive(consecutiveToc(2, 4))

@@ -57,6 +57,13 @@ export interface RipNameFields {
 }
 
 /**
+ * What the rip appends to a rendered file name: `.flac`, a ` (999)` collision
+ * suffix, and the `.<12 hex>.part` it is written under. The longest of these at
+ * once is what has to fit, or the encoder cannot create the file at all.
+ */
+export const RIP_NAME_RESERVED_BYTES = 29
+
+/**
  * Render a template over resolved disc metadata into a POSIX-relative path.
  *
  * Sanitizes per component, never over the joined string: the `/` separators
@@ -74,7 +81,9 @@ export function renderRipPath(template: string, fields: RipNameFields): string {
     if (sanitized === '') continue
     components.push(sanitized)
   }
-  return components.length === 0 ? '_' : components.join('/')
+  const name = components.pop()
+  if (name === undefined) return '_'
+  return [...components, sanitizePathComponent(name, RIP_NAME_RESERVED_BYTES)].join('/')
 }
 
 function substituteComponent(part: string, fields: RipNameFields, collapseDisc: boolean): string {

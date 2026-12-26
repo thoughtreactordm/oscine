@@ -7,6 +7,7 @@ import {
   renderRipPath,
   type RipNameFields
 } from '@shared/cdrip'
+import { RIP_NAME_RESERVED_BYTES } from '@shared/ripPath'
 import { MAX_PATH_COMPONENT_BYTES } from '@shared/pathSanitize'
 import { getSetting } from '@shared/settings'
 
@@ -140,10 +141,16 @@ describe('renderRipPath', () => {
 
   it('drops a grapheme that would not fit rather than splitting it', () => {
     const flag = '🏴󠁧󠁢󠁷󠁬󠁳󠁿'
-    const title = `${'a'.repeat(250)}${flag}`
+    const fits = MAX_PATH_COMPONENT_BYTES - RIP_NAME_RESERVED_BYTES - 5
+    const title = `${'a'.repeat(fits)}${flag}`
     const rendered = render({ title }, '{title}')
-    expect(rendered.endsWith(flag)).toBe(false)
-    expect(rendered).toBe('a'.repeat(250))
-    expect(utf8.encode(rendered).length).toBe(250)
+    expect(rendered).toBe('a'.repeat(fits))
+  })
+
+  it('leaves room for the extension, a collision suffix and the part name', () => {
+    const rendered = render({ title: 'a'.repeat(400), album: 'b'.repeat(400) }, '{album}/{title}')
+    const [folder, name] = rendered.split('/')
+    expect(folder).toHaveLength(MAX_PATH_COMPONENT_BYTES)
+    expect(`${name} (999).flac.0123456789ab.part`).toHaveLength(MAX_PATH_COMPONENT_BYTES)
   })
 })

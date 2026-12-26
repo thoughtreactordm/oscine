@@ -33,6 +33,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **CD ripping**: Ripping over an existing file no longer deletes it before the new one is ready. If the new rip can't be saved, the old file stays. A rip that fails verification is saved next to the existing file instead of over it.
 - **CD ripping**: Two tracks on a disc that end up with the same file name, such as two called "Interlude", are both kept. The second gets " (2)" instead of replacing the first or being skipped.
 - **CD ripping**: The last song on an enhanced CD (one with a data part) is ripped to its real end. Before, the rip ran 2.5 minutes past it into sectors most drives can't read, so that track usually failed.
+- **CD ripping**: Tracks with very long titles can be ripped. The file name is shortened enough to fit its extension.
 
 ## [1.2.2] - 2026-12-21
 
