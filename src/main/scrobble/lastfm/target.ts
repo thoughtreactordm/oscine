@@ -61,6 +61,7 @@ import {
   type ScrobbleCredential,
   type ScrobbleCredentialStore
 } from '../credentials'
+import { submitSplitting } from '../splitBatch'
 import { missingAppKeyMessage, resolveLastfmAppKey, type AppKeySettingsSource } from './appKey'
 import {
   loveParams,
@@ -431,31 +432,38 @@ export function createLastfmTarget({
       // Last.fm to parse an empty `track.scrobble` and get error 6 back.
       if (batch.length === 0) return netOk([])
 
-      const result = await write<ScrobbleResponseBody>('track.scrobble', scrobbleBatchParams(batch))
-
-      if (!result.ok) {
-        // Error 6 says Last.fm will not parse this request, and it says it about
-        // the whole call — there is no per-parameter detail to find the offender
-        // with. Retrying is the one thing that certainly does not work, so every
-        // row in the batch is rejected and the queue drains.
-        //
-        // That over-reaches: a single unacceptable listen takes its batch-mates
-        // with it, and they were sendable. It is the lesser failure, because the
-        // alternative is an outbox permanently wedged behind one row, which
-        // stops *every* future scrobble rather than at most forty-nine past
-        // ones. What keeps it rare is upstream — `scrobbleEnqueueRejection`
-        // refuses a row with no artist or title at enqueue, which is what error
-        // 6 is nearly always about.
-        if (result.code === LASTFM_ERROR.invalidParameters) {
-          return netOk(
-            batch.map(({ id }) => ({ id, accepted: false, reason: result.failure.message }))
-          )
+      const credential = current()
+      return submitSplitting(batch, async (part) => {
+        // Signing out or switching accounts between two halves ends the call,
+        // or the second half would go to the new account.
+        if (current() !== credential) {
+          return {
+            ok: false,
+            failure: { kind: 'cancelled', message: 'The Last.fm account was disconnected.' },
+            unreadable: false
+          }
         }
-        return netFailed(result.failure)
-      }
 
-      const reading = readScrobbleResponse(result.value, batch)
-      return reading.ok ? netOk(reading.results) : netFailed(reading.failure)
+        const result = await write<ScrobbleResponseBody>(
+          'track.scrobble',
+          scrobbleBatchParams(part)
+        )
+        // Error 6 says Last.fm will not parse this request, and says it about the
+        // whole call with no detail of which listen it means. Retrying the same
+        // batch cannot work and dropping it would take up to forty-nine good
+        // listens along, so it is split until one is refused alone.
+        if (!result.ok) {
+          return {
+            ok: false,
+            failure: result.failure,
+            unreadable: result.code === LASTFM_ERROR.invalidParameters
+          }
+        }
+        const reading = readScrobbleResponse(result.value, part)
+        return reading.ok
+          ? { ok: true, results: reading.results }
+          : { ok: false, failure: reading.failure, unreadable: false }
+      })
     },
 
     /**

@@ -489,24 +489,41 @@ describe('createLastfmTarget', () => {
       expect(lastfm.connection().connected).toBe(true)
     })
 
-    it('drops the batch rather than wedging the outbox on error 6', async () => {
-      const lastfm = await connected(() => ({
-        ok: false,
-        failure: { kind: 'rejected', message: 'Invalid parameters.' },
-        code: LASTFM_ERROR.invalidParameters
-      }))
+    /** Answers error 6 for any request that carries the given artist. */
+    const refusing =
+      (artist: string): Responder =>
+      (params) =>
+        Object.values(params).includes(artist)
+          ? {
+              ok: false,
+              failure: { kind: 'rejected', message: 'Invalid parameters.' },
+              code: LASTFM_ERROR.invalidParameters
+            }
+          : {
+              ok: true,
+              value: {
+                scrobbles: {
+                  scrobble: Object.keys(params)
+                    .filter((name) => name.startsWith('timestamp['))
+                    .map((name) => ({ timestamp: params[name], ignoredMessage: { code: '0' } }))
+                }
+              }
+            }
 
-      const result = await lastfm.submit([submission(7, 1000), submission(8, 2000)])
-      // Per-item rejections rather than a call failure: a payload Last.fm will
-      // not parse is one it will not parse next time either, and a retry loop
-      // here is an outbox that never drains.
-      expect(result).toMatchObject({
-        ok: true,
-        value: [
-          { id: 7, accepted: false },
-          { id: 8, accepted: false }
-        ]
+    it('drops only the listen error 6 is about, not its batch-mates', async () => {
+      const batch = [1, 2, 3, 4].map((id) => {
+        const item = submission(id, id * 1000)
+        return id === 3 ? { ...item, payload: { ...item.payload, artistName: 'Bad' } } : item
       })
+      const lastfm = await connected(...Array.from({ length: 5 }, () => refusing('Bad')))
+
+      const result = await lastfm.submit(batch)
+      expect(result.ok && [...result.value].sort((a, b) => a.id - b.id)).toEqual([
+        { id: 1, accepted: true },
+        { id: 2, accepted: true },
+        { id: 3, accepted: false, reason: 'Invalid parameters.' },
+        { id: 4, accepted: true }
+      ])
       expect(lastfm.connection().connected).toBe(true)
     })
 

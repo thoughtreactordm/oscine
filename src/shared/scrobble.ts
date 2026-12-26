@@ -350,7 +350,8 @@ export interface ScrobbleTarget {
    *
    * A failed `NetResult` means **nothing in the batch was accepted** — the
    * caller backs the whole batch off and retries all of it. A successful one
-   * carries exactly one result per submission, in any order.
+   * carries at most one result per submission, in any order. A submission with
+   * no result was not settled, and the caller keeps it.
    */
   submit(batch: readonly ScrobbleSubmission[]): Promise<NetResult<ScrobbleSubmissionResult[]>>
 

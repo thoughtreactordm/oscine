@@ -302,23 +302,65 @@ describe('createListenbrainzTarget', () => {
       expect(harness.credentials.read('listenbrainz')).toBeNull()
     })
 
-    it('drops the batch as per-item rejections on a 400, rather than wedging the outbox', async () => {
-      const lb = await connected(() => ({
-        ok: false,
-        failure: { kind: 'rejected', message: 'ListenBrainz could not read this listen.' },
-        status: 400
-      }))
+    it('drops only the listen a 400 is about, not the thousand around it', async () => {
+      const lb = await connected((_token, body) =>
+        body.payload.some((listen) => listen.track_metadata.track_name === 'Track 417')
+          ? {
+              ok: false,
+              failure: { kind: 'rejected', message: 'ListenBrainz could not read this listen.' },
+              status: 400
+            }
+          : { ok: true }
+      )
 
-      const result = await lb.submit([submission(7, 1000), submission(8, 2000)])
-      expect(result).toMatchObject({
-        ok: true,
-        value: [
-          { id: 7, accepted: false },
-          { id: 8, accepted: false }
-        ]
-      })
+      const batch = Array.from({ length: 1000 }, (_, i) => submission(i + 1, 1000 + i))
+      const result = await lb.submit(batch)
+
+      if (!result.ok) throw new Error('expected per-item results')
+      expect(result.value).toHaveLength(1000)
+      expect(result.value.filter((item) => !item.accepted)).toEqual([
+        { id: 417, accepted: false, reason: 'ListenBrainz could not read this listen.' }
+      ])
+      // Two sends per halving, not one per listen.
+      expect(lb.transport.submits.length).toBeLessThan(25)
       // A bad request does not stand the account down — the token is fine.
       expect(lb.connection().connected).toBe(true)
+    })
+
+    it('rejects a listen that was refused on its own', async () => {
+      const lb = await connected(() => ({
+        ok: false,
+        failure: { kind: 'rejected', message: 'No.' },
+        status: 400
+      }))
+      expect(await lb.submit([submission(7, 1000)])).toEqual({
+        ok: true,
+        value: [{ id: 7, accepted: false, reason: 'No.' }]
+      })
+    })
+
+    it('keeps the batch when every listen in it is refused', async () => {
+      // Not a thousand bad listens: a service that has stopped reading ours.
+      const lb = await connected(() => ({
+        ok: false,
+        failure: { kind: 'rejected', message: 'No.' },
+        status: 400
+      }))
+      const batch = Array.from({ length: 200 }, (_, i) => submission(i + 1, 1000 + i))
+      expect((await lb.submit(batch)).ok).toBe(false)
+      expect(lb.transport.submits.length).toBeLessThan(40)
+    })
+
+    it('does not send the rest of a split batch to an account connected meanwhile', async () => {
+      let switched: Promise<unknown> | null = null
+      const lb = await connected((token) => {
+        if (token === 'other-token') return { ok: true }
+        switched ??= lb.disconnect().then(() => lb.authorize({ token: 'other-token' }))
+        return { ok: false, failure: { kind: 'rejected', message: 'No.' }, status: 400 }
+      })
+      expect((await lb.submit([submission(1, 1000), submission(2, 2000)])).ok).toBe(false)
+      await switched
+      expect(lb.transport.submits.map((sent) => sent.token)).not.toContain('other-token')
     })
 
     it('backs the whole batch off on a transient failure', async () => {
