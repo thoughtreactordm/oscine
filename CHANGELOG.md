@@ -93,6 +93,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Reset settings**: If a reset cannot be carried out, the settings on screen go back to what is stored and Oscine says so. A value typed just before could stay showing although it had never been saved.
 - **Themes**: A theme exported with a name longer than 64 characters can be imported and appears in the picker, including files exported before. Oscine used to write such a file and then refuse to read it.
 - **Themes**: Picking another theme no longer throws away token overrides you made by hand. They are first saved as a theme, such as “Oscine (edited)”, that you can pick again from the same menu. Reverting the Theme section and resetting all settings do the same.
+- **Upgrading from Fermata**: Window layout, open tabs and column settings from the old version are no longer removed if copying them to the new location failed.
 
 ## [1.2.2] - 2026-12-21
 

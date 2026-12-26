@@ -192,3 +192,18 @@ describe('absorbing as a whole', () => {
     expect(absorbLegacyViewKeys(settings, undefined)).toEqual([])
   })
 })
+
+describe('when storage takes no writes', () => {
+  it('keeps the legacy key whose values did not land', () => {
+    const seed = { 'fermata.transport': '{"repeat":"all","shuffle":true}' }
+    const storage = memoryViewStorage(seed)
+    // A full quota, seen from here: the browser's area swallows the failure.
+    const full = { ...storage, write: () => {} }
+    const settings = createViewSettings({ storage: full, debounceMs: 0 })
+
+    expect(absorbLegacyViewKeys(settings, full)).toEqual([])
+    expect(storage.read('fermata.transport')).toBe(seed['fermata.transport'])
+    // Still in effect for the session, as any unsaved view value is.
+    expect(settings.get('playback.repeat')).toBe('all')
+  })
+})

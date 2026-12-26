@@ -41,6 +41,20 @@ describe('migrating the view-store prefix onto the current name', () => {
     expect(storage.read(LEGACY_VIEW_STORAGE_PREFIX + KEY)).toBeNull()
   })
 
+  it('keeps the old entry when the copy did not land', () => {
+    const storage = memoryViewStorage({
+      [LEGACY_VIEW_STORAGE_PREFIX + KEY]: '{"value":1,"version":1}'
+    })
+    // What a full quota looks like from here: the browser's area swallows it.
+    const full = { ...storage, write: () => {} }
+    expect(migrateViewStoragePrefix(full)).toEqual([])
+    expect(storage.read(LEGACY_VIEW_STORAGE_PREFIX + KEY)).toBe('{"value":1,"version":1}')
+
+    // And the next launch, with room again, still finds it.
+    expect(migrateViewStoragePrefix(storage)).toEqual([KEY])
+    expect(storage.read(VIEW_STORAGE_PREFIX + KEY)).toBe('{"value":1,"version":1}')
+  })
+
   it('is a no-op on a second run', () => {
     const storage = memoryViewStorage({
       [LEGACY_VIEW_STORAGE_PREFIX + KEY]: '{"value":1,"version":1}'
