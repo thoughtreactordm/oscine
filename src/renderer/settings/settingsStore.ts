@@ -188,6 +188,14 @@ export interface SettingsStore extends SettingsReader {
    * to show while loading and the wrong one to persist, so nothing writes it.
    */
   loadOverrides(scope: SettingScopeRef): Promise<void>
+  /**
+   * Drop everything held for one scope, because the entity it names is gone.
+   *
+   * Main has already deleted the rows. What is held here has to go as well, since
+   * the id can be handed out again: the next playlist to get it would otherwise
+   * show, and play with, the deleted one's overrides until a restart.
+   */
+  forgetOverrides(scope: SettingScopeRef): void
   /** True once `loadOverrides` has answered for this scope. */
   overridesLoaded(scope: SettingScopeRef): boolean
   /**
@@ -435,6 +443,23 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
 
     loadingScopes.set(scoped, load)
     return load
+  }
+
+  function forgetOverrides(scope: SettingScopeRef): void {
+    if (isGlobalScope(scope)) return
+    const scoped = scopeKey(scope)
+    if (scoped in overrides.value) {
+      const { [scoped]: _gone, ...rest } = overrides.value
+      overrides.value = rest
+    }
+    if (loadedScopes.value.has(scoped)) {
+      loadedScopes.value = new Set([...loadedScopes.value].filter((one) => one !== scoped))
+    }
+    for (const { key } of descriptors) {
+      const target = writeKey(key, scope)
+      confirmed.delete(target)
+      broadcast.delete(target)
+    }
   }
 
   // --- writing ----------------------------------------------------------------
@@ -952,6 +977,7 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
     importProfile,
     value,
     loadOverrides,
+    forgetOverrides,
     overridesLoaded,
     cascade,
     setOverride,

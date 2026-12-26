@@ -85,7 +85,8 @@ describe('openDatabase', () => {
         'agent-journal',
         'smart-playlists',
         'replaygain-forced-jobs',
-        'root-mounts'
+        'root-mounts',
+        'entity-settings-cleanup'
       ])
       expect(db.pragma('user_version', { simple: true })).toBe(HEAD)
     } finally {
@@ -149,7 +150,8 @@ describe('openDatabase', () => {
         'agent-journal',
         'smart-playlists',
         'replaygain-forced-jobs',
-        'root-mounts'
+        'root-mounts',
+        'entity-settings-cleanup'
       ])
       expect(db.prepare('SELECT id FROM tracks').get()).toEqual({ id: seeded.trackId })
     } finally {
@@ -202,7 +204,8 @@ describe('openDatabase', () => {
         'agent-journal',
         'smart-playlists',
         'replaygain-forced-jobs',
-        'root-mounts'
+        'root-mounts',
+        'entity-settings-cleanup'
       ])
       expect(
         db.prepare("SELECT rowid FROM tracks_fts WHERE tracks_fts MATCH 'hemian'").get()
@@ -820,7 +823,8 @@ describe('migration 023 rip sessions', () => {
         'agent-journal',
         'smart-playlists',
         'replaygain-forced-jobs',
-        'root-mounts'
+        'root-mounts',
+        'entity-settings-cleanup'
       ])
       expect(db.prepare('SELECT id FROM tracks').get()).toEqual({ id: seeded.trackId })
     } finally {
@@ -852,7 +856,8 @@ describe('migration 025 track_overrides.album_artist_name (W16-14)', () => {
         'agent-journal',
         'smart-playlists',
         'replaygain-forced-jobs',
-        'root-mounts'
+        'root-mounts',
+        'entity-settings-cleanup'
       ])
       expect(
         db
@@ -887,7 +892,8 @@ describe('migration 026 track_tag_overrides (W16-15)', () => {
         'agent-journal',
         'smart-playlists',
         'replaygain-forced-jobs',
-        'root-mounts'
+        'root-mounts',
+        'entity-settings-cleanup'
       ])
       expect(db.prepare('SELECT count(*) AS n FROM track_tag_overrides').get()).toEqual({ n: 0 })
       expect(
@@ -932,7 +938,8 @@ describe('migration 027 album year order', () => {
         'agent-journal',
         'smart-playlists',
         'replaygain-forced-jobs',
-        'root-mounts'
+        'root-mounts',
+        'entity-settings-cleanup'
       ])
       expect(db.prepare('SELECT title, year FROM albums').all()).toEqual([
         { title: 'Kind of Blue', year: 1959 }
@@ -976,7 +983,8 @@ describe('migration 028 track scan facts', () => {
         'agent-journal',
         'smart-playlists',
         'replaygain-forced-jobs',
-        'root-mounts'
+        'root-mounts',
+        'entity-settings-cleanup'
       ])
       expect(db.prepare('SELECT tag_album_artist, tag_year FROM tracks').all()).toEqual([
         { tag_album_artist: null, tag_year: null }
@@ -1031,7 +1039,8 @@ describe('migration 031 smart playlists (W24-9)', () => {
       expect(migration.applied.map((step) => step.name)).toEqual([
         'smart-playlists',
         'replaygain-forced-jobs',
-        'root-mounts'
+        'root-mounts',
+        'entity-settings-cleanup'
       ])
       expect(
         db
@@ -1095,7 +1104,8 @@ describe('migration 032 forced ReplayGain jobs (W25-7)', () => {
     try {
       expect(migration.applied.map((step) => step.name)).toEqual([
         'replaygain-forced-jobs',
-        'root-mounts'
+        'root-mounts',
+        'entity-settings-cleanup'
       ])
       expect(db.prepare('SELECT state, forced FROM replaygain_jobs').get()).toEqual({
         state: 'paused',
@@ -1117,13 +1127,109 @@ describe('migration 033 root mounts', () => {
 
     const { db, migration } = openDatabase(file)
     try {
-      expect(migration.applied.map((step) => step.name)).toEqual(['root-mounts'])
+      expect(migration.applied.map((step) => step.name)).toEqual([
+        'root-mounts',
+        'entity-settings-cleanup'
+      ])
       expect(db.prepare('SELECT id FROM tracks').get()).toEqual({ id: seeded.trackId })
       expect(db.prepare('SELECT mounts_known AS known FROM roots').get()).toEqual({ known: 0 })
 
       db.prepare("INSERT INTO root_mounts (root_id, rel_path) SELECT id, 'usb' FROM roots").run()
       db.prepare('DELETE FROM roots').run()
       expect(db.prepare('SELECT count(*) AS n FROM root_mounts').get()).toEqual({ n: 0 })
+    } finally {
+      db.close()
+    }
+  })
+})
+
+describe('migration 034 entity settings cleanup', () => {
+  /** One of everything a setting can be attached to, and its table. */
+  const ENTITIES = {
+    playlist:
+      "INSERT INTO playlists (name, position, created_at, updated_at) VALUES ('P', 0, 1, 1)",
+    album: "INSERT INTO albums (title) VALUES ('Al')",
+    artist: "INSERT INTO artists (name) VALUES ('Ar')",
+    podcast:
+      "INSERT INTO podcasts (feed_url, title, subscribed_at) VALUES ('https://example.test/f', 'Po', 1)"
+  } as const
+
+  function assign(db: Database.Database, kind: string, id: number | null): void {
+    db.prepare(
+      `INSERT INTO settings (key, scope_kind, scope_id, value, version, updated_at)
+       VALUES ('audio.crossfadeMs', ?, ?, '4000', 1, 1)`
+    ).run(kind, id)
+  }
+
+  function scopes(db: Database.Database): unknown[] {
+    return db
+      .prepare('SELECT scope_kind AS kind, scope_id AS id FROM settings ORDER BY kind, id')
+      .all()
+  }
+
+  it('drops what earlier deletions left behind and nothing else', () => {
+    const old = new Database(file)
+    migrate(old, MIGRATIONS.slice(0, 33))
+    const { trackId } = seedRootAndTrack(old)
+    const kept: Array<{ kind: string; id: number | null }> = [{ kind: 'global', id: null }]
+    assign(old, 'global', null)
+    for (const [kind, sql] of Object.entries(ENTITIES)) {
+      const id = Number(old.prepare(sql).run().lastInsertRowid)
+      kept.push({ kind, id })
+      assign(old, kind, id)
+      assign(old, kind, id + 100)
+    }
+    kept.push({ kind: 'track', id: trackId })
+    assign(old, 'track', trackId)
+    assign(old, 'track', trackId + 100)
+    old.close()
+
+    const { db } = openDatabase(file)
+    try {
+      expect(scopes(db)).toEqual(kept.sort((a, b) => a.kind.localeCompare(b.kind)))
+    } finally {
+      db.close()
+    }
+  })
+
+  it('starts a new playlist clean when it is given a deleted one’s id', () => {
+    const { db } = openDatabase(file)
+    try {
+      for (const [kind, sql] of Object.entries(ENTITIES)) {
+        const first = Number(db.prepare(sql).run().lastInsertRowid)
+        assign(db, kind, first)
+        db.prepare(`DELETE FROM ${kind}s WHERE id = ?`).run(first)
+        const second = Number(db.prepare(sql).run().lastInsertRowid)
+        // The premise: SQLite does hand the id out again.
+        expect(second).toBe(first)
+      }
+      expect(scopes(db)).toEqual([])
+
+      const { rootId, trackId } = seedRootAndTrack(db)
+      assign(db, 'track', trackId)
+      db.prepare('DELETE FROM roots WHERE id = ?').run(rootId)
+      expect(scopes(db)).toEqual([])
+    } finally {
+      db.close()
+    }
+  })
+
+  it('keeps an interrupted rip out of a folder added after its own was removed', () => {
+    const { db } = openDatabase(file)
+    try {
+      const { rootId } = seedRootAndTrack(db)
+      const add = db.prepare(
+        `INSERT INTO rip_sessions (disc_id, toc_hash, root_id, rel_dir, template, album,
+           album_artist, verify, state, created_at, updated_at)
+         VALUES ('d', 't', ?, '', '', '', '', 1, ?, 1, 1)`
+      )
+      add.run(rootId, 'running')
+      add.run(rootId, 'complete')
+      db.prepare('DELETE FROM roots WHERE id = ?').run(rootId)
+      expect(db.prepare('SELECT state FROM rip_sessions ORDER BY id').all()).toEqual([
+        { state: 'failed' },
+        { state: 'complete' }
+      ])
     } finally {
       db.close()
     }

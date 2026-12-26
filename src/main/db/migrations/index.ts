@@ -32,6 +32,7 @@ import { agentJournal } from './030-agent-journal'
 import { smartPlaylists } from './031-smart-playlists'
 import { replayGainForcedJobs } from './032-replaygain-forced-jobs'
 import { rootMounts } from './033-root-mounts'
+import { entitySettingsCleanup } from './034-entity-settings-cleanup'
 
 /**
  * Every migration, in order.
@@ -75,5 +76,6 @@ export const MIGRATIONS: readonly Migration[] = [
   agentJournal,
   smartPlaylists,
   replayGainForcedJobs,
-  rootMounts
+  rootMounts,
+  entitySettingsCleanup
 ]

@@ -1,7 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { OscineError, playlists } from '@renderer/ipc'
-import { restoredTabSession, useViewSettings } from '@renderer/settings'
+import { restoredTabSession, useSettings, useViewSettings } from '@renderer/settings'
 import { usePlaybackStore } from '@renderer/stores/playback'
 import type { TabSession, TabStop } from '@shared/settings'
 import type {
@@ -170,12 +170,16 @@ export const usePlaylistsStore = defineStore('playlists', () => {
     loading.value = true
     refreshAgain = false
     try {
+      const before = list.value
       list.value = await playlists.list()
       // A persisted id whose playlist no longer exists cannot stay — it may have
       // been deleted in another window, by the `remove` below, or a restored
       // session may name playlists from before a library was replaced.
       const known = new Set(list.value.map((playlist) => playlist.id))
       openIds.value = openIds.value.filter((playlistId) => known.has(playlistId))
+      for (const { id } of before) {
+        if (!known.has(id)) useSettings().forgetOverrides({ kind: 'playlist', id })
+      }
       // Only a *playlist* stop can be pruned. My Favorites is pinned and is not
       // in `openIds`, so creating, reordering and deleting playlists around it
       // leaves it exactly where it was — which is what "permanent" has to mean.

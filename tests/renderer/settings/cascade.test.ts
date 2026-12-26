@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import { computed, effectScope, reactive, watch } from 'vue'
-import { AUDIO_CROSSFADE_MS, GLOBAL_SCOPE } from '../../../src/shared/settings'
+import { AUDIO_CROSSFADE_MS, GLOBAL_SCOPE, scopeKey } from '../../../src/shared/settings'
 import {
   createSettingsStore,
   type SettingsStore
@@ -92,6 +92,27 @@ describe('reading a cascade', () => {
     await store.loadOverrides(PLAYLIST)
 
     expect(bridge.calls.getOverrides).toEqual([PLAYLIST, OTHER])
+  })
+
+  it('lets go of a deleted playlist, so the next one with its id starts clean', async () => {
+    const { store, bridge } = harness({ stored: { [KEY]: 2000 } })
+    bridge.seedOverride(PLAYLIST, KEY, 500)
+    bridge.seedOverride(OTHER, KEY, 700)
+    await store.ready
+    await store.loadOverrides(PLAYLIST)
+    await store.loadOverrides(OTHER)
+
+    // Main deletes the rows with the playlist.
+    bridge.overrides.delete(scopeKey(PLAYLIST))
+    store.forgetOverrides(PLAYLIST)
+
+    expect(store.overridesLoaded(PLAYLIST)).toBe(false)
+    await store.loadOverrides(PLAYLIST)
+    expect(store.cascade(AUDIO_CROSSFADE_MS, PLAYLIST)).toMatchObject({
+      value: 2000,
+      overridden: false
+    })
+    expect(store.cascade(AUDIO_CROSSFADE_MS, OTHER)).toMatchObject({ value: 700 })
   })
 
   /**
