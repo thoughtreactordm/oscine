@@ -96,6 +96,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Upgrading from Fermata**: Window layout, open tabs and column settings from the old version are no longer removed if copying them to the new location failed.
 - **Track lists**: Clicking a row while a long Shift-selection is still loading now keeps your click. The long selection used to replace it a moment later, so the next delete or drag took the wrong tracks.
 - **Playlists**: Opening another playlist no longer keeps the keyboard's place from the last one, so Enter and the arrow keys start from the top.
+- **Track menus**: Choosing Remove, Add to queue, Edit metadata or any other item always acts on the track you right-clicked. If the list refreshed while the menu was open, such as a smart playlist updating, it could act on a different track.
 
 ## [1.2.2] - 2026-12-21
 

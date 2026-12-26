@@ -152,13 +152,19 @@ export function createPlaylistContents(deps: PlaylistContentsDeps) {
     return () => Promise.resolve([entryId])
   }
 
-  /** The rows a remove gesture is about: the selection, or the row it started on. */
-  async function resolveRemoval(index?: number): Promise<readonly number[]> {
+  /**
+   * The rows a remove gesture is about: the selection, or the row it started on.
+   *
+   * The offset is read as this is called and only ids are left for later, so a menu
+   * item built from it still means the row that was clicked if the playlist is
+   * refreshed before the item is chosen.
+   */
+  function removalFor(index?: number): () => Promise<readonly number[]> {
     if (index !== undefined && !deps.isSelectedAt(index)) {
       const entryId = deps.entryIdAt(index)
-      return entryId === undefined ? [] : [entryId]
+      return () => Promise.resolve(entryId === undefined ? [] : [entryId])
     }
-    return deps.resolveSelection()
+    return deps.resolveSelection
   }
 
   /**
@@ -253,7 +259,13 @@ export function createPlaylistContents(deps: PlaylistContentsDeps) {
      * and there is one place a removal can be assembled.
      */
     async remove(index?: number): Promise<void> {
-      await performRemoval(await resolveRemoval(index))
+      await performRemoval(await removalFor(index)())
+    },
+
+    /** `remove`, for a menu: decided now, carried out if and when it is chosen. */
+    prepareRemoval(index: number): () => Promise<void> {
+      const entryIds = removalFor(index)
+      return async () => performRemoval(await entryIds())
     },
 
     /**

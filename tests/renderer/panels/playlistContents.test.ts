@@ -19,7 +19,12 @@ import type { PlaylistInsertion } from '../../../src/shared/playlists'
 const ENTRY_IDS = [100, 101, 102, 103, 104, 105, 106, 107, 108, 109]
 
 function harness(
-  options: { selected?: number[]; playlistId?: number | null; confirmRemoval?: boolean } = {}
+  options: {
+    selected?: number[]
+    playlistId?: number | null
+    confirmRemoval?: boolean
+    entryIdAt?: PlaylistContentsDeps['entryIdAt']
+  } = {}
 ) {
   const selected = new Set(options.selected ?? [])
   const calls: string[] = []
@@ -39,7 +44,7 @@ function harness(
 
   const deps: PlaylistContentsDeps = {
     playlistId: () => (options.playlistId === undefined ? 7 : options.playlistId),
-    entryIdAt: (index) => ENTRY_IDS[index],
+    entryIdAt: options.entryIdAt ?? ((index) => ENTRY_IDS[index]),
     isSelectedAt: (index) => selected.has(index),
     selectionCount: () => selected.size,
     resolveSelection: () =>
@@ -234,6 +239,18 @@ describe('removing', () => {
 
     // Entry 105 and entry 100 hold the same track; only the one pointed at goes.
     expect(scene.removeEntries).toHaveBeenCalledWith([105])
+  })
+
+  it('removes the entry a menu was opened on, not the one there when it is chosen', async () => {
+    const entryIds = [100, 101, 102, 103]
+    const scene = harness({ entryIdAt: (index) => entryIds[index] })
+    const chosen = scene.model.prepareRemoval(1)
+
+    // The playlist is refreshed while the menu is open.
+    entryIds.shift()
+    await chosen()
+
+    expect(scene.removeEntries).toHaveBeenCalledWith([101])
   })
 
   /**

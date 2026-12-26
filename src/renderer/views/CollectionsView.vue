@@ -152,14 +152,15 @@ const menu: TrackListMenu = (index): ContextMenuItem[] => {
   // W25-7: a forced re-measure of the row or the selection. Tracks stay tracks —
   // only an album menu expands to the whole album.
   const trackIds = trackIdsFor(index)
+  const target = targetFor(index)
   const measure = measureReplayGainItem(async () => ({ trackIds: await trackIds() }))
   if (track) {
     const items = trackMenuItems({
       play: () => playTrack(track, index),
-      playNext: () => void targetFor(index).then(queue.playNext),
-      addToQueue: () => void targetFor(index).then(queue.addToQueue),
+      playNext: () => void target().then(queue.playNext),
+      addToQueue: () => void target().then(queue.addToQueue),
       // No suggested name: one song title would be an odd name for a playlist.
-      addToPlaylist: addToPlaylist.menuItem({ count, trackIds: trackIdsFor(index) }),
+      addToPlaylist: addToPlaylist.menuItem({ count, trackIds }),
       viewArtist: trackActions.viewArtist(trackActions.artistOf(track)),
       viewAlbum: trackActions.viewAlbum(track.album),
       trackInfo: trackActions.showInfo(track),
@@ -171,19 +172,19 @@ const menu: TrackListMenu = (index): ContextMenuItem[] => {
     {
       label: queueCommandLabel('playNext', count),
       icon: 'i-tabler-corner-right-down',
-      onSelect: () => void targetFor(index).then(queue.playNext)
+      onSelect: () => void target().then(queue.playNext)
     },
     {
       label: queueCommandLabel('addToQueue', count),
       icon: 'i-tabler-list-numbers',
-      onSelect: () => void targetFor(index).then(queue.addToQueue)
+      onSelect: () => void target().then(queue.addToQueue)
     },
     { type: 'separator' },
     // No suggested name: a track selection has nothing to call itself, and the
     // one row case would suggest a song title for a playlist.
-    addToPlaylist.menuItem({ count, trackIds: trackIdsFor(index) }),
+    addToPlaylist.menuItem({ count, trackIds }),
     { type: 'separator' },
-    editMetadataMenuItem(trackActions.editTracks(count, trackIdsFor(index))),
+    editMetadataMenuItem(trackActions.editTracks(count, trackIds)),
     measure
   ]
 }
@@ -203,6 +204,9 @@ const menu: TrackListMenu = (index): ContextMenuItem[] => {
 const groupMenu: TrackListGroupMenu = (run): ContextMenuItem[] => {
   const count = run.group.trackCount
   const trackIds = lazily(() => trackList.idsInRange(run.firstOffset, run.firstOffset + count - 1))
+  // Now, while the run's offsets still describe the rows on screen. A failure is
+  // the verb's to report, if one is chosen.
+  void trackIds().catch(() => {})
   const album = run.group.title ?? 'Unknown album'
   const albumId = run.group.albumId
   return [
@@ -231,12 +235,15 @@ const groupMenu: TrackListGroupMenu = (run): ContextMenuItem[] => {
  *
  * Ids rather than the `Set` behind the selection, because a set has no order
  * and the visible one is the whole point — `resolveSelection` is where that
- * order lives, which is why this is a promise.
+ * order lives, which is why this is a promise. The offset is read here and now, and
+ * only the ids are resolved later.
  */
-async function targetFor(index: number): Promise<QueueTarget> {
-  if (trackList.isSelectedAt(index)) return queueIds(await trackList.resolveSelection())
+function targetFor(index: number): () => Promise<QueueTarget> {
+  if (trackList.isSelectedAt(index)) {
+    return async () => queueIds(await trackList.resolveSelection())
+  }
   const track = trackList.rowAt(index)
-  return queueRows(track ? [track] : [])
+  return () => Promise.resolve(queueRows(track ? [track] : []))
 }
 </script>
 
