@@ -90,6 +90,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Equalizer presets**: You can save thousands of presets. The list used to stop growing at about fifty, with the next one disappearing. Oscine also now says so when any setting could not be saved.
 - **Reset settings**: Reverting the Audio section, or resetting everything, no longer deletes your saved equalizer presets and curve or your visualizer tuning.
 - **Settings import**: Importing a settings profile with Merge adds its equalizer presets to yours instead of replacing the whole list. A preset that was changed in both places is kept twice, the file's copy marked as imported. Visualizer tuning is merged knob by knob.
+- **Reset settings**: If a reset cannot be carried out, the settings on screen go back to what is stored and Oscine says so. A value typed just before could stay showing although it had never been saved.
 
 ## [1.2.2] - 2026-12-21
 

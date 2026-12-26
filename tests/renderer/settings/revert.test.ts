@@ -224,6 +224,26 @@ describe('reverting a section', () => {
     expect(bridge.calls.reset).toEqual([{ category: 'interface', scope: GLOBAL_SCOPE }])
   })
 
+  it('goes back to what is stored when main refuses', async () => {
+    const { settings } = settingsStoreFixture({
+      stored: { [CROSSFADE]: 3000 },
+      refuseReset: 'database is locked',
+      debounceMs: 1000
+    })
+    await settings.ready
+    const refusals: string[] = []
+    settings.onRefused(({ action, reason }) => refusals.push(`${action}: ${reason}`))
+    // Typed and still in the debounce when the section is reverted.
+    const typed = settings.set(CROSSFADE, 5000)
+
+    await expect(settings.resetCategory('audio')).rejects.toThrow('locked')
+
+    expect(await typed).toMatchObject({ ok: false })
+    expect(settings.get<number>(CROSSFADE)).toBe(3000)
+    expect(settings.isStored(CROSSFADE)).toBe(true)
+    expect(refusals).toEqual(['reset: database is locked'])
+  })
+
   it('refuses a category the rail does not have', async () => {
     const { settings } = settingsStoreFixture()
     await settings.ready

@@ -88,6 +88,8 @@ export interface DurableBridgeOptions {
   repair?: (request: SetSettingRequest) => unknown
   /** Refuse a key outright, as an invalid request would be refused. */
   refuse?: (request: SetSettingRequest) => string | null
+  /** Refuse every reset. */
+  refuseReset?: string
 }
 
 /**
@@ -219,6 +221,7 @@ export function durableBridgeFixture(options: DurableBridgeOptions = {}): Durabl
 
     async reset(request) {
       calls.reset.push(request)
+      if (options.refuseReset) throw new Error(options.refuseReset)
       const scope = request.scope ?? GLOBAL_SCOPE
       // Naming a key resets that key; naming a category sweeps it; naming
       // neither sweeps the lot — and a row whose key has no descriptor is

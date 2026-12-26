@@ -816,14 +816,16 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
       (descriptor) =>
         !descriptor.authored && (category === null || descriptor.category === category)
     )
-    for (const descriptor of scoped) {
-      if (descriptor.scope === 'view') view.reset(descriptor.key)
-    }
+    // Main first: it is the half that can refuse, and a refusal should leave the
+    // section as it was rather than half reverted.
     await clear(
       category === null ? {} : { category },
       GLOBAL_SCOPE,
       scoped.filter((descriptor) => descriptor.scope === 'durable')
     )
+    for (const descriptor of scoped) {
+      if (descriptor.scope === 'view') view.reset(descriptor.key)
+    }
   }
 
   function resetCategory(category: SettingCategoryId): Promise<void> {
@@ -877,8 +879,13 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
       for (const descriptor of targets) {
         note({ key: descriptor.key, reason: `the reset was refused: ${reason}`, rejected: null })
         const entry = dropped.get(descriptor.key)
-        if (entry) settle(entry, rejectValue(reason))
+        if (!entry) continue
+        // Its write is not going to be sent now, so what it put on screen is not
+        // stored and is not about to be.
+        rollback(descriptor.key, scope)
+        settle(entry, rejectValue(reason))
       }
+      refuse({ action: 'reset', descriptors: targets, reason })
       throw error
     }
   }
