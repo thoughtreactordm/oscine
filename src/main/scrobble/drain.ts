@@ -38,7 +38,9 @@
  * a way scrobbles are not — heart, un-heart, heart again must not arrive as
  * un-heart last (W11-6). Draining them as two streams keeps loves strictly
  * sequential without letting a love row split a scrobble batch in half, and the
- * two have no ordering relationship with each other to preserve.
+ * two have no ordering relationship with each other to preserve. The order holds
+ * across passes too: the outbox keeps back a flip whose song has an earlier one
+ * still backing off (`readyLoves`).
  */
 
 import type { NetFailure } from '@shared/net'
@@ -153,8 +155,6 @@ export const DEFAULT_DRAIN_INTERVAL_MS = 5 * 60 * 1000
 
 /** How many loves one pass walks. Generous; loves arrive one gesture at a time. */
 const DEFAULT_LOVE_LIMIT = 100
-
-const LOVE_KINDS: readonly ScrobbleQueueKind[] = ['love', 'unlove']
 
 /**
  * Failures that are about the request never having been made, rather than about
@@ -307,12 +307,7 @@ export function createScrobbleDrainWorker(
   }
 
   async function drainLoves(target: ScrobbleTarget, pass: Pass): Promise<void> {
-    const rows = outbox.ready({
-      target: target.id,
-      kinds: LOVE_KINDS,
-      limit: loveLimit,
-      now: now()
-    })
+    const rows = outbox.readyLoves({ target: target.id, limit: loveLimit, now: now() })
     if (rows.length === 0) return
 
     // A target with no loves should never have been given love rows (W11-6

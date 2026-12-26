@@ -60,7 +60,7 @@ export interface ScrobbleQueueReschedule {
 
 export interface ReadyQuery {
   readonly target: ScrobbleTargetId
-  /** Which kinds to take. Scrobbles batch; loves do not, so they are drained apart. */
+  /** Which kinds to take. Scrobbles batch; loves have `readyLoves`. */
   readonly kinds: readonly ScrobbleQueueKind[]
   readonly limit: number
   /** UTC ms. Rows due at or before this are returned. */
@@ -198,9 +198,7 @@ export class ScrobbleOutbox {
    *
    * `timestamp` ascending is what makes a week offline replay in the order it
    * happened rather than in the order SQLite felt like returning. `id` breaks
-   * ties, which is not a detail: two loves for the same track a second apart
-   * share a timestamp, and arriving as unlove-then-love instead of
-   * love-then-unlove leaves the operator's account in the wrong state (W11-6).
+   * ties. Loves have a stricter order to keep; see `readyLoves`.
    */
   ready(query: ReadyQuery): ScrobbleQueueRow[] {
     if (query.limit <= 0 || query.kinds.length === 0) return []
@@ -216,6 +214,42 @@ export class ScrobbleOutbox {
           LIMIT ?`
       )
       .all(query.target, ...query.kinds, query.now, query.limit) as QueueRow[]
+
+    return rows.map(toRow)
+  }
+
+  /**
+   * The target's due loves and unloves, in the order they were made.
+   *
+   * The last flip of a song's heart is the one the account must end on, so a
+   * row whose song has an earlier flip still waiting is held back however due
+   * it is itself. Without that a love that is backing off is overtaken by the
+   * un-heart made after it, and lands last. Other songs are not held up.
+   *
+   * By `id` and not by `timestamp`, since a clock set back between two flips
+   * would turn them round. Songs are compared the way the services key them, by
+   * artist and title without regard to case.
+   */
+  readyLoves(query: Omit<ReadyQuery, 'kinds'>): ScrobbleQueueRow[] {
+    if (query.limit <= 0) return []
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM scrobble_queue AS q
+          WHERE q.target = @target
+            AND q.kind IN ('love', 'unlove')
+            AND q.next_attempt_at <= @now
+            AND NOT EXISTS (
+              SELECT 1 FROM scrobble_queue AS earlier
+               WHERE earlier.target = q.target
+                 AND earlier.kind IN ('love', 'unlove')
+                 AND earlier.id < q.id
+                 AND earlier.next_attempt_at > @now
+                 AND earlier.artist_name = q.artist_name COLLATE NOCASE
+                 AND earlier.title = q.title COLLATE NOCASE)
+          ORDER BY q.id ASC
+          LIMIT @limit`
+      )
+      .all({ target: query.target, now: query.now, limit: query.limit }) as QueueRow[]
 
     return rows.map(toRow)
   }

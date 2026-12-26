@@ -392,6 +392,31 @@ describe('the drain worker, loves', () => {
     expect(rows()[1].attempts).toBe(0)
   })
 
+  it('holds an un-heart back while the heart before it is backing off', async () => {
+    const target = createStubScrobbleTarget()
+    enqueue({ kind: 'love' })
+    target.queueLove(() => netFailed({ kind: 'offline', message: 'No route to host.' }))
+    await worker([target]).wake()
+
+    // Made later, so due at once. The clock was also set back a minute.
+    enqueue({
+      kind: 'unlove',
+      payload: payload({ artistName: 'TALK TALK', timestamp: 1_699_999_940 })
+    })
+    enqueue({ kind: 'love', payload: payload({ title: 'Eden' }) })
+    clock += 1_000
+    await worker([target]).wake()
+    expect(target.calls.unloved).toEqual([])
+    // Another song is not held up by it.
+    expect(target.calls.loved.map((love) => love.title)).toEqual(['I Believe In You', 'Eden'])
+
+    clock += SCROBBLE_BACKOFF_BASE_MS
+    await worker([target]).wake()
+    expect(target.calls.loved).toHaveLength(3)
+    expect(target.calls.unloved).toHaveLength(1)
+    expect(outbox.depth()).toBe(0)
+  })
+
   it('drops a love the service refuses, and keeps sending the ones behind it', async () => {
     const target = createStubScrobbleTarget()
     const ids = [
