@@ -145,6 +145,28 @@ const defaultSleep = (ms: number): Promise<void> =>
     ;(timer as { unref?: () => void }).unref?.()
   })
 
+/** The refusals that are about the song that was sent, not about who sent it. */
+const SONG_REFUSED: ReadonlySet<number | null> = new Set([
+  LASTFM_ERROR.invalidParameters,
+  LASTFM_ERROR.invalidResource
+])
+
+/**
+ * A love's outcome in the contract's terms, where `rejected` deletes the row.
+ *
+ * Last.fm refuses a call for a bad API key, a wrong shared secret or a suspended
+ * application just as flatly as for a song it does not know, and a proxy that
+ * wants a password answers 407 before Last.fm is reached at all. None of those
+ * is the love's fault and all of them can be put right, so unless the refusal is
+ * about the song it is reported as passing and the row waits.
+ */
+function loveOutcome(result: LastfmCallResult<unknown>): NetResult<void> {
+  if (result.ok) return netOk(undefined)
+  const { failure } = result
+  if (failure.kind !== 'rejected' || SONG_REFUSED.has(result.code)) return netFailed(failure)
+  return netFailed({ ...failure, kind: 'unavailable' })
+}
+
 /** `auth.getToken`'s answer. */
 interface TokenBody {
   token?: unknown
@@ -447,13 +469,12 @@ export function createLastfmTarget({
      * A failure comes back rather than being swallowed, unlike `nowPlaying`,
      * because a love *is* queued and there is a reader for the outcome: the
      * drain worker backs the row off and tries again. The one case that must not
-     * be retried — a 4xx Last.fm will keep refusing — arrives as `rejected`, and
+     * be retried — a song Last.fm will keep refusing — arrives as `rejected`, and
      * dropping that row is the drain worker's job because the rule is the same
      * for every target (see `drainLoves`).
      */
     async love(payload: LovePayload): Promise<NetResult<void>> {
-      const result = await write<unknown>('track.love', loveParams(payload))
-      return result.ok ? netOk(undefined) : netFailed(result.failure)
+      return loveOutcome(await write<unknown>('track.love', loveParams(payload)))
     },
 
     /**
@@ -468,8 +489,7 @@ export function createLastfmTarget({
      * state.
      */
     async unlove(payload: LovePayload): Promise<NetResult<void>> {
-      const result = await write<unknown>('track.unlove', loveParams(payload))
-      return result.ok ? netOk(undefined) : netFailed(result.failure)
+      return loveOutcome(await write<unknown>('track.unlove', loveParams(payload)))
     }
   }
 }

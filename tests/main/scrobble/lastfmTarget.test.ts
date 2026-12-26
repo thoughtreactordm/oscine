@@ -652,6 +652,30 @@ describe('createLastfmTarget', () => {
       expect(result.ok === false && result.failure.kind).toBe('rejected')
     })
 
+    it.each([
+      ['the sign-in', LASTFM_ERROR.authenticationFailed],
+      ['the API key', LASTFM_ERROR.invalidApiKey],
+      ['the signature', LASTFM_ERROR.invalidMethodSignature],
+      ['a suspended application', LASTFM_ERROR.suspendedApiKey],
+      ['a proxy or an unexplained status', null]
+    ])('does not blame the love for a refusal of %s', async (_what, code) => {
+      const refusal: Responder = () => ({
+        ok: false,
+        failure: { kind: 'rejected', message: 'Refused.', status: 407 },
+        code
+      })
+      const lastfm = await signedIn(refusal, refusal)
+
+      for (const result of [await lastfm.love(song), await lastfm.unlove(song)]) {
+        // Anything but `rejected`, which is what gets the row deleted.
+        expect(result).toMatchObject({
+          ok: false,
+          failure: { kind: 'unavailable', message: 'Refused.' }
+        })
+      }
+      expect(lastfm.connection().connected).toBe(true)
+    })
+
     it('disconnects the account when the session is refused', async () => {
       const lastfm = await signedIn(() => ({
         ok: false,

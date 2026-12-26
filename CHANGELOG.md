@@ -40,6 +40,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **CD ripping**: Quitting Oscine during a rip no longer counts as canceling it. The rest of the disc is offered for resuming next time, as it already was after a crash.
 - **CD ripping**: An encoder that can't be started is reported on the track instead of raising an unhandled error.
 - **Scrobbling**: Un-hearting a song while its heart is still waiting to be sent no longer reaches Last.fm first and leaves the song loved there.
+- **Scrobbling**: Loved-track updates waiting to be sent are no longer deleted when Last.fm refuses the API key, signature or sign-in, or a proxy blocks the request. They are kept and sent once that is fixed.
 
 ## [1.2.2] - 2026-12-21
 

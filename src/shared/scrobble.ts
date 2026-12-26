@@ -354,9 +354,15 @@ export interface ScrobbleTarget {
    */
   submit(batch: readonly ScrobbleSubmission[]): Promise<NetResult<ScrobbleSubmissionResult[]>>
 
-  /** Record a love. Only called when `capabilities.supportsLove`. */
+  /**
+   * Record a love. Only called when `capabilities.supportsLove`.
+   *
+   * `rejected` means the service will never take *this* love, and the caller
+   * deletes it. A refusal that is about the account, the application or the way
+   * to the service is not that, and must come back as another kind.
+   */
   love(payload: LovePayload): Promise<NetResult<void>>
 
-  /** Withdraw a love. Only called when `capabilities.supportsLove`. */
+  /** Withdraw a love. The same terms as `love`. */
   unlove(payload: LovePayload): Promise<NetResult<void>>
 }
