@@ -10,7 +10,7 @@ import type {
 } from '@shared/tags'
 import type { LibraryChangeIds } from '@shared/libraryChanges'
 import { tags } from '@renderer/ipc'
-import { refreshTrackTagCache } from '@renderer/stores/libraryChangePlan'
+import { inTagBatches, refreshTrackTagCache } from '@renderer/stores/libraryChangePlan'
 
 /**
  * User tags in the renderer — **W15**.
@@ -154,26 +154,37 @@ export const useTagsStore = defineStore('tags', () => {
    * decoration with the power to break it. A failed add costs the edit and
    * nothing else, and answers `null` — the same answer main gives for a label
    * that normalised away, which the validate layer already refuses.
+   *
+   * Any number of tracks: a set past main's limit goes over in several calls. Main
+   * refuses a longer one outright, which from here looked like nothing happening.
    */
   async function add(trackIds: readonly number[], label: string): Promise<Tag | null> {
-    try {
-      const tag = await tags.add(trackIds, label)
-      if (tag) applyAdded(trackIds, tag)
-      return tag
-    } catch {
-      return null
-    }
+    return (
+      (await inTagBatches(trackIds, async (batch) => {
+        const tag = await tags.add(batch, label)
+        if (tag) applyAdded(batch, tag)
+        return tag
+      })) ?? null
+    )
   }
 
-  /** Removes one tag from a batch and reflects the removal. Never rejects. */
-  async function remove(trackIds: readonly number[], tagId: number): Promise<RemoveTagResult> {
-    try {
-      const result = await tags.remove(trackIds, tagId)
-      applyRemoved(trackIds, tagId)
+  /**
+   * Removes one tag from a batch and reflects the removal. Never rejects: `null`
+   * says that not all of it went through.
+   */
+  async function remove(
+    trackIds: readonly number[],
+    tagId: number
+  ): Promise<RemoveTagResult | null> {
+    if (trackIds.length === 0) return { removed: 0, pruned: false }
+    let removed = 0
+    const last = await inTagBatches(trackIds, async (batch) => {
+      const result = await tags.remove(batch, tagId)
+      applyRemoved(batch, tagId)
+      removed += result.removed
       return result
-    } catch {
-      return { removed: 0, pruned: false }
-    }
+    })
+    return last ? { removed, pruned: last.pruned } : null
   }
 
   /**

@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from 'vitest'
 import {
   EMPTY_REFETCH_PLAN,
+  inTagBatches,
   isEmptyRefetchPlan,
   namesId,
   planLibraryRefetch,
   refreshTrackTagCache
 } from '../../../src/renderer/stores/libraryChangePlan'
-import type { TrackTagsRow, TrackTagView } from '@shared/tags'
+import { MAX_TAG_TRACK_IDS, type TrackTagsRow, type TrackTagView } from '@shared/tags'
 
 /**
  * The renderer half of `library.changed` — **D36.9**. Pure, so the decisions
@@ -105,5 +106,31 @@ describe('refreshTrackTagCache', () => {
     expect(await refreshTrackTagCache(cache, [1], fetch)).toEqual([])
     // Same object: no reactive write happened.
     expect(cache.get(1)).toBe(before)
+  })
+})
+
+describe('inTagBatches', () => {
+  const ids = Array.from({ length: MAX_TAG_TRACK_IDS + 1 }, (_, i) => i + 1)
+
+  it('covers a set main would refuse in one call', async () => {
+    const sent: number[] = []
+    const answer = await inTagBatches(ids, async (batch) => {
+      expect(batch.length).toBeLessThanOrEqual(MAX_TAG_TRACK_IDS)
+      sent.push(...batch)
+      return batch.length
+    })
+    expect(sent).toEqual(ids)
+    expect(answer).toBe(1)
+  })
+
+  it('answers null when any of it failed, and goes no further', async () => {
+    let calls = 0
+    const failing = async (): Promise<number | null> => {
+      calls += 1
+      throw new Error('refused')
+    }
+    expect(await inTagBatches(ids, failing)).toBeNull()
+    expect(await inTagBatches(ids, async () => null)).toBeNull()
+    expect(calls).toBe(1)
   })
 })

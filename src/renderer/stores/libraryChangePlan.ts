@@ -123,3 +123,24 @@ export async function refreshTrackTagCache(
   }
   return changed
 }
+
+/**
+ * Runs one tag write over a set of tracks of any size, a batch main accepts at a
+ * time. Stops at the first batch that fails or answers `null`, and answers `null`
+ * itself: the operator asked for all of them. Otherwise the last batch's answer.
+ */
+export async function inTagBatches<T>(
+  trackIds: readonly number[],
+  write: (batch: readonly number[]) => Promise<T | null>
+): Promise<T | null> {
+  let answer: T | null = null
+  try {
+    for (let start = 0; start < trackIds.length; start += MAX_TAG_TRACK_IDS) {
+      answer = await write(trackIds.slice(start, start + MAX_TAG_TRACK_IDS))
+      if (answer === null) return null
+    }
+  } catch {
+    return null
+  }
+  return answer
+}

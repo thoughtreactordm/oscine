@@ -3,7 +3,6 @@ import { computed, nextTick, ref, watch } from 'vue'
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { MAX_TRACK_ID_PAGE } from '@shared/library'
 import type { TrackFacets } from '@shared/library'
-import { MAX_TAG_TRACK_IDS } from '@shared/tags'
 import type { ArtistTagsView, TagCoverage } from '@shared/tags'
 import { collectPagedIds } from '@renderer/panels/pagedIds'
 import { library } from '@renderer/ipc'
@@ -30,14 +29,13 @@ import { useTunedeckStore } from '@renderer/stores/tunedeck'
  * album/artist batch from, so this readout and the "everything by this artist"
  * apply name one set. D14's third rule; see `useTagsStore.forArtist`.
  *
- * ## Writes reach the whole artist, and are chunked to the batch cap
+ * ## Writes reach the whole artist
  *
  * Apply and remove here act on the artist's entire track set, resolved to the end
  * with `collectPagedIds` — a single page would silently stop at ten thousand and
  * call a prolific artist done, the quiet-wrong-selection this id layer exists to
- * refuse. That set can exceed `MAX_TAG_TRACK_IDS`, so a write is split into
- * cap-sized batches: the first coins or reuses the vocabulary row, the rest ride
- * it. Every edit re-reads coverage off the store's `changed` pulse, so a chip's
+ * refuse. That set can be longer than main takes in one call; the tags store
+ * splits it. Every edit re-reads coverage off the store's `changed` pulse, so a chip's
  * count moves the instant its write lands.
  */
 
@@ -136,24 +134,13 @@ async function resolveArtistTrackIds(id: number): Promise<number[]> {
   )
 }
 
-/** Split an id set into cap-sized batches so no single write exceeds `MAX_TAG_TRACK_IDS`. */
-function inBatches(ids: readonly number[]): number[][] {
-  const batches: number[][] = []
-  for (let i = 0; i < ids.length; i += MAX_TAG_TRACK_IDS) {
-    batches.push(ids.slice(i, i + MAX_TAG_TRACK_IDS))
-  }
-  return batches
-}
-
 async function applyToAll(label: string): Promise<void> {
   const id = artistId.value
   if (id === null || busy.value) return
   busy.value = true
   try {
     const ids = await resolveArtistTrackIds(id)
-    for (const batch of inBatches(ids)) {
-      if (batch.length > 0) await tags.add(batch, label)
-    }
+    if (ids.length > 0) await tags.add(ids, label)
   } finally {
     busy.value = false
   }
@@ -165,9 +152,7 @@ async function removeFromAll(tagId: number): Promise<void> {
   busy.value = true
   try {
     const ids = await resolveArtistTrackIds(id)
-    for (const batch of inBatches(ids)) {
-      if (batch.length > 0) await tags.remove(batch, tagId)
-    }
+    if (ids.length > 0) await tags.remove(ids, tagId)
   } finally {
     busy.value = false
   }
