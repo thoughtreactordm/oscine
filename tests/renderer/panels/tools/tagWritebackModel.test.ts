@@ -488,6 +488,23 @@ describe('ReplayGain review (W25-6)', () => {
   })
 })
 
+describe('fieldText on a field that holds more than the app reads', () => {
+  it('shows all of what the file holds and all of what replaces it', () => {
+    const row = pending(1, {
+      artist: {
+        current: 'One',
+        proposed: 'Uno',
+        changed: true,
+        currentFull: 'One; Two',
+        proposedNames: ['Uno', 'Two']
+      },
+      year: { current: 2001, proposed: 2003, changed: true, currentFull: '2001-05-14' }
+    })
+    expect(fieldText(row, 'artist')).toEqual({ current: 'One; Two', proposed: 'Uno; Two' })
+    expect(fieldText(row, 'year')).toEqual({ current: '2001-05-14', proposed: '2003' })
+  })
+})
+
 describe('notRestoredFiles', () => {
   it('names each hidden original a flush could not put back', () => {
     expect(

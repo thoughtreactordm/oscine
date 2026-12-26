@@ -36,6 +36,7 @@ import { exists, hiddenSibling } from './siblings'
 import {
   applyWritableTags,
   resolveCodecWriter,
+  writtenNames,
   type ArtworkWriteIntent,
   type WritableTags,
   type WritebackCodec
@@ -271,12 +272,18 @@ function normText(value: string | null): string | null {
 function verify(after: TrackTags, desired: WritableTags): string | null {
   const text = (value: string | null | undefined): string | null | undefined =>
     value === undefined ? undefined : normText(value)
+  const first = (value: WritableTags['artist']): string | null | undefined =>
+    value === undefined ? undefined : (writtenNames(value)[0] ?? null)
+  const several = (value: WritableTags['artist']): string | undefined =>
+    Array.isArray(value) && value.length > 1 ? value.join('; ') : undefined
   const checks: ReadonlyArray<
     [string, string | number | null, string | number | null | undefined]
   > = [
     ['title', after.title, text(desired.title)],
-    ['artist', after.artist, text(desired.artist)],
-    ['album artist', after.albumArtist, text(desired.albumArtist)],
+    ['artist', after.artist, first(desired.artist)],
+    ['artists', after.artists?.shown ?? null, several(desired.artist)],
+    ['album artist', after.albumArtist, first(desired.albumArtist)],
+    ['album artists', after.albumArtists?.shown ?? null, several(desired.albumArtist)],
     ['album', after.album, text(desired.album)],
     ['year', after.year, desired.year],
     ['track', after.trackNo, desired.trackNo],

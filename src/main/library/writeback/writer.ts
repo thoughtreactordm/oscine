@@ -1,8 +1,12 @@
 import { extname } from 'node:path'
 import {
   ByteVector,
+  Mpeg4AppleDataBoxFlagType,
+  Mpeg4AppleTag,
+  Mpeg4BoxType,
   Picture,
   PictureType,
+  StringType,
   TagTypes,
   type File as TagFile,
   type IPicture
@@ -13,6 +17,7 @@ import type {
   FieldDiff,
   GenreValue,
   GroupedWritebackField,
+  NameDiff,
   PendingWrite,
   WritebackCodec,
   WritebackField
@@ -123,12 +128,13 @@ export const ARTWORK_UNCHANGED: ArtworkWriteIntent = { kind: 'unchanged' }
  */
 export interface WritableTags {
   readonly title?: string | null
-  readonly artist?: string | null
+  /** One name, or every name the field is to hold, in order. */
+  readonly artist?: string | readonly string[] | null
   readonly album?: string | null
   readonly trackNo?: number | null
   readonly discNo?: number | null
   readonly year?: number | null
-  readonly albumArtist?: string | null
+  readonly albumArtist?: string | readonly string[] | null
   /** The genre frame, written as one delimited string. Empty clears. */
   readonly genres?: readonly GenreValue[]
   /** Front-cover intent, resolved from the override store at apply time. */
@@ -156,6 +162,30 @@ export function writtenGenreValue(genres: readonly GenreValue[]): string[] {
 }
 
 /**
+ * The names a field is to hold. A blank one (`''`, "no artist") clears the frame
+ * rather than writing an empty value a tagger would still show as present.
+ */
+export function writtenNames(names: string | readonly string[] | null): string[] {
+  const list = typeof names === 'string' ? [names.trim()] : [...(names ?? [])]
+  return list.filter((name) => name !== '')
+}
+
+/**
+ * Writes several names as several values in an mp4. taglib's own setter joins them
+ * into one string, which would read back as a single long name.
+ */
+function separateMp4Names(file: TagFile, box: ByteVector, names: readonly string[]): void {
+  if (names.length < 2) return
+  const tag = file.getTag(TagTypes.Apple, false)
+  if (!(tag instanceof Mpeg4AppleTag)) return
+  tag.setQuickTimeData(
+    box,
+    names.map((name) => ByteVector.fromString(name, StringType.UTF8)),
+    Mpeg4AppleDataBoxFlagType.ContainsText
+  )
+}
+
+/**
  * Sets the fields present on `desired` and, when asked, the front-cover picture.
  *
  * Only what `desired` carries is assigned; an omitted field is left as the file
@@ -174,13 +204,14 @@ export function applyWritableTags(file: TagFile, desired: WritableTags): void {
   const tag = file.tag
   if (desired.title !== undefined) tag.title = desired.title ?? ''
   if (desired.artist !== undefined) {
-    tag.performers = desired.artist === null ? [] : [desired.artist]
+    const names = writtenNames(desired.artist)
+    tag.performers = names
+    separateMp4Names(file, Mpeg4BoxType.ART, names)
   }
   if (desired.albumArtist !== undefined) {
-    // A blank correction (`''`, "no album artist") clears the frame rather than
-    // writing an empty value a tagger would still show as present.
-    const name = desired.albumArtist?.trim() ?? ''
-    tag.albumArtists = name === '' ? [] : [name]
+    const names = writtenNames(desired.albumArtist)
+    tag.albumArtists = names
+    separateMp4Names(file, Mpeg4BoxType.AART, names)
   }
   if (desired.album !== undefined) tag.album = desired.album ?? ''
   if (desired.genres !== undefined) tag.genres = writtenGenreValue(desired.genres)
@@ -282,6 +313,10 @@ export function writableTagsFromPending(pending: PendingWrite): WritableTags {
   return changedTags(pending, () => true)
 }
 
+function proposedNames(diff: NameDiff): string | readonly string[] | null {
+  return diff.proposedNames ?? diff.proposed
+}
+
 /**
  * Every field that `include` admits and whose value actually changes the file,
  * at its `proposed` value. The rest are omitted, so the writer never assigns them.
@@ -294,8 +329,8 @@ function changedTags(
     pending[field].changed && include(field)
   return {
     ...(writes('title') ? { title: pending.title.proposed } : {}),
-    ...(writes('artist') ? { artist: pending.artist.proposed } : {}),
-    ...(writes('albumArtist') ? { albumArtist: pending.albumArtist.proposed } : {}),
+    ...(writes('artist') ? { artist: proposedNames(pending.artist) } : {}),
+    ...(writes('albumArtist') ? { albumArtist: proposedNames(pending.albumArtist) } : {}),
     ...(writes('album') ? { album: pending.album.proposed } : {}),
     ...(writes('trackNo') ? { trackNo: pending.trackNo.proposed } : {}),
     ...(writes('discNo') ? { discNo: pending.discNo.proposed } : {}),

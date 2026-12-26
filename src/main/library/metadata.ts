@@ -45,6 +45,14 @@ export interface TrackTags {
    * replaces the whole genre frame and so has to know what else is in it.
    */
   genres?: readonly string[]
+  /**
+   * Every artist and album artist, and the full release date, present only when
+   * the file holds more than {@link artist}, {@link albumArtist} and {@link year}
+   * say. For the same reader as {@link genres}, and for the same reason.
+   */
+  artists?: HeldNames
+  albumArtists?: HeldNames
+  date?: string
   /** `null` when the file carries no `REPLAYGAIN_*` (or, on Opus, `R128_*`) tags at all. */
   replayGain: ReplayGain | null
   /**
@@ -57,6 +65,18 @@ export interface TrackTags {
    * in the resolver) is what decides whether the text is timed.
    */
   lyrics: string | null
+}
+
+/** A name field that holds more than its first name. */
+export interface HeldNames {
+  /** The whole field as one line, the way it is stored where it is one string. */
+  readonly shown: string
+  /**
+   * The names as separate values, where the format keeps them apart. Absent on
+   * ID3v2.3, which joins names with a slash: `AC/DC` reads as two of them, so
+   * nothing may be rebuilt out of the parts.
+   */
+  readonly values?: readonly string[]
 }
 
 /** Injection seam: the scanner takes one of these rather than importing a parser. */
@@ -168,6 +188,43 @@ export function primaryGenre(genres: readonly string[] | undefined): string | nu
 function multipleGenres(genres: readonly string[] | undefined): readonly string[] | undefined {
   const named = (genres ?? []).map(text).filter((value) => value !== null)
   return named.length > 1 ? named : undefined
+}
+
+const ARTIST_FRAMES: ReadonlySet<string> = new Set(['ARTIST', 'TPE1', 'TP1', '©ART'])
+const ALBUM_ARTIST_FRAMES: ReadonlySet<string> = new Set(['ALBUMARTIST', 'TPE2', 'TP2', 'aART'])
+
+/** Tag formats that store several names as several values. */
+const SEPARATE_NAMES: ReadonlySet<string> = new Set(['vorbis', 'ID3v2.4', 'iTunes'])
+
+/**
+ * Everything a name field holds, or `undefined` when `first` is all of it.
+ *
+ * From the native frames rather than `common.artists`, which also takes in the
+ * `ARTISTS` field some taggers write beside `ARTIST`. That one is not the field a
+ * write replaces.
+ */
+function heldNames(
+  native: IAudioMetadata['native'],
+  frames: ReadonlySet<string>,
+  first: string | null
+): HeldNames | undefined {
+  for (const [type, tags] of Object.entries(native ?? {})) {
+    const values = tags
+      .filter((tag) => frames.has(tag.id))
+      .map((tag) => text(tag.value))
+      .filter((value) => value !== null)
+    if (values.length < 2 || values[0] !== first) continue
+    if (SEPARATE_NAMES.has(type)) return { shown: values.join('; '), values }
+    return { shown: values.join(type.startsWith('ID3') ? '/' : '; ') }
+  }
+  return undefined
+}
+
+/** The file's release date, when it says more than the year. */
+function fullDate(metadata: IAudioMetadata, year: number | null): string | undefined {
+  const date = text(metadata.common.date)
+  if (date === null || year === null) return undefined
+  return Number(/^(\d{4})\D+\d/.exec(date)?.[1]) === year ? date : undefined
 }
 
 /**
@@ -347,15 +404,21 @@ export function toTrackTags(metadata: IAudioMetadata): TrackTags {
   const duration = finite(format.duration)
   const codec = normaliseCodec(format.codec, format.container)
   const genres = multipleGenres(common.genre)
+  const artist = text(common.artist)
+  const albumArtist = text(common.albumartist)
+  const year = releaseYear(metadata)
+  const artists = heldNames(metadata.native, ARTIST_FRAMES, artist)
+  const albumArtists = heldNames(metadata.native, ALBUM_ARTIST_FRAMES, albumArtist)
+  const date = fullDate(metadata, year)
 
   return {
     title: text(common.title),
-    artist: text(common.artist),
+    artist,
     album: text(common.album),
-    albumArtist: text(common.albumartist),
+    albumArtist,
     trackNo: positiveInt(common.track?.no),
     discNo: positiveInt(common.disk?.no),
-    year: releaseYear(metadata),
+    year,
     durationMs: duration === null ? null : Math.round(duration * 1000),
     codec,
     sampleRate: positiveInt(format.sampleRate),
@@ -363,6 +426,9 @@ export function toTrackTags(metadata: IAudioMetadata): TrackTags {
     bitDepth: positiveInt(format.bitsPerSample),
     genre: primaryGenre(common.genre),
     ...(genres === undefined ? {} : { genres }),
+    ...(artists === undefined ? {} : { artists }),
+    ...(albumArtists === undefined ? {} : { albumArtists }),
+    ...(date === undefined ? {} : { date }),
     replayGain: toReplayGain(metadata, codec),
     lyrics: extractLyrics(metadata)
   }

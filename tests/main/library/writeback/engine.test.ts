@@ -45,6 +45,7 @@ import {
   Picture,
   PictureType,
   StringType,
+  TagTypes,
   XiphComment
 } from 'node-taglib-sharp'
 import type { WritebackField } from '@shared/tagWriteback'
@@ -656,6 +657,44 @@ roundTrip('writeTags — five-codec round-trip on the corpus (needs ffmpeg)', ()
         expect((await readTrackTags(track.path)).title, track.id).toBe('New Title')
         expect(await held(track.path), track.id).toEqual(HELD)
       }
+    }, 120_000)
+
+    it('corrects the first artist and keeps the others', async () => {
+      for (const track of manifest.tracks) {
+        seed(track.path)
+
+        const outcome = await flush(track.path, ['artist', 'albumArtist'], {
+          override: { artist_name: 'Corrected', album_artist_name: 'Corrected Too' }
+        })
+
+        expect(outcome, track.id).toMatchObject({ ok: true })
+        expect(await held(track.path), track.id).toEqual({
+          ...HELD,
+          artists: ['Corrected', ...HELD.artists.slice(1)],
+          albumArtists: ['Corrected Too', ...HELD.albumArtists.slice(1)]
+        })
+      }
+    }, 120_000)
+
+    it('replaces the whole field on ID3v2.3, where a slash may be part of the name', async () => {
+      const track = manifest.tracks.find((entry) => entry.id === 'mp3')!
+      const file = TagFile.createFromPath(track.path)
+      try {
+        const tag = file.getTag(TagTypes.Id3v2, true) as Id3v2Tag
+        tag.version = 3
+        tag.performers = ['AC/DC']
+        file.save()
+      } finally {
+        file.dispose()
+      }
+      expect((await readTrackTags(track.path)).artists).toEqual({ shown: 'AC/DC' })
+
+      const outcome = await flush(track.path, ['artist'], { override: { artist_name: 'ACDC' } })
+
+      expect(outcome).toMatchObject({ ok: true })
+      const after = await readTrackTags(track.path)
+      expect(after.artist).toBe('ACDC')
+      expect(after.artists).toBeUndefined()
     }, 120_000)
 
     it('adds a tag to the genres the file already has', async () => {

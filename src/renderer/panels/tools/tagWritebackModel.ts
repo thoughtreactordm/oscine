@@ -432,13 +432,15 @@ export function fieldText(
       }
     case 'artist':
       return {
-        current: formatScalar(pending.artist.current),
-        proposed: formatScalar(pending.artist.proposed)
+        current: formatScalar(pending.artist.currentFull ?? pending.artist.current),
+        proposed: pending.artist.proposedNames?.join('; ') ?? formatScalar(pending.artist.proposed)
       }
     case 'albumArtist':
       return {
-        current: formatScalar(pending.albumArtist.current),
-        proposed: formatScalar(pending.albumArtist.proposed)
+        current: formatScalar(pending.albumArtist.currentFull ?? pending.albumArtist.current),
+        proposed:
+          pending.albumArtist.proposedNames?.join('; ') ??
+          formatScalar(pending.albumArtist.proposed)
       }
     case 'album':
       return {
@@ -457,7 +459,7 @@ export function fieldText(
       }
     case 'year':
       return {
-        current: formatScalar(pending.year.current),
+        current: formatScalar(pending.year.currentFull ?? pending.year.current),
         proposed: formatScalar(pending.year.proposed)
       }
     case 'genres':

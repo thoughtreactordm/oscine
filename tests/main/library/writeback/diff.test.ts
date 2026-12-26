@@ -310,6 +310,55 @@ describe('computePendingWrite — genre merge', () => {
   })
 })
 
+describe('computePendingWrite — fields that hold more than the app reads', () => {
+  const file = fileTags({
+    artist: 'One',
+    artists: { shown: 'One; Two', values: ['One', 'Two'] },
+    year: 2001,
+    date: '2001-05-14'
+  })
+  const diff = (over: Partial<TrackOverrideRow>, held = file) =>
+    computePendingWrite({ trackId: 1, file: held, override: override(over), userTags: [] })
+
+  it('shows every artist, and writes the corrected one with the others', () => {
+    expect(diff({ artist_name: 'Uno' }).artist).toEqual({
+      current: 'One',
+      proposed: 'Uno',
+      changed: true,
+      currentFull: 'One; Two',
+      proposedNames: ['Uno', 'Two']
+    })
+    // Named twice is named once, and an empty field has no names in it.
+    expect(diff({ artist_name: 'Two' }).artist.proposedNames).toBeUndefined()
+    expect(diff({ artist_name: '' }).artist).toEqual({
+      current: 'One',
+      proposed: '',
+      changed: true,
+      currentFull: 'One; Two'
+    })
+  })
+
+  it('shows but does not rebuild names the format joins into one string', () => {
+    const joined = fileTags({ artist: 'AC', artists: { shown: 'AC/DC' } })
+    expect(diff({ artist_name: 'ACDC' }, joined).artist).toEqual({
+      current: 'AC',
+      proposed: 'ACDC',
+      changed: true,
+      currentFull: 'AC/DC'
+    })
+  })
+
+  it('leaves a full date alone when its year is right, and shows it when it is not', () => {
+    expect(diff({ year: 2001 }).year).toEqual({ current: 2001, proposed: 2001, changed: false })
+    expect(diff({ year: 2003 }).year).toEqual({
+      current: 2001,
+      proposed: 2003,
+      changed: true,
+      currentFull: '2001-05-14'
+    })
+  })
+})
+
 describe('computePendingWrite — artwork', () => {
   const FILE = { present: true, hash: 'file'.padEnd(64, '0'), mime: 'image/jpeg' } as const
   const CHOSEN = { imageHash: 'new'.padEnd(64, '0'), mime: 'image/png' }

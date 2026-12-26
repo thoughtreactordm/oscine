@@ -211,8 +211,8 @@ const tagOverrideTarget = (trackId: number, field: TagFieldKey): JournalTarget =
 })
 
 /** A diff's two sides, in the agent's terms. */
-function sides<T>(diff: FieldDiff<T>): { current: T | null; staged: T | null } {
-  return { current: diff.current, staged: diff.proposed }
+function sides<T>(diff: FieldDiff<T>): { current: T | string | null; staged: T | null } {
+  return { current: diff.currentFull ?? diff.current, staged: diff.proposed }
 }
 
 const GROUPED_SCALARS = [

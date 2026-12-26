@@ -12,10 +12,11 @@ import type {
   FieldDiff,
   GenreDiff,
   GenreValue,
+  NameDiff,
   PendingWrite,
   TagFieldDiffs
 } from '@shared/tagWriteback'
-import type { TrackTags } from '../metadata'
+import type { HeldNames, TrackTags } from '../metadata'
 import type { TagOverrideMap } from '../overrides/tagOverrides'
 import { canonicalTagValue, refusedTagField, type TagFieldValues } from './genericFields'
 
@@ -40,6 +41,8 @@ import { canonicalTagValue, refusedTagField, type TagFieldValues } from './gener
  *
  * Scalar fields (title, artist, album, track, disc, year) stop at step 1: an
  * override wins, otherwise the file's own value stands and the field is unchanged.
+ * An artist or album artist override wins over the first name only; the others a
+ * file keeps apart from it stay.
  * Only genre reaches all three steps, because only genre is a set the layers
  * combine into rather than a single value one layer claims.
  *
@@ -148,6 +151,37 @@ function scalarDiff<T extends string | number>(
 ): FieldDiff<T> {
   const proposed = override ?? current
   return { current, proposed, changed: proposed !== current }
+}
+
+/**
+ * A name field: a scalar that the file may hold more of than the app reads.
+ *
+ * Correcting the first name keeps the others, because the operator was only ever
+ * shown the first. Clearing the field clears them all.
+ */
+function nameDiff(
+  current: string | null,
+  override: string | null,
+  held: HeldNames | undefined
+): NameDiff {
+  const diff = scalarDiff(current, override)
+  if (!diff.changed || held === undefined) return diff
+  const name = diff.proposed?.trim() ?? ''
+  const rest = (held.values ?? []).slice(1).filter((value) => value !== name)
+  return {
+    ...diff,
+    currentFull: held.shown,
+    ...(name === '' || rest.length === 0 ? {} : { proposedNames: [name, ...rest] })
+  }
+}
+
+/** The year: a full date in the file is replaced whole, so the review shows it whole. */
+function yearDiff(
+  file: Pick<TrackTags, 'year' | 'date'>,
+  override: number | null
+): FieldDiff<number> {
+  const diff = scalarDiff(file.year, override)
+  return diff.changed && file.date !== undefined ? { ...diff, currentFull: file.date } : diff
 }
 
 /** Split a genre string into the `{ key, label }` frame the diff carries. */
@@ -268,12 +302,12 @@ export function computePendingWrite(input: PendingWriteInput): PendingWrite {
   const { file, override } = input
 
   const title = scalarDiff(file.title, override.title)
-  const artist = scalarDiff(file.artist, override.artist_name)
-  const albumArtist = scalarDiff(file.albumArtist, override.album_artist_name)
+  const artist = nameDiff(file.artist, override.artist_name, file.artists)
+  const albumArtist = nameDiff(file.albumArtist, override.album_artist_name, file.albumArtists)
   const album = scalarDiff(file.album, override.album_title)
   const trackNo = scalarDiff(file.trackNo, override.track_no)
   const discNo = scalarDiff(file.discNo, override.disc_no)
-  const year = scalarDiff(file.year, override.year)
+  const year = yearDiff(file, override.year)
   const genres = genreDiff(input)
   const artwork = artworkDiff(input.fileArtwork ?? ABSENT_ARTWORK, input.artworkOverride)
   const fields = tagFieldDiffs(input)

@@ -51,6 +51,24 @@ export interface FieldDiff<T> {
   readonly proposed: T | null
   /** Whether `proposed` differs from `current`. Precomputed by the merge. */
   readonly changed: boolean
+  /**
+   * Everything the file holds in this field, set on a changed field when `current`
+   * is only part of it: every artist of a track that has several, a full release
+   * date behind a year. The review shows this one, so that nothing is replaced
+   * without having been on screen.
+   */
+  readonly currentFull?: string
+}
+
+/**
+ * An artist's or album artist's before/after.
+ *
+ * The library knows one name per field, so a correction corrects the first.
+ * `proposedNames` is set when the file keeps others apart from it, and is what the
+ * write puts there: the corrected name, then the ones that were not corrected.
+ */
+export interface NameDiff extends FieldDiff<string> {
+  readonly proposedNames?: readonly string[]
 }
 
 /**
@@ -129,8 +147,8 @@ export type TagFieldDiffs = Readonly<Partial<Record<TagFieldKey, FieldDiff<TagFi
 export interface PendingWrite {
   readonly trackId: number
   readonly title: FieldDiff<string>
-  readonly artist: FieldDiff<string>
-  readonly albumArtist: FieldDiff<string>
+  readonly artist: NameDiff
+  readonly albumArtist: NameDiff
   readonly album: FieldDiff<string>
   readonly trackNo: FieldDiff<number>
   readonly discNo: FieldDiff<number>
