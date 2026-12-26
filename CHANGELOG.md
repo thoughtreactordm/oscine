@@ -77,6 +77,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Tunedeck**: The Tags hints no longer say that Oscine never writes tags to your files. They now explain that your labels reach a file's genre when you approve that file in Tag write-back.
 - **Agent access**: Reverting an agent's changes no longer puts anything else you do at that moment at risk. A playlist made, a favorite or a finished listen could be lost if you quit, or if the revert failed, while it was still reading files. Quitting now waits for the change being reverted, and the rest can be reverted later.
 - **Metadata**: Pressing Escape in the editor with a value half typed in a list field, such as Composers, now asks before discarding it.
+- **Up next**: Removing or reordering a track in the Continuing list now sticks. Pressing Next used to bring removed tracks back and drop the ones a moved track had been placed above.
 
 ## [1.2.2] - 2026-12-21
 

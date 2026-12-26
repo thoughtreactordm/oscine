@@ -2462,6 +2462,114 @@ describe('createPlaybackController', () => {
       expect(h.controller.orderIndex.value).toBe(2)
     })
 
+    /** Drives Next until the transport stops moving, naming what was heard. */
+    async function hearRest(controller: Controller, steps: number): Promise<number[]> {
+      const heard: number[] = []
+      for (let step = 0; step < steps; step += 1) {
+        const before = controller.nowPlaying.value
+        await controller.next()
+        await settle()
+        if (controller.nowPlaying.value === before) break
+        heard.push(controller.nowPlaying.value?.id ?? -1)
+      }
+      return heard
+    }
+
+    it('keeps a row removed from the tier removed through the presses that follow', async () => {
+      const h = harness({ total: 10 })
+      await h.controller.playFromList({ sort: 'artist', direction: 'asc', index: 0 })
+      await settle()
+      const second = h.controller.queuedSessionEntries.value[1]
+      h.controller.removeQueued(second?.id ?? '')
+
+      await h.controller.next()
+      await settle()
+      expect(sessionIds(h.controller)).toEqual([3, 4, 5, 6, 7, 8, 9])
+      expect(await hearRest(h.controller, 12)).toEqual([3, 4, 5, 6, 7, 8, 9])
+    })
+
+    it('plays a row moved to the head and then the rows it was moved above', async () => {
+      const h = harness({ total: 10 })
+      await h.controller.playFromList({ sort: 'artist', direction: 'asc', index: 0 })
+      await settle()
+      const seventh = h.controller.queuedSessionEntries.value[6]
+      expect(seventh?.trackId).toBe(7)
+      h.controller.moveQueued(seventh?.id ?? '', 0)
+
+      await h.controller.next()
+      await settle()
+      expect(h.controller.nowPlaying.value?.id).toBe(7)
+      expect(sessionIds(h.controller)).toEqual([1, 2, 3, 4, 5, 6, 8, 9])
+      expect(await hearRest(h.controller, 12)).toEqual([1, 2, 3, 4, 5, 6, 8, 9])
+    })
+
+    it('does not bring back the last rows once an edited tier has drained', async () => {
+      // The order arm takes over from an empty tier, and it has to start after
+      // everything the tier stood for: a moved last row was already heard, and a
+      // removed one was removed.
+      const moved = harness({ total: 5 })
+      await moved.controller.playFromList({ sort: 'artist', direction: 'asc', index: 0 })
+      await settle()
+      moved.controller.moveQueued(moved.controller.queuedSessionEntries.value[3]?.id ?? '', 0)
+      expect(await hearRest(moved.controller, 8)).toEqual([4, 1, 2, 3])
+
+      const removed = harness({ total: 5 })
+      await removed.controller.playFromList({ sort: 'artist', direction: 'asc', index: 0 })
+      await settle()
+      removed.controller.removeQueued(removed.controller.queuedSessionEntries.value[3]?.id ?? '')
+      expect(await hearRest(removed.controller, 8)).toEqual([1, 2, 3])
+      // And pressing Next again at the end does not find the removed row there.
+      expect(await hearRest(removed.controller, 8)).toEqual([])
+    })
+
+    it('still resumes after the cap, and still wraps, once an edited tier has drained', async () => {
+      const capped = harness({ total: 6, sessionCap: 3 })
+      await capped.controller.playFromList({ sort: 'artist', direction: 'asc', index: 0 })
+      await settle()
+      capped.controller.moveQueued(capped.controller.queuedSessionEntries.value[2]?.id ?? '', 0)
+      expect(await hearRest(capped.controller, 8)).toEqual([3, 1, 2, 4, 5])
+
+      const looped = harness({ total: 4 })
+      looped.controller.setRepeatMode('all')
+      await looped.controller.playFromList({ sort: 'artist', direction: 'asc', index: 0 })
+      await settle()
+      looped.controller.moveQueued(looped.controller.queuedSessionEntries.value[2]?.id ?? '', 0)
+      expect(await hearRest(looped.controller, 6)).toEqual([3, 1, 2, 0, 1, 2])
+    })
+
+    it('keeps an edited tier when Previous backs out of a detour', async () => {
+      const h = harness({ total: 6 })
+      await h.controller.playFromList({ sort: 'artist', direction: 'asc', index: 0 })
+      await settle()
+      h.controller.removeQueued(h.controller.queuedSessionEntries.value[0]?.id ?? '')
+      await h.controller.replay(track(90))
+
+      await h.controller.previous()
+      await settle()
+
+      // The anchor never moved, so there is nothing for a refill to correct.
+      expect(h.controller.nowPlaying.value?.id).toBe(0)
+      expect(sessionIds(h.controller)).toEqual([2, 3, 4, 5])
+    })
+
+    it('does not queue a row again when Next is pressed before the fill lands', async () => {
+      const h = harness({ total: 6 })
+      let release: () => void = () => {}
+      const gate = new Promise<void>((resolve) => (release = resolve))
+      const read = h.fetchTrackIds.getMockImplementation()!
+      h.fetchTrackIds.mockImplementation(async (query) => {
+        await gate
+        return read(query)
+      })
+      await h.controller.playFromList({ sort: 'artist', direction: 'asc', index: 0 })
+      await h.controller.next()
+      expect(h.controller.nowPlaying.value?.id).toBe(1)
+
+      release()
+      await settle()
+      expect(sessionIds(h.controller)).toEqual([2, 3, 4, 5])
+    })
+
     it('stops filling at the end of a short scope', async () => {
       const h = harness({ total: 3 })
       await h.controller.playFromList({ sort: 'artist', direction: 'asc', index: 1 })

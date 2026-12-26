@@ -710,8 +710,19 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
     // decode-ahead on its way out, and a tier that is about to be replaced
     // would have it warm a row that is not going to play next. Refilled once
     // the move has landed, when the anchor it describes is settled.
-    const stale = sessionIsStale(at)
+    //
+    // Asked only of a move the tier had no part in. An advance that consumed one
+    // of its rows, or a step back out of a detour onto the row it interrupted,
+    // leaves the tier exactly as true as it was — and where the operator has
+    // removed or reordered rows its head is no longer the row after the anchor,
+    // so asking there would refill the tier and undo the edit.
+    const movedInOrder = queued === undefined && at.index !== previous?.index
+    const stale = movedInOrder && sessionIsStale(at)
     if (stale) queue.clearSession()
+    // Going back over the tier's rows — a wrap, or Previous — is said now rather
+    // than when the move lands, so that a second fast press is decided from the
+    // row this one chose. Going on past them waits: there may be no row there.
+    if (movedInOrder && at.index <= (queue.resumeAfter() ?? -1)) queue.orderResumed()
 
     try {
       const track = queued ? await scheduler.goToQueued(queued, at) : await scheduler.goTo(at.index)
@@ -849,7 +860,9 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
    * The tier is a function of an order and a position, and consuming its head
    * moves both together — take the entry at order row 3 and the new head is row
    * 4 against an anchor of 3, which is exactly what this asks for. So ordinary
-   * traversal, a user detour and a jump all pass without a refill.
+   * traversal, a user detour and a jump all pass without a refill. Rows the
+   * operator removed or reordered break that arithmetic without making the tier
+   * wrong, which is why `goToPosition` does not ask after consuming one.
    *
    * Previous is what does not: stepping back to row 1 leaves a tier whose head
    * is row 3, and the next advance would take that head and skip row 2
@@ -896,7 +909,12 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
       // A newer order was started while this was in flight; its session is not
       // this one's.
       if (order !== captured) return
-      queue.fillSession(rows)
+      // Next and Previous both work while this is in flight, so the rows are
+      // measured against where the transport is now. Installed as asked for,
+      // they would queue what has just been played.
+      const now = position.value?.index ?? anchor
+      if (now < anchor) return fillSession(now)
+      queue.fillSession(rows.filter((row) => row.orderIndex > now))
     } catch {
       // A scope that could not be read costs the operator a visible queue and
       // nothing else — traversal still resolves each position on its own. Left
@@ -1222,6 +1240,7 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
     const successor = chooseSuccessor({
       from,
       head: queue.head(),
+      resumeAfter: queue.resumeAfter(),
       total: orderTotal.value,
       repeat: repeatMode.value,
       reason: 'explicit'

@@ -174,6 +174,11 @@ export interface ChooseSuccessorInput {
   from: SlotPosition
   /** The queue head, or `null` when the queue is empty. Peeked, never shifted. */
   head: QueueEntry | null
+  /**
+   * The last order row the drained session tier stood for, if it has not been
+   * passed yet. See `SuccessorQueue.resumeAfter`.
+   */
+  resumeAfter?: number | null
   /** The order's length, or `null` when unknown. See `successorNeedsTotal`. */
   total: number | null
   repeat: RepeatMode
@@ -222,8 +227,11 @@ export function chooseSuccessor(input: ChooseSuccessorInput): Successor | null {
 
   // §5 rule 1, second arm: the next entry after the current one in the playing
   // playlist. `from.index` is the anchor, so a drained queue resumes after the
-  // row the detour was taken from rather than after the detour.
-  const index = nextIndex(from.index, total, repeat, reason)
+  // row the detour was taken from rather than after the detour. An edited tier
+  // can drain on a row that is not its furthest, which is what `resumeAfter`
+  // corrects for.
+  const anchor = Math.max(from.index, input.resumeAfter ?? from.index)
+  const index = nextIndex(anchor, total, repeat, reason)
   return index === null ? null : { kind: 'order', position: orderPosition(index) }
 }
 
@@ -240,6 +248,17 @@ export interface SuccessorQueue {
    * arrives second finds the row gone and does nothing.
    */
   take(id: string): void
+  /**
+   * The furthest order row the session tier was filled with, or `null`.
+   *
+   * Only an edited tier needs it. Untouched, the tier drains on its last row and
+   * the anchor already says where to carry on. But a last row the operator moved
+   * up has been heard and one they removed was not wanted, and in both cases the
+   * anchor is left short of it — so the order would play it again.
+   */
+  resumeAfter(): number | null
+  /** The order has moved on past a drained tier, which no longer bounds it. */
+  orderResumed(): void
 }
 
 export interface UpNextQueue extends SuccessorQueue {
@@ -308,6 +327,8 @@ export function createUpNextQueue(deps: UpNextQueueDeps = {}): UpNextQueue {
   // Monotonic and queue-local. Ids are only ever compared within one queue, and
   // a counter is reproducible in a way a clock or a random source is not.
   let minted = 0
+  /** See `SuccessorQueue.resumeAfter`. */
+  let filledThrough: number | null = null
 
   function mint(track: Track, origin: QueueOrigin, orderIndex: number | null): QueueEntry {
     minted += 1
@@ -357,6 +378,12 @@ export function createUpNextQueue(deps: UpNextQueueDeps = {}): UpNextQueue {
     head: () => entries.value[0] ?? null,
     entry: (id) => entries.value.find((candidate) => candidate.id === id) ?? null,
 
+    resumeAfter: () => filledThrough,
+    orderResumed() {
+      if (userLength() < entries.value.length) return
+      filledThrough = null
+    },
+
     // The tail of the *user* tier, which is the point of the split: appending
     // to the true tail against a loaded session means "in four hours".
     enqueue: (tracks) => insert(tracks, userLength()),
@@ -364,6 +391,7 @@ export function createUpNextQueue(deps: UpNextQueueDeps = {}): UpNextQueue {
 
     fillSession(rows) {
       const kept = entries.value.slice(0, userLength())
+      filledThrough = rows.at(-1)?.orderIndex ?? null
       if (rows.length === 0 && kept.length === entries.value.length) return []
       const added = rows.map((row) => mint(row.track, 'session', row.orderIndex))
       entries.value = [...kept, ...added]
@@ -372,6 +400,7 @@ export function createUpNextQueue(deps: UpNextQueueDeps = {}): UpNextQueue {
     },
 
     clearSession() {
+      filledThrough = null
       const kept = entries.value.slice(0, userLength())
       if (kept.length === entries.value.length) return
       entries.value = kept
@@ -411,6 +440,7 @@ export function createUpNextQueue(deps: UpNextQueueDeps = {}): UpNextQueue {
     },
 
     clear() {
+      filledThrough = null
       if (entries.value.length === 0) return
       entries.value = []
       changed()

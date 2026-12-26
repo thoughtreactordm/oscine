@@ -579,6 +579,7 @@ export class PlaybackScheduler {
       return null
     }
 
+    this.#leaveRow(position)
     const prepared =
       this.#prefetched &&
       samePosition(this.#prefetched.position, position) &&
@@ -839,6 +840,7 @@ export class PlaybackScheduler {
 
     const generation = ++this.#generation
     this.#boundaryGeneration += 1
+    this.#leaveRow(next.position)
     this.#active = next
     this.#prefetched = null
     // §5 rule 1's shift. The boundary is the one moment the advance is certain,
@@ -937,7 +939,19 @@ export class PlaybackScheduler {
     const repeat = this.#repeatMode
     const head = this.#queue?.head() ?? null
     const total = successorNeedsTotal(head, repeat, reason) ? await this.#total() : null
-    return chooseSuccessor({ from, head, total, repeat, reason })
+    const resumeAfter = this.#queue?.resumeAfter() ?? null
+    return chooseSuccessor({ from, head, resumeAfter, total, repeat, reason })
+  }
+
+  /**
+   * Tells the queue when the order itself has moved on.
+   *
+   * Not for the same row again: repeat-one and backing out of a detour both
+   * leave the traversal exactly where it was.
+   */
+  #leaveRow(to: SlotPosition): void {
+    if (to.queueEntryId !== null || to.index === this.#active?.position?.index) return
+    this.#queue?.orderResumed()
   }
 
   /** The position being warmed, for comparison against a freshly decided one. */
