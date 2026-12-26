@@ -187,3 +187,59 @@ describe('covers', () => {
     expect(deps.markChanged).toHaveBeenCalledOnce()
   })
 })
+
+describe('numbers', () => {
+  it('stays open and says what is wrong, saving nothing', async () => {
+    const { editor, deps } = setup()
+    await editor.edit('A', async () => [1])
+    editor.values.title = 'Fixed too'
+    for (const [typed, complaint] of [
+      ['', 'cannot be left empty'],
+      ['12x', 'whole number from 1 to 9999'],
+      ['0', 'whole number from 1 to 9999'],
+      ['19999', 'whole number from 1 to 9999']
+    ]) {
+      editor.values.year = typed!
+      await editor.save()
+      expect(editor.errorMessage.value, typed).toContain(complaint)
+      expect(editor.open.value).toBe(true)
+    }
+    expect(deps.overrides.set).not.toHaveBeenCalled()
+
+    editor.values.year = ' 2001 '
+    await editor.save()
+    expect(deps.overrides.set).toHaveBeenCalledWith([1], { title: 'Fixed too', year: 2001 })
+    expect(editor.open.value).toBe(false)
+  })
+
+  it('leaves a number the batch disagrees on alone', async () => {
+    const { editor, deps } = setup()
+    deps.overrides.getEditState.mockResolvedValueOnce(
+      stateOf('T', { year: cell<number>(null, { mixed: true }) })
+    )
+    await editor.edit('A', async () => [1, 2])
+    editor.values.album = 'Same album'
+    await editor.save()
+    expect(deps.overrides.set).toHaveBeenCalledWith([1, 2], { album: 'Same album' })
+  })
+})
+
+describe('closing over unsaved edits', () => {
+  it('asks first, and only then', async () => {
+    const { editor } = setup()
+    await editor.edit('A', async () => [1])
+    editor.requestClose()
+    expect(editor.open.value).toBe(false)
+
+    await editor.edit('A', async () => [1])
+    editor.values.title = 'Half typed'
+    editor.requestClose()
+    expect(editor.open.value).toBe(true)
+    expect(editor.confirmingDiscard.value).toBe(true)
+    expect(editor.values.title).toBe('Half typed')
+
+    editor.close()
+    expect(editor.open.value).toBe(false)
+    expect(editor.confirmingDiscard.value).toBe(false)
+  })
+})

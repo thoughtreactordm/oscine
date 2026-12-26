@@ -141,7 +141,7 @@ const tooManyText = `Too many tracks to read at once — select at most ${MAX_TA
       body: 'sm:p-0',
       footer: 'justify-end border-t border-default'
     }"
-    @update:open="(value: boolean) => !value && store.close()"
+    @update:open="(value: boolean) => !value && store.requestClose()"
   >
     <template #body>
       <div class="relative isolate overflow-hidden">
@@ -456,6 +456,21 @@ const tooManyText = `Too many tracks to read at once — select at most ${MAX_TA
     </template>
   </UModal>
   <NetworkCoverPicker />
+
+  <!-- The playlist delete's shape: the safe answer first, and Escape means it. -->
+  <UModal
+    v-model:open="store.confirmingDiscard"
+    title="Discard your changes?"
+    description="The edits you made here have not been saved."
+    :ui="{ footer: 'justify-end' }"
+  >
+    <template #footer>
+      <UButton color="neutral" variant="ghost" @click="store.confirmingDiscard = false">
+        Keep editing
+      </UButton>
+      <UButton color="error" icon="i-tabler-trash" @click="store.close()">Discard</UButton>
+    </template>
+  </UModal>
 </template>
 
 <style scoped>

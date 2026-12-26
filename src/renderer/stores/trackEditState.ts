@@ -103,6 +103,13 @@ export interface TrackEditDeps {
   readonly markChanged: () => void
 }
 
+/** The grouped numbers, by the names the editor gives them and the bounds main has. */
+const NUMBER_FIELDS = {
+  trackNo: { label: 'Track number', max: 9999 },
+  discNo: { label: 'Disc number', max: 999 },
+  year: { label: 'Year', max: 9999 }
+} as const
+
 export function createTrackEditState(deps: TrackEditDeps) {
   const { overrides, tagOverrides, artwork, markChanged } = deps
   const open = ref(false)
@@ -110,6 +117,8 @@ export function createTrackEditState(deps: TrackEditDeps) {
   const trackIds = ref<readonly number[]>([])
   const loading = ref(false)
   const saving = ref(false)
+  /** The editor was asked to close over unsaved edits, and is asking back. */
+  const confirmingDiscard = ref(false)
   const errorMessage = ref<string | null>(null)
   const editState = ref<OverrideEditState | null>(null)
 
@@ -336,43 +345,48 @@ export function createTrackEditState(deps: TrackEditDeps) {
   }
 
   function changed(field: OverrideField): boolean {
+    if (field in NUMBER_FIELDS) return values[field].trim() !== initial[field].trim()
     return values[field] !== initial[field]
   }
 
-  function buildPatch(): OverridePatch {
-    const patch: {
-      title?: string
-      artist?: string
-      albumArtist?: string
-      album?: string
-      trackNo?: number
-      discNo?: number
-      year?: number
-      genre?: string
-    } = {}
+  /**
+   * The grouped half of a save: the patch, and what is wrong with it.
+   *
+   * A number the operator emptied or mistyped is an error, never left out: leaving
+   * it out closed the editor as if it had been saved. Emptying one cannot mean
+   * "no year", because the correction layer has no way to hold that for a number.
+   */
+  function buildGroupedSave(): { patch: OverridePatch; errors: string[] } {
+    const patch: { -readonly [K in keyof OverridePatch]: OverridePatch[K] } = {}
+    const errors: string[] = []
     for (const field of OVERRIDE_FIELDS) {
       if (reverting[field] || !changed(field)) continue
       const raw = values[field]
       if (field === 'trackNo' || field === 'discNo' || field === 'year') {
+        const { label, max } = NUMBER_FIELDS[field]
         const trimmed = raw.trim()
-        if (trimmed === '') continue // emptying a number reverts it — use the revert control
-        const parsed = Number.parseInt(trimmed, 10)
-        if (Number.isInteger(parsed) && parsed > 0) patch[field] = parsed
+        const parsed = /^\d+$/.test(trimmed) ? Number.parseInt(trimmed, 10) : Number.NaN
+        if (trimmed === '') {
+          const way = editState.value?.[field].overridden ? 'use “Revert to file”' : 'put it back'
+          errors.push(`${label} cannot be left empty. Enter a number, or ${way}.`)
+        } else if (!(parsed >= 1 && parsed <= max)) {
+          errors.push(`${label} must be a whole number from 1 to ${max}.`)
+        } else patch[field] = parsed
       } else {
         patch[field] = raw
       }
     }
-    return patch
+    return { patch, errors }
   }
 
-  const canSave = computed(
+  /** Something typed or marked here that only Save keeps. A cover is already set. */
+  const dirty = computed(
     () =>
       trackIds.value.length > 0 &&
-      (artworkDirty.value ||
-        tagDirty.value ||
-        OVERRIDE_FIELDS.some((field) => reverting[field]) ||
-        OVERRIDE_FIELDS.some((field) => changed(field)))
+      (tagDirty.value || OVERRIDE_FIELDS.some((field) => reverting[field] || changed(field)))
   )
+
+  const canSave = computed(() => dirty.value || (trackIds.value.length > 0 && artworkDirty.value))
 
   /**
    * Runs one immediate cover action on the selection the editor holds. The library
@@ -512,18 +526,19 @@ export function createTrackEditState(deps: TrackEditDeps) {
     try {
       // Plain arrays across IPC: `trackIds.value` is a reactive proxy, which
       // Electron's contextBridge cannot structured-clone ("object could not be
-      // cloned"). `buildPatch` already returns a plain object.
+      // cloned"). `buildGroupedSave` already returns a plain object.
       const ids = [...trackIds.value]
-      // The generic half is checked first, so a bad number saves nothing at all.
+      // Both halves are checked first, so a bad number saves nothing at all.
       const tagSave =
         tagFieldsStatus.value === 'ready'
           ? buildTagFieldSave(tagSections, tagValues, tagInitial, tagReverting)
           : { patch: {}, revert: [], errors: [] }
-      if (tagSave.errors.length > 0) {
-        errorMessage.value = tagSave.errors[0]
+      const { patch, errors } = buildGroupedSave()
+      errors.push(...tagSave.errors)
+      if (errors.length > 0) {
+        errorMessage.value = errors[0]!
         return
       }
-      const patch = buildPatch()
       const clearFields = OVERRIDE_FIELDS.filter((field) => reverting[field])
       if (Object.keys(patch).length > 0) await overrides.set(ids, patch)
       if (clearFields.length > 0) await overrides.clear(ids, clearFields)
@@ -543,8 +558,20 @@ export function createTrackEditState(deps: TrackEditDeps) {
     }
   }
 
+  /**
+   * Escape, a click outside, the corner's ✕: gestures that close a dialog without
+   * saying what becomes of what was typed in it. With edits standing they ask
+   * first. A save in flight has the edits already and closes the editor itself.
+   */
+  function requestClose(): void {
+    if (saving.value) return
+    if (dirty.value) confirmingDiscard.value = true
+    else close()
+  }
+
   function close(): void {
     session += 1
+    confirmingDiscard.value = false
     open.value = false
     loading.value = false
     saving.value = false
@@ -580,6 +607,9 @@ export function createTrackEditState(deps: TrackEditDeps) {
     toggleRevert,
     changed,
     canSave,
+    dirty,
+    confirmingDiscard,
+    requestClose,
     save,
     setCover,
     removeCover,
