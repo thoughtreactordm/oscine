@@ -285,6 +285,72 @@ describe('ReplayGainJobService', () => {
     expect(rows[1].albumPeak).toBe(0.95)
   })
 
+  describe('an album measured by a job that did not run to its end', () => {
+    /** Album `a`+`b`, plus a track that never finishes and keeps the job alive. */
+    function seed(): { albumId: number; other: number } {
+      const albumId = Number(
+        db
+          .prepare('INSERT INTO albums (title, album_artist_id, year) VALUES (?, NULL, NULL)')
+          .run('Half').lastInsertRowid
+      )
+      addTrack('a.flac', { albumId })
+      addTrack('b.flac', { albumId })
+      addTrack('stuck.flac')
+      return { albumId, other: addTrack('other.flac', { source: 'tag', gain: -7, peak: 0.9 }) }
+    }
+
+    const stuckOnOne = (): ReplayGainAnalyzer =>
+      analyzer(async (path, signal) => {
+        if (basename(path) !== 'stuck.flac') return result()
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('cancelled')), { once: true })
+        })
+      })
+
+    const missingAlbumGain = (albumId: number): number =>
+      (
+        db
+          .prepare('SELECT count(*) AS n FROM tracks WHERE album_id = ? AND rg_album_gain IS NULL')
+          .get(albumId) as { n: number }
+      ).n
+
+    it('gets its album gain when the job is cancelled', async () => {
+      const { albumId } = seed()
+      const job = service(stuckOnOne)
+      const started = await job.start()
+      await waitFor(job, (state) => state?.completed === 2)
+      await job.cancel(started.jobId)
+      expect(missingAlbumGain(albumId)).toBe(0)
+    })
+
+    it('gets it when a paused job is replaced by a scoped one', async () => {
+      const { albumId, other } = seed()
+      const before = service(stuckOnOne)
+      await before.start()
+      await waitFor(before, (state) => state?.completed === 2)
+      await before.close()
+      expect(missingAlbumGain(albumId)).toBe(2)
+
+      // Undone, so that it is the replacement and not the launch that repairs it.
+      const next = service(() => analyzer(async () => result()))
+      db.prepare('UPDATE tracks SET rg_album_gain = NULL WHERE album_id = ?').run(albumId)
+      await next.start({ trackIds: [other], force: true })
+      expect(missingAlbumGain(albumId)).toBe(0)
+    })
+
+    it('gets it at the next launch when an older version left it behind', async () => {
+      const { albumId } = seed()
+      const job = service(stuckOnOne)
+      const started = await job.start()
+      await waitFor(job, (state) => state?.completed === 2)
+      await job.cancel(started.jobId)
+      db.prepare('UPDATE tracks SET rg_album_gain = NULL WHERE album_id = ?').run(albumId)
+
+      service(stuckOnOne)
+      expect(missingAlbumGain(albumId)).toBe(0)
+    })
+  })
+
   /**
    * `audio.replayGainComputeWhenMissing`, the one audio key whose consumer is in
    * main rather than in the renderer.

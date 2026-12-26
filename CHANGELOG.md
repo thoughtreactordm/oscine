@@ -46,6 +46,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Scrobbling**: Plays are kept when Last.fm or ListenBrainz stops accepting your sign-in, or when the system keyring is still locked at launch. Before, they were never queued and were lost. They are sent once the account works again; signing out yourself still stops it.
 - **Scrobbling**: A scrobble the service refuses for good, and any error while sending, is now written to the log with the song and the reason.
 - **Sign-ins on Linux**: The system's credential store is found when `XDG_DATA_DIRS` is set but empty, so scrobbling sign-ins can be saved there.
+- **Measure ReplayGain**: Albums fully measured by a run you canceled now get their album gain. Albums left without one by an earlier canceled run are completed the next time Oscine starts.
 
 ## [1.2.2] - 2026-12-21
 

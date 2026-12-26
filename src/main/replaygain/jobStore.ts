@@ -306,6 +306,26 @@ export class ReplayGainJobStore {
     this.touch(item.jobId)
   }
 
+  /**
+   * Finishes albums that are measured throughout and still have no album gain.
+   *
+   * Earlier versions finalized only when a job ran to its end, so albums
+   * measured by one that was canceled and then replaced were left like this,
+   * and no later job had a reason to visit them. The histograms are still here.
+   */
+  finalizeMissedAlbums(): void {
+    const albums = this.db
+      .prepare(
+        `SELECT DISTINCT t.album_id AS albumId
+         FROM tracks t
+         WHERE t.rg_source = 'computed' AND t.rg_album_gain IS NULL AND t.album_id IS NOT NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM tracks m WHERE m.album_id = t.album_id AND m.rg_source IS NULL)`
+      )
+      .all() as Array<{ albumId: number }>
+    for (const { albumId } of albums) this.finalizeAlbum(albumId)
+  }
+
   /** Returns the tracks whose staged ReplayGain rows a re-finalized album dropped. */
   finalizeAlbums(jobId: number): number[] {
     const albumIds = this.db
