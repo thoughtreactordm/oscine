@@ -680,6 +680,42 @@ function prepareStatements(db: Database.Database) {
           SELECT 1 FROM settings s WHERE s.scope_kind = 'artist' AND s.scope_id = artists.id
         )
     `),
+
+    // What a correction leaves on the row it moved the tracks off. Every one of
+    // these gives way to what the new row already has, and moves rather than
+    // copies, so reverting the correction carries it back.
+    trackEntities: db.prepare(`
+      SELECT t.id AS trackId, t.artist_id AS artistId, t.album_id AS albumId,
+             al.album_artist_id AS albumArtistId
+      FROM json_each(@ids) requested
+      JOIN tracks t ON t.id = requested.value
+      LEFT JOIN albums al ON al.id = t.album_id
+    `),
+    artistInUse: db.prepare(`
+      SELECT EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = @id)
+          OR EXISTS (SELECT 1 FROM albums al JOIN tracks t ON t.album_id = al.id
+                     WHERE al.album_artist_id = @id) AS used
+    `),
+    albumInUse: db.prepare('SELECT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = @id) AS used'),
+    moveArtistFavorite: db.prepare(
+      'UPDATE OR IGNORE artist_favorites SET artist_id = @toId WHERE artist_id = @fromId'
+    ),
+    moveEntitySettings: db.prepare(
+      `UPDATE OR IGNORE settings SET scope_id = @toId
+       WHERE scope_kind = @kind AND scope_id = @fromId`
+    ),
+    // "None of these" (a manual NULL) is a judgement on the old name's matches,
+    // and correcting the name is often how it gets better ones. It stays behind.
+    copyManualIdentity: db.prepare(`
+      UPDATE artists
+      SET mbid = (SELECT mbid FROM artists WHERE id = @fromId), mbid_source = 'manual'
+      WHERE id = @toId AND mbid IS NULL AND mbid_source IS NULL
+        AND EXISTS (
+          SELECT 1 FROM artists
+          WHERE id = @fromId AND mbid_source = 'manual' AND mbid IS NOT NULL
+        )
+    `),
+    clearIdentity: db.prepare('UPDATE artists SET mbid = NULL, mbid_source = NULL WHERE id = ?'),
     findTrackAlbum: db.prepare(
       'SELECT album_id AS albumId FROM tracks WHERE root_id = ? AND rel_path = ?'
     ),
@@ -2225,9 +2261,72 @@ export class LibraryStore {
     const unique = [...new Set(trackIds)]
     if (unique.length === 0) return
     const write = this.db.transaction(() => {
-      for (const trackId of unique) this.applyOverride(trackId, patch, now)
+      this.carryingEntityData(unique, () => {
+        for (const trackId of unique) this.applyOverride(trackId, patch, now)
+      })
     })
     write()
+  }
+
+  /**
+   * Runs an edit that re-keys tracks, and takes what the operator attached to an
+   * artist or album along when the edit renamed it.
+   *
+   * To the operator a corrected name is the same artist, spelled right; to the
+   * schema it is another row. The old row keeps its star, its hand-picked
+   * identity and its equalizer preset while it has tracks left — then the edit
+   * split it rather than renamed it — and hands them over once it has none. The
+   * last of several edits is the one that empties it, so correcting an artist
+   * album by album ends in the same place.
+   */
+  private carryingEntityData(trackIds: readonly number[], edit: () => void): void {
+    type Entities = {
+      trackId: number
+      artistId: number | null
+      albumId: number | null
+      albumArtistId: number | null
+    }
+    const ids = JSON.stringify([...trackIds])
+    const before = this.statements.trackEntities.all({ ids }) as Entities[]
+    edit()
+    const after = new Map(
+      (this.statements.trackEntities.all({ ids }) as Entities[]).map((row) => [row.trackId, row])
+    )
+
+    /** Where each row's tracks went, by the row they left. */
+    const moves = (field: 'artistId' | 'albumId' | 'albumArtistId'): Map<number, Set<number>> => {
+      const found = new Map<number, Set<number>>()
+      for (const row of before) {
+        const from = row[field]
+        const to = after.get(row.trackId)?.[field] ?? null
+        if (from === null || to === null || from === to) continue
+        found.set(from, (found.get(from) ?? new Set()).add(to))
+      }
+      return found
+    }
+
+    // The performer decides where both changed: an album artist can be corrected
+    // to "Various Artists", which is nobody's new name.
+    const artists = new Map([...moves('albumArtistId'), ...moves('artistId')])
+    for (const [fromId, targets] of artists) {
+      // Several new names is a split as well, with no telling whose the star is.
+      if (targets.size !== 1 || this.inUse('artistInUse', fromId)) continue
+      const [toId] = targets
+      this.statements.moveArtistFavorite.run({ fromId, toId })
+      this.statements.moveEntitySettings.run({ kind: 'artist', fromId, toId })
+      if (this.statements.copyManualIdentity.run({ fromId, toId }).changes > 0) {
+        this.statements.clearIdentity.run(fromId)
+      }
+    }
+    for (const [fromId, targets] of moves('albumId')) {
+      if (targets.size !== 1 || this.inUse('albumInUse', fromId)) continue
+      const [toId] = targets
+      this.statements.moveEntitySettings.run({ kind: 'album', fromId, toId })
+    }
+  }
+
+  private inUse(statement: 'artistInUse' | 'albumInUse', id: number): boolean {
+    return (this.statements[statement].get({ id }) as { used: number }).used === 1
   }
 
   private applyOverride(trackId: number, patch: OverridePatch, now: number): void {
@@ -2360,7 +2459,12 @@ export class LibraryStore {
   ): void {
     if (entries.length === 0 || fields.length === 0) return
     const write = this.db.transaction(() => {
-      for (const entry of entries) this.revertOverride(entry.trackId, entry.file, fields, now)
+      this.carryingEntityData(
+        entries.map((entry) => entry.trackId),
+        () => {
+          for (const entry of entries) this.revertOverride(entry.trackId, entry.file, fields, now)
+        }
+      )
     })
     write()
   }

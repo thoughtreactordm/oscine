@@ -18,6 +18,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Upgrading from Fermata**: The first launch of Oscine now brings your Fermata library, playlists and settings along instead of starting empty. If you have already used Oscine, that library stays as it is, and the old one is still in the Fermata folder beside it.
 - **Playlist settings**: A new playlist no longer starts out with the equalizer preset or crossfade of one you deleted.
 - **Removing a folder**: Artist stars, MusicBrainz identities you picked by hand, and equalizer presets for an artist or album are kept, and are back when the folder is added again. Search and favorite artists no longer list artists and albums with nothing to play.
+- **Corrections**: Correcting an artist's name keeps its star, its MusicBrainz identity and its equalizer preset; correcting an album's title keeps its equalizer preset.
 
 ## [1.2.2] - 2026-12-21
 
