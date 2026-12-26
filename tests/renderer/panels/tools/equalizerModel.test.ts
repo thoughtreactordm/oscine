@@ -15,6 +15,7 @@ import {
   fractionForFrequency
 } from '../../../../src/renderer/audio/eqResponse'
 import {
+  parseBandNumber,
   DEFAULT_BAND_Q,
   EQ_PALETTE,
   addBandAtPoint,
@@ -359,5 +360,17 @@ describe('theming', () => {
     for (const value of Object.values(EQ_PALETTE)) {
       expect(value).toMatch(/^var\(--ui-[a-z-]+\)$/)
     }
+  })
+})
+
+describe('parseBandNumber', () => {
+  it('reads a number and answers null for a field with none in it', () => {
+    expect(parseBandNumber('105')).toBe(105)
+    expect(parseBandNumber('-2.5')).toBe(-2.5)
+    expect(parseBandNumber('0')).toBe(0)
+    // `Number('')` is 0, which would have been clamped to the field's minimum.
+    expect(parseBandNumber('')).toBeNull()
+    expect(parseBandNumber('  ')).toBeNull()
+    expect(parseBandNumber('1e')).toBeNull()
   })
 })

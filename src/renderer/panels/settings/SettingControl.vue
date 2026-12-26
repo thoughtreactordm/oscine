@@ -100,7 +100,7 @@ function update(value: unknown): void {
         size="sm"
         class="w-32"
         :aria-label="descriptor.label"
-        @update:model-value="update($event)"
+        @update:model-value="typeof $event === 'number' && update($event)"
       />
       <span v-if="number.unit" class="shrink-0 text-[11px] text-dimmed">{{ number.unit }}</span>
     </template>

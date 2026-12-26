@@ -246,6 +246,19 @@ function applyPatch(band: EqualizerBand, patch: BandPatch): EqualizerBand {
   return next
 }
 
+/**
+ * A number field's text, or `null` where there is no number in it.
+ *
+ * A cleared field is the case that matters. `Number('')` is a finite zero, and
+ * committing that would take a band to the bottom of its range because its field
+ * was emptied and left.
+ */
+export function parseBandNumber(text: string): number | null {
+  if (text.trim() === '') return null
+  const value = Number(text)
+  return Number.isFinite(value) ? value : null
+}
+
 /** A new spec with one band patched; other bands, and their ids, untouched. */
 export function updateBand(spec: EqualizerSpec, id: string, patch: BandPatch): EqualizerSpec {
   return {

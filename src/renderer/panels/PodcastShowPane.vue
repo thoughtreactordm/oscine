@@ -235,7 +235,9 @@ function remove(podcastId: number, kind: PodcastRemoval): Promise<void> {
               size="xs"
               class="w-24"
               :aria-label="`Number of episodes to keep downloaded for ${podcast.title}`"
-              @update:model-value="podcasts.setKeepLast(podcast.id, Number($event))"
+              @update:model-value="
+                typeof $event === 'number' && podcasts.setKeepLast(podcast.id, $event)
+              "
             />
           </div>
         </div>
