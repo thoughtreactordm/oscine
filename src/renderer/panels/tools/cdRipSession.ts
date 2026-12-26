@@ -133,6 +133,8 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
   let pollId: ReturnType<typeof setInterval> | null = null
   let pollInFlight = false
   let lookupSeq = 0
+  /** The disc in the drive has not had its lookup answered. */
+  let lookupOwed = false
   let destSeq = 0
   let started = false
 
@@ -315,6 +317,7 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
     try {
       const result = await deps.cdrip.lookup(id)
       if (seq !== lookupSeq) return
+      lookupOwed = false
       candidates.value = result.candidates
       if (needsReleasePick(result.candidates)) {
         selectedCandidate.value = null
@@ -329,6 +332,7 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
       }
     } catch (error) {
       if (seq !== lookupSeq) return
+      lookupOwed = false
       notice.value = error instanceof Error ? error.message : 'The disc lookup failed.'
       pickerSettled.value = true
     } finally {
@@ -348,11 +352,16 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
       return
     }
     const nextId = computeDiscId(next)
-    if (discId.value === nextId && previousDrive === id) return
+    if (discId.value === nextId && previousDrive === id) {
+      // Leaving the pane cancels the lookup, and coming back finds the same disc.
+      if (lookupOwed && !lookingUp.value && status.value !== 'ripping') void lookupDisc(id)
+      return
+    }
     discId.value = nextId
     resetDraft()
     seedTracks(next)
     restoreTyped()
+    lookupOwed = true
     if (status.value !== 'ripping') void lookupDisc(id)
   }
 

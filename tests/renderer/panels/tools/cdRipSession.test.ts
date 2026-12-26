@@ -316,6 +316,40 @@ describe('cdRipSession lookup', () => {
   })
 })
 
+describe('leaving the pane during a lookup', () => {
+  it('looks the disc up again on the way back, once', async () => {
+    vi.useFakeTimers()
+    const answers: Array<() => void> = []
+    const found: DiscLookupResult = {
+      discId: 'x',
+      candidates: [proposal('cdtext', { album: 'Found' })]
+    }
+    const { session, lookup } = harness({
+      lookup: () => new Promise((resolve) => answers.push(() => resolve(found)))
+    })
+    session.startPolling()
+    await settle()
+    session.stopPolling()
+    answers[0]!()
+    await settle()
+    expect(session.album.value).toBe('')
+
+    session.startPolling()
+    await settle()
+    await session.refresh()
+    expect(lookup).toHaveBeenCalledTimes(2)
+    expect(session.lookingUp.value).toBe(true)
+    answers[1]!()
+    await settle()
+    expect(session.album.value).toBe('Found')
+
+    session.stopPolling()
+    session.startPolling()
+    await settle()
+    expect(lookup).toHaveBeenCalledTimes(2)
+  })
+})
+
 describe('titles typed by hand', () => {
   const release = proposal('musicbrainz', {
     album: 'Release',

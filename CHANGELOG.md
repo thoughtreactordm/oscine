@@ -35,6 +35,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **CD ripping**: The last song on an enhanced CD (one with a data part) is ripped to its real end. Before, the rip ran 2.5 minutes past it into sectors most drives can't read, so that track usually failed.
 - **CD ripping**: Tracks with very long titles can be ripped. The file name is shortened enough to fit its extension.
 - **CD ripping**: Titles, artists, album and year you type are no longer wiped when the disc lookup finishes, when you confirm a release, or when the drive loses the disc for a moment. Only fields you haven't filled in are filled.
+- **CD ripping**: Leaving the Rip CD pane while a disc is being looked up no longer loses the lookup. It runs again when you come back.
 
 ## [1.2.2] - 2026-12-21
 
