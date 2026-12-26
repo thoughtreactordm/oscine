@@ -58,6 +58,63 @@ export interface EpisodePathRow {
   download_error: string | null
 }
 
+interface StoredEpisodeRow {
+  id: number
+  guid: string
+  title: string
+  pub_date: number | null
+  played: number
+  progress_ms: number
+  rel_path: string | null
+}
+
+/**
+ * Stored rows that are feed episodes under a guid the feed no longer uses, as
+ * row id → the guid to give it.
+ *
+ * A feed without `<guid>` is keyed on its enclosure URL, and hosts that sign
+ * those URLs change every one on every fetch. Title and publication time
+ * together identify the episode instead. A row the feed still names by guid is
+ * never a candidate, so two real episodes cannot be folded into one, and an
+ * episode with no date is left alone because a title by itself repeats.
+ */
+function matchEpisodes(
+  rows: readonly StoredEpisodeRow[],
+  episodes: readonly ParsedFeedEpisode[]
+): Map<number, string> {
+  const known = new Set(rows.map((row) => row.guid))
+  const inFeed = new Set(episodes.map((episode) => episode.guid))
+  const free = new Map<string, StoredEpisodeRow[]>()
+  for (const row of rows) {
+    if (row.pub_date === null || inFeed.has(row.guid)) continue
+    const key = episodeKey(row.title, row.pub_date)
+    const same = free.get(key)
+    if (same) same.push(row)
+    else free.set(key, [row])
+  }
+  // Refreshes before this rule existed left duplicates behind. Prefer the copy
+  // that has something to lose.
+  for (const same of free.values()) same.sort((a, b) => keepRank(b) - keepRank(a) || b.id - a.id)
+
+  const out = new Map<number, string>()
+  for (const episode of episodes) {
+    if (known.has(episode.guid) || episode.pubDateMs === null) continue
+    const row = free.get(episodeKey(episode.title, episode.pubDateMs))?.shift()
+    if (!row) continue
+    known.add(episode.guid)
+    out.set(row.id, episode.guid)
+  }
+  return out
+}
+
+function episodeKey(title: string, pubDateMs: number): string {
+  return `${pubDateMs}:${title}`
+}
+
+function keepRank(row: StoredEpisodeRow): number {
+  return (row.rel_path ? 4 : 0) + (row.played ? 2 : 0) + (row.progress_ms > 0 ? 1 : 0)
+}
+
 export class PodcastStore {
   constructor(private readonly db: Database.Database) {}
 
@@ -190,7 +247,23 @@ WHERE id = ?
     this.db.prepare(`DELETE FROM podcasts WHERE id = ?`).run(podcastId)
   }
 
+  /**
+   * Bring a show's rows up to date with its feed.
+   *
+   * The row carries the played mark, the progress and the downloaded file, so
+   * inserting a second one for an episode already here is how a user loses all
+   * three. The guid settles it when the feed has a stable one; `matchEpisodes`
+   * covers the feeds that do not, and the row it finds is moved onto the new
+   * guid so the next refresh matches directly.
+   */
   upsertEpisodes(podcastId: number, episodes: readonly ParsedFeedEpisode[]): void {
+    const stored = this.db.prepare(
+      `
+SELECT id, guid, title, pub_date, played, progress_ms, rel_path
+FROM episodes WHERE podcast_id = ?
+`
+    )
+    const setGuid = this.db.prepare(`UPDATE episodes SET guid = ? WHERE id = ?`)
     const upsert = this.db.prepare(
       `
 INSERT INTO episodes (
@@ -208,6 +281,8 @@ ON CONFLICT(podcast_id, guid) DO UPDATE SET
 `
     )
     const tx = this.db.transaction(() => {
+      const rows = stored.all(podcastId) as StoredEpisodeRow[]
+      for (const [rowId, guid] of matchEpisodes(rows, episodes)) setGuid.run(guid, rowId)
       for (const episode of episodes) {
         upsert.run(
           podcastId,

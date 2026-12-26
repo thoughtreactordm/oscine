@@ -22,6 +22,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Library folders**: Rescanning all folders now reports every folder that could not be read, not just the last. Removing a folder says beforehand that favorites, tags, unsaved corrections and chosen covers go with its tracks.
 - **Updates**: Before an update changes the library's format, Oscine keeps a copy of the library beside it (library.db.v33.bak, for example). Only the latest copy is kept.
 - Two messages still called the app Fermata.
+- **Podcasts**: Refreshing a show whose feed gives episodes no fixed identity no longer lists every episode a second time as unplayed. The played mark and the download stay with the episode.
 
 ## [1.2.2] - 2026-12-21
 
