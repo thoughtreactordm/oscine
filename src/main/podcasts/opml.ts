@@ -1,4 +1,4 @@
-/* eslint-disable oscine/no-windows-path-literals -- regex metacharacter escapes, not filesystem paths */
+import { openTags } from './xml'
 
 /**
  * OPML subscription list import.
@@ -15,28 +15,11 @@ export interface OpmlOutline {
 
 export function parseOpml(xml: string): OpmlOutline[] {
   const outlines: OpmlOutline[] = []
-  const re = /<outline\b([^>]*?)\s*\/?>/gi
-  let match: RegExpExecArray | null
-  while ((match = re.exec(xml)) !== null) {
-    const attrs = match[1] ?? ''
-    const feedUrl = attr(attrs, 'xmlUrl') ?? attr(attrs, 'xmlurl')
+  for (const attrs of openTags(xml, 'outline')) {
+    const feedUrl = attrs.get('xmlurl')?.trim()
     if (!feedUrl || !/^https?:\/\//i.test(feedUrl)) continue
-    const title = attr(attrs, 'title') ?? attr(attrs, 'text')
-    outlines.push({ title: title?.trim() || null, feedUrl: feedUrl.trim() })
+    const title = attrs.get('title') ?? attrs.get('text')
+    outlines.push({ title: title?.trim() || null, feedUrl })
   }
   return outlines
-}
-
-function attr(attrs: string, name: string): string | null {
-  const re = new RegExp(
-    `${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*=\\s*["']([^"']+)["']`,
-    'i'
-  )
-  const match = re.exec(attrs)
-  if (match?.[1] === undefined) return null
-  return match[1]
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
 }

@@ -23,6 +23,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Updates**: Before an update changes the library's format, Oscine keeps a copy of the library beside it (library.db.v33.bak, for example). Only the latest copy is kept.
 - Two messages still called the app Fermata.
 - **Podcasts**: Refreshing a show whose feed gives episodes no fixed identity no longer lists every episode a second time as unplayed. The played mark and the download stay with the episode.
+- **Podcasts**: A show keeps its own title, description, author and artwork instead of taking an episode's. Download links that contain an apostrophe or `&#038;` work, and OPML imports no longer drop or shorten such feeds. Descriptions sent as escaped HTML show as text. Episodes you already have keep their played marks and downloads.
 
 ## [1.2.2] - 2026-12-21
 

@@ -11,6 +11,7 @@ import {
   type Podcast
 } from '@shared/podcasts'
 import type { ParsedFeed, ParsedFeedEpisode } from './rss'
+import { decodeEntities } from './xml'
 
 interface PodcastRow {
   id: number
@@ -70,45 +71,86 @@ interface StoredEpisodeRow {
 
 /**
  * Stored rows that are feed episodes under a guid the feed no longer uses, as
- * row id → the guid to give it.
+ * row id → the guid to give it. Three ways to recognise one, surest first:
  *
- * A feed without `<guid>` is keyed on its enclosure URL, and hosts that sign
- * those URLs change every one on every fetch. Title and publication time
- * together identify the episode instead. A row the feed still names by guid is
- * never a candidate, so two real episodes cannot be folded into one, and an
- * episode with no date is left alone because a title by itself repeats.
+ * 1. The stored guid is this one with its character references unresolved.
+ *    The parser used to leave `&#038;` as written.
+ * 2. Title and publication time agree. A feed without `<guid>` is keyed on its
+ *    enclosure URL, and hosts that sign those URLs change every one on every
+ *    fetch.
+ * 3. The stored guid is this enclosure URL cut at an apostrophe, which is also
+ *    how the parser used to read it. Several episodes can share a cut form, so
+ *    the title or the time has to agree as well.
+ *
+ * A row the feed still names by guid is never a candidate, so two real episodes
+ * cannot be folded into one. An undated episode is never matched by its title,
+ * because a title by itself repeats.
  */
 function matchEpisodes(
   rows: readonly StoredEpisodeRow[],
   episodes: readonly ParsedFeedEpisode[]
 ): Map<number, string> {
-  const known = new Set(rows.map((row) => row.guid))
   const inFeed = new Set(episodes.map((episode) => episode.guid))
-  const free = new Map<string, StoredEpisodeRow[]>()
-  for (const row of rows) {
-    if (row.pub_date === null || inFeed.has(row.guid)) continue
-    const key = episodeKey(row.title, row.pub_date)
-    const same = free.get(key)
-    if (same) same.push(row)
-    else free.set(key, [row])
-  }
-  // Refreshes before this rule existed left duplicates behind. Prefer the copy
-  // that has something to lose.
-  for (const same of free.values()) same.sort((a, b) => keepRank(b) - keepRank(a) || b.id - a.id)
-
+  const known = new Set(rows.map((row) => row.guid))
+  // Refreshes before this existed left duplicates behind. Prefer the copy that
+  // has something to lose.
+  const free = new Set(
+    rows
+      .filter((row) => !inFeed.has(row.guid))
+      .sort((a, b) => keepRank(b) - keepRank(a) || b.id - a.id)
+  )
   const out = new Map<number, string>()
-  for (const episode of episodes) {
-    if (known.has(episode.guid) || episode.pubDateMs === null) continue
-    const row = free.get(episodeKey(episode.title, episode.pubDateMs))?.shift()
-    if (!row) continue
-    known.add(episode.guid)
-    out.set(row.id, episode.guid)
-  }
-  return out
-}
 
-function episodeKey(title: string, pubDateMs: number): string {
-  return `${pubDateMs}:${title}`
+  const pass = (
+    rowKey: (row: StoredEpisodeRow) => string | null,
+    episodeKey: (episode: ParsedFeedEpisode) => string | null,
+    agrees: (row: StoredEpisodeRow, episode: ParsedFeedEpisode) => boolean = () => true
+  ): void => {
+    if (free.size === 0) return
+    const byKey = new Map<string, StoredEpisodeRow[]>()
+    for (const row of free) {
+      const key = rowKey(row)
+      if (key === null) continue
+      const same = byKey.get(key)
+      if (same) same.push(row)
+      else byKey.set(key, [row])
+    }
+    for (const episode of episodes) {
+      if (known.has(episode.guid)) continue
+      const key = episodeKey(episode)
+      const row =
+        key === null
+          ? undefined
+          : byKey.get(key)?.find((candidate) => free.has(candidate) && agrees(candidate, episode))
+      if (!row) continue
+      free.delete(row)
+      known.add(episode.guid)
+      out.set(row.id, episode.guid)
+    }
+  }
+
+  pass(
+    (row) => decodeEntities(row.guid),
+    (episode) => episode.guid
+  )
+  pass(
+    (row) => (row.pub_date === null ? null : `${row.pub_date}:${decodeEntities(row.title)}`),
+    (episode) =>
+      episode.pubDateMs === null ? null : `${episode.pubDateMs}:${decodeEntities(episode.title)}`
+  )
+  pass(
+    (row) => decodeEntities(row.guid),
+    (episode) => {
+      const quote = episode.enclosureUrl.indexOf("'")
+      return quote < 0 || episode.guid !== episode.enclosureUrl
+        ? null
+        : episode.enclosureUrl.slice(0, quote)
+    },
+    (row, episode) =>
+      decodeEntities(row.title) === decodeEntities(episode.title) ||
+      (row.pub_date !== null && row.pub_date === episode.pubDateMs)
+  )
+  return out
 }
 
 function keepRank(row: StoredEpisodeRow): number {

@@ -103,6 +103,41 @@ describe('PodcastStore.upsertEpisodes', () => {
     expect(rows()).toHaveLength(2)
   })
 
+  it('recognises rows stored under a guid the parser used to misread', () => {
+    // As earlier versions wrote them: a reference left as text, a URL cut at
+    // its apostrophe, and a title with an unresolved reference.
+    store.upsertEpisodes(podcastId, [
+      episode('https://example.com/?p=1&#038;x=2', { title: 'Renamed since', pubDateMs: 1 }),
+      episode('https://cdn.example/bob', { title: 'Bob&#8217;s show', pubDateMs: null })
+    ])
+    for (const row of rows()) store.setPlayed(row.id, true)
+
+    const url = "https://cdn.example/bob's.mp3"
+    store.upsertEpisodes(podcastId, [
+      episode('https://example.com/?p=1&x=2', { title: 'New title', pubDateMs: 2 }),
+      episode(url, { title: 'Bob\u2019s show', pubDateMs: null, enclosureUrl: url })
+    ])
+
+    expect(rows().map(({ guid, played }) => ({ guid, played }))).toEqual([
+      { guid: 'https://example.com/?p=1&x=2', played: 1 },
+      { guid: url, played: 1 }
+    ])
+  })
+
+  it('gives a shared cut URL only to the episode it belonged to', () => {
+    store.upsertEpisodes(podcastId, [episode('https://cdn.example/bob', { title: 'First' })])
+    const first = "https://cdn.example/bob's-1.mp3"
+    const second = "https://cdn.example/bob's-2.mp3"
+    store.upsertEpisodes(podcastId, [
+      episode(second, { title: 'Second', pubDateMs: 2000, enclosureUrl: second }),
+      episode(first, { title: 'First', pubDateMs: 1000, enclosureUrl: first })
+    ])
+    expect(rows().map(({ guid, title }) => ({ guid, title }))).toEqual([
+      { guid: first, title: 'First' },
+      { guid: second, title: 'Second' }
+    ])
+  })
+
   it('never takes a row from another show', () => {
     const other = subscribe('https://example.com/other')
     store.upsertEpisodes(other, [episode('a')])
