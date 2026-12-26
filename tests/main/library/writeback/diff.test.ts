@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type Database from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { GenreValue } from '@shared/tagWriteback'
+import { artworkHash } from '../../../../src/main/library/derivedArtwork'
 import { openDatabase, type OpenDatabaseResult } from '../../../../src/main/db'
 import { LibraryStore } from '../../../../src/main/library/store'
 import type { MetadataReader, TrackTags } from '../../../../src/main/library/metadata'
@@ -451,22 +452,55 @@ describe('TagWritebackDiffer — fresh file read (R7)', () => {
     expect(await differ.pendingWrite(99999)).toBeNull()
   })
 
-  it('diffs artwork against the album cover and the override row', async () => {
-    const fileHash = 'f'.repeat(64)
+  it('diffs a chosen cover against the file’s own front cover, not the album’s', async () => {
+    const own = Buffer.from('the-cover-in-this-file')
     const chosenHash = 'c'.repeat(64)
     const trackId = seedTrack(fileTags())
     const albumId = (
       db.prepare('SELECT album_id AS id FROM tracks WHERE id = ?').get(trackId) as { id: number }
     ).id
-    library.setAlbumArtwork(albumId, fileHash)
+    // The album already shows the chosen image: a folder image, or a track that
+    // was flushed a moment ago. This file has not got it.
+    library.setAlbumArtwork(albumId, chosenHash)
     library.setArtworkOverride(trackId, chosenHash, 'image/png', 1)
 
-    const differ = new TagWritebackDiffer(db, async () => fileTags())
+    let pictures = [
+      { index: 0, format: 'image/jpeg', type: 'Cover (front)', bytes: new Uint8Array(own) }
+    ]
+    const differ = new TagWritebackDiffer(
+      db,
+      async () => fileTags(),
+      undefined,
+      async () => pictures
+    )
     const pw = await differ.pendingWrite(trackId)
 
-    expect(pw?.artwork.current).toEqual({ present: true, hash: fileHash, mime: null })
+    expect(pw?.artwork.current).toEqual({
+      present: true,
+      hash: artworkHash(own),
+      mime: 'image/jpeg'
+    })
     expect(pw?.artwork.proposed).toEqual({ present: true, hash: chosenHash, mime: 'image/png' })
     expect(pw?.artwork.changed).toBe(true)
     expect(pw?.hasChanges).toBe(true)
+
+    pictures = []
+    expect((await differ.pendingWrite(trackId))?.artwork).toMatchObject({
+      current: { present: false },
+      changed: true
+    })
+  })
+
+  it('does not read pictures for a track with no cover correction', async () => {
+    const trackId = seedTrack(fileTags())
+    const differ = new TagWritebackDiffer(
+      db,
+      async () => fileTags(),
+      undefined,
+      async () => {
+        throw new Error('should not read pictures')
+      }
+    )
+    expect((await differ.pendingWrite(trackId))?.artwork.changed).toBe(false)
   })
 })

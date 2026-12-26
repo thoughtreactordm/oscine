@@ -78,16 +78,20 @@ export type EmbeddedArtworkReader = (absPath: string) => Promise<EmbeddedArtwork
 
 /**
  * The file's front-cover picture, or `null` — the frame Decision B writes and
- * clears. A typed front cover wins; failing that, a file carrying exactly one
- * *untyped* picture treats it as the de-facto front (the common single-cover
- * case, and what a flush would have replaced). A lone picture that is explicitly
- * typed something else — a back cover, a disc label — is not a front cover, so a
+ * clears. A typed front cover wins. Failing that, a lone picture typed "Other" is
+ * the de-facto front, the common case an older tagger left, and the one the
+ * writer replaces. A container that types no picture at all (Apple's `covr`)
+ * leads with its cover, so the first is it. A lone picture that is explicitly
+ * something else — a back cover, a disc label — is not a front cover, so a
  * file left with only that reads as having no front cover to match.
  */
 export function resolveFrontCover(pictures: readonly EmbeddedArtwork[]): EmbeddedArtwork | null {
-  const typed = pictures.find((picture) => (picture.type ?? '').toLowerCase().includes('front'))
-  if (typed) return typed
-  return pictures.length === 1 && (pictures[0].type ?? '') === '' ? pictures[0] : null
+  const types = pictures.map((picture) => (picture.type ?? '').toLowerCase())
+  const typed = types.findIndex((type) => type.includes('front'))
+  if (typed !== -1) return pictures[typed]!
+  if (pictures.length === 0) return null
+  if (types.every((type) => type === '')) return pictures[0]!
+  return pictures.length === 1 && types[0] === 'other' ? pictures[0]! : null
 }
 
 /** Trimmed, with blank and whitespace-only tags treated as absent. */

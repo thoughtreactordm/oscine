@@ -8,6 +8,7 @@ import {
   normaliseCodec,
   readTrackFormatDetail,
   readTrackTags,
+  resolveFrontCover,
   toTrackFormatDetail,
   toTrackTags
 } from '../../../src/main/library/metadata'
@@ -514,5 +515,28 @@ describe('readTrackFormatDetail, against a real file', () => {
     expect(detail.bitrateBps).toBe(1_411_200)
     // Uncompressed PCM states no profile, so the pane draws no mode note.
     expect(detail.bitrateMode).toBeNull()
+  })
+})
+
+describe('resolveFrontCover', () => {
+  const picture = (index: number, type: string | null) => ({
+    index,
+    format: 'image/png',
+    type,
+    bytes: new Uint8Array([index])
+  })
+
+  it('takes a typed front, a lone "Other", or the first of a container that types none', () => {
+    expect(
+      resolveFrontCover([picture(0, 'Cover (back)'), picture(1, 'Cover (front)')])?.index
+    ).toBe(1)
+    expect(resolveFrontCover([picture(0, 'Other')])?.index).toBe(0)
+    expect(resolveFrontCover([picture(0, null), picture(1, null)])?.index).toBe(0)
+  })
+
+  it('takes nothing when the file says what its pictures are and none is a front', () => {
+    expect(resolveFrontCover([])).toBeNull()
+    expect(resolveFrontCover([picture(0, 'Cover (back)')])).toBeNull()
+    expect(resolveFrontCover([picture(0, 'Other'), picture(1, 'Cover (back)')])).toBeNull()
   })
 })

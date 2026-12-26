@@ -116,10 +116,10 @@ export interface PendingWriteInput {
   /** The track's `user`/`suggested` tag assignments. */
   readonly userTags: readonly WritebackUserTag[]
   /**
-   * The file's current front cover as a reference — **W16-12**. The hash the
-   * thumbnail cache already holds for this album, so the review can address an
-   * `oscine://` thumbnail without a second picture parse of every file in a
-   * multi-thousand batch. Absent when the library has no cover for the album.
+   * The file's current front cover as a reference — **W16-12**. Read from the
+   * file itself when the track has a cover correction, since that is what the
+   * correction is judged against; otherwise the album's, which spares a picture
+   * parse of every file in a multi-thousand batch. Absent when there is none.
    */
   readonly fileArtwork?: ArtworkRef
   /**
