@@ -231,6 +231,17 @@ export function createTrackEditState(deps: TrackEditDeps) {
     return String(cell.value)
   }
 
+  function fillForm(state: OverrideEditState): void {
+    editState.value = state
+    applyArtworkState(state)
+    for (const field of OVERRIDE_FIELDS) {
+      const text = fieldString(state, field)
+      values[field] = text
+      initial[field] = text
+      reverting[field] = false
+    }
+  }
+
   /** Opens the editor over a scope, resolving its ids lazily like the menus do. */
   async function edit(
     nextLabel: string,
@@ -251,13 +262,7 @@ export function createTrackEditState(deps: TrackEditDeps) {
       }
       const state = await overrides.getEditState(ids)
       if (!mine.current()) return
-      editState.value = state
-      applyArtworkState(state)
-      for (const field of OVERRIDE_FIELDS) {
-        const text = fieldString(state, field)
-        values[field] = text
-        initial[field] = text
-      }
+      fillForm(state)
     } catch (error) {
       // Nothing was lost by a failed open that is no longer on screen.
       if (mine.current()) mine.fail(error, 'Could not open the editor.')
@@ -550,6 +555,23 @@ export function createTrackEditState(deps: TrackEditDeps) {
         await tagOverrides.revert(ids, tagSave.revert as TagFieldKey[])
       }
       markChanged()
+      // Main reads each file to put its value back, and leaves the correction on one
+      // it cannot read. Closing here would say the revert had happened.
+      if (clearFields.length > 0) {
+        const state = await overrides.getEditState(ids)
+        if (clearFields.some((field) => state[field].overridden)) {
+          if (mine.current()) {
+            resetTagFields()
+            fillForm(state)
+            artworkDirty.value = false
+          }
+          const which = ids.length === 1 ? 'The file' : 'Some of the files'
+          throw new Error(
+            `${which} could not be read, so what you reverted there is still corrected. ` +
+              'Everything else was saved.'
+          )
+        }
+      }
       if (mine.current()) close()
     } catch (error) {
       mine.fail(error, 'The edit could not be saved.')

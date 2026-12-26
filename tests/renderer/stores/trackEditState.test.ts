@@ -224,6 +224,27 @@ describe('numbers', () => {
   })
 })
 
+describe('reverting', () => {
+  it('stays open when a file could not be read and the correction is still there', async () => {
+    const { editor, deps } = setup()
+    const corrected = stateOf('Corrected', { title: cell('Corrected', { overridden: true }) })
+    deps.overrides.getEditState.mockResolvedValue(corrected)
+    await editor.edit('A', async () => [1])
+    editor.toggleRevert('title')
+    await editor.save()
+
+    expect(editor.open.value).toBe(true)
+    expect(editor.errorMessage.value).toContain('could not be read')
+    expect(editor.reverting.title).toBe(false)
+    expect(editor.values.title).toBe('Corrected')
+
+    deps.overrides.getEditState.mockResolvedValue(stateOf('From the file'))
+    editor.toggleRevert('title')
+    await editor.save()
+    expect(editor.open.value).toBe(false)
+  })
+})
+
 describe('closing over unsaved edits', () => {
   it('asks first, and only then', async () => {
     const { editor } = setup()

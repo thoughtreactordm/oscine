@@ -67,6 +67,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Tag write-back**: Discard all discards the edits it counts in its question. Edits on files that cannot be read right now, which the review does not list, are kept, and so is ReplayGain staged for later.
 - **Metadata editor**: Opening the editor on one selection right after closing it on another no longer mixes the two, so edits cannot land on the wrong tracks. A save that finishes late no longer closes the editor you have since opened, and the internet cover picker shows covers for the current album.
 - **Metadata editor**: An emptied or mistyped year, track or disc number is now reported and the editor stays open, instead of closing as if it had been saved. Closing the editor with Escape or a click outside asks before discarding what you typed.
+- **Metadata editor**: Reverting a field to the file now says so when the file cannot be read, instead of closing with the correction still in place.
 
 ## [1.2.2] - 2026-12-21
 
