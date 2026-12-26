@@ -138,3 +138,47 @@ describe('what was checked', () => {
     expect(checked(state, 1)).toEqual([])
   })
 })
+
+describe('a step after the write that fails', () => {
+  it('still reports the write, and drops the rows that landed', async () => {
+    const { state, deps } = setup([row(1), row(2)])
+    await state.reviewPending()
+    state.toggleRow(2)
+    deps.bridge.pending.mockRejectedValueOnce(new Error('drive went away'))
+
+    await state.apply()
+
+    expect(state.status.value).toBe('done')
+    expect(state.report.value).toMatchObject({ written: 1 })
+    expect(state.notice.value).toContain('The write finished')
+    expect(state.notice.value).toContain('drive went away')
+    expect(state.pendingWrites.value.map(({ trackId }) => trackId)).toEqual([2])
+    expect(checked(state, 2)).toEqual([])
+    expect(deps.markChanged).toHaveBeenCalled()
+  })
+
+  it('keeps the review open, and says why, when the write itself stopped', async () => {
+    const { state, deps } = setup([row(1)])
+    await state.reviewPending()
+    state.toggleField(1, 'year')
+    deps.bridge.apply.mockRejectedValueOnce(new Error('already running'))
+    await state.apply()
+    expect(state.status.value).toBe('reviewing')
+    expect(state.notice.value).toContain('already running')
+    expect(checked(state, 1)).toEqual(['title'])
+  })
+})
+
+describe('discardAll', () => {
+  it('says when it failed, over the rows that are still there', async () => {
+    const { state, deps } = setup([row(1)])
+    await state.reviewPending()
+    deps.discardAll.mockRejectedValueOnce(new Error('database is locked'))
+
+    await state.discardAll()
+
+    expect(state.notice.value).toContain('database is locked')
+    expect(state.status.value).toBe('reviewing')
+    expect(state.pendingWrites.value).toHaveLength(1)
+  })
+})

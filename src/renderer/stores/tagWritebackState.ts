@@ -53,10 +53,16 @@ export interface TagWritebackDeps {
   readonly markChanged: () => void
 }
 
+function reason(error: unknown): string {
+  return error instanceof Error ? error.message : String(error)
+}
+
 export function createTagWritebackState(deps: TagWritebackDeps) {
   const { bridge, markChanged } = deps
   const status = ref<ReviewStatus>('idle')
   const errorMessage = ref<string | null>(null)
+  /** A step beside the review itself failed; the rows on screen still stand. */
+  const notice = ref<string | null>(null)
   const pendingWrites = ref<PendingWrite[]>([])
   const selection = ref<SelectionMap>(new Map())
   const progress = ref<WritebackProgress | null>(null)
@@ -214,28 +220,38 @@ export function createTagWritebackState(deps: TagWritebackDeps) {
     )
     partialAlbums.value = []
     status.value = 'applying'
+    notice.value = null
     report.value = null
     progress.value = { done: 0, total: selections.length, written: 0, skipped: 0, failed: 0 }
+    let outcomes: readonly WritebackOutcome[]
     try {
       report.value = await bridge.apply(selections)
-      partialAlbums.value = partialAlbumsAfterApply(
-        sentWrites,
-        sentSelection,
-        report.value.outcomes
-      )
-      status.value = 'done'
-      // Written and skipped tracks have had their overrides retired in main, so
-      // they leave the pending list; failures keep theirs. Refetch to drop them
-      // while keeping the report banner, and bump the library so the track lists
-      // clear the "modified" marks this flush resolved.
-      markChanged()
-      const remaining = await bridge.pending()
-      rememberChoices(choices, pendingWrites.value, selection.value)
-      showRows(remaining)
+      outcomes = report.value.outcomes
     } catch (error) {
-      status.value = 'error'
-      errorMessage.value =
-        error instanceof Error ? error.message : 'The write-back failed to start.'
+      // It may have stopped part way, so say so over the rows as they are now.
+      notice.value = `The write-back stopped: ${reason(error)}`
+      status.value = 'reviewing'
+      await reviewPending()
+      return
+    }
+    partialAlbums.value = partialAlbumsAfterApply(sentWrites, sentSelection, outcomes)
+    status.value = 'done'
+    // Written and skipped tracks have had their overrides retired in main, so
+    // they leave the pending list; failures keep theirs. Refetch to drop them
+    // while keeping the report banner, and bump the library so the track lists
+    // clear the "modified" marks this flush resolved.
+    markChanged()
+    rememberChoices(choices, pendingWrites.value, selection.value)
+    try {
+      showRows(await bridge.pending())
+    } catch (error) {
+      // The write is done, so this must not read as if it had failed. The
+      // rows that landed are taken off by hand; the rest are as they were.
+      const landed = new Set(
+        outcomes.filter((outcome) => outcome.status !== 'failed').map((outcome) => outcome.trackId)
+      )
+      showRows(pendingWrites.value.filter((pending) => !landed.has(pending.trackId)))
+      notice.value = `The write finished, but the list could not be refreshed: ${reason(error)}`
     }
   }
 
@@ -245,11 +261,12 @@ export function createTagWritebackState(deps: TagWritebackDeps) {
    */
   async function discardAll(): Promise<void> {
     if (status.value === 'applying') return
+    notice.value = null
     try {
       await deps.discardAll()
     } catch (error) {
-      errorMessage.value = error instanceof Error ? error.message : 'Could not discard changes.'
-      return
+      // Part of it may have gone through, so the rows are read again either way.
+      notice.value = `Your edits could not all be discarded: ${reason(error)}`
     }
     markChanged()
     await reviewPending()
@@ -263,6 +280,7 @@ export function createTagWritebackState(deps: TagWritebackDeps) {
   function reset(): void {
     status.value = 'idle'
     errorMessage.value = null
+    notice.value = null
     choices.clear()
     showRows([])
     progress.value = null
@@ -282,6 +300,7 @@ export function createTagWritebackState(deps: TagWritebackDeps) {
   return {
     status,
     errorMessage,
+    notice,
     pendingWrites,
     visibleWrites,
     agentCount,

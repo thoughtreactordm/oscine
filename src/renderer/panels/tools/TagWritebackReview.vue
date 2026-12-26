@@ -394,6 +394,17 @@ function discard(): void {
     </div>
 
     <UAlert
+      v-if="store.notice !== null"
+      class="shrink-0 rounded-none"
+      color="error"
+      variant="subtle"
+      icon="i-tabler-alert-triangle"
+      :title="store.notice"
+      :close="true"
+      @update:open="store.notice = null"
+    />
+
+    <UAlert
       v-if="store.status === 'done' && notRestored.length > 0"
       class="shrink-0 rounded-none"
       color="error"
