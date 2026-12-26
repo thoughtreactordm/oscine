@@ -511,7 +511,10 @@ export class SqliteSettingsService implements SettingsService {
   private resetTargets(key?: string, category?: string): readonly SettingDescriptor[] {
     if (key !== undefined) return [this.requireDurable(key)]
 
-    const durable = this.registry.filter((descriptor) => descriptor.scope === 'durable')
+    // A sweep, which passes over what the operator made. See `authored`.
+    const durable = this.registry.filter(
+      (descriptor) => descriptor.scope === 'durable' && !descriptor.authored
+    )
     if (category === undefined) return durable
 
     if (!SETTING_CATEGORIES.some((entry) => entry.id === category)) {

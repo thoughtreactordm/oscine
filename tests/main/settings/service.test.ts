@@ -122,7 +122,10 @@ function seed(
 
 function service(
   db: Database.Database,
-  overrides: { onChanged?: (changes: SettingsChange[]) => void } = {}
+  overrides: {
+    onChanged?: (changes: SettingsChange[]) => void
+    registry?: readonly SettingDescriptor[]
+  } = {}
 ): SqliteSettingsService {
   return new SqliteSettingsService({
     db,
@@ -334,6 +337,35 @@ describe('SqliteSettingsService', () => {
     expect(() =>
       settings.set({ key: 'test.volume', value: 50, scope: { kind: 'album', id: 1 } })
     ).toThrow(/cannot be overridden per album/)
+  })
+
+  it('leaves what the operator made out of a sweep, and resets it by name', () => {
+    const settings = service(libraryDb(), {
+      registry: [
+        TEST_VOLUME,
+        defineSetting<number>({
+          key: 'test.handmade',
+          scope: 'durable',
+          default: 0,
+          validate: integerValue(),
+          category: 'audio',
+          label: 'Handmade',
+          help: 'Stands for a saved preset.',
+          internal: true,
+          authored: true
+        })
+      ] as readonly SettingDescriptor[]
+    })
+    settings.set({ key: 'test.volume', value: 15 })
+    settings.set({ key: 'test.handmade', value: 7 })
+
+    settings.reset({ category: 'audio' })
+    expect(settings.get('test.volume')).toBe(80)
+    expect(settings.get('test.handmade')).toBe(7)
+    settings.reset({})
+    expect(settings.get('test.handmade')).toBe(7)
+    settings.reset({ key: 'test.handmade' })
+    expect(settings.get('test.handmade')).toBe(0)
   })
 
   it('resets one key, one category and everything', () => {

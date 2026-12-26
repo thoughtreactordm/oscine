@@ -376,6 +376,9 @@ export function planSettingsImport({
       // promised to carry one between machines. Unknown rows are left for the
       // same reason a reset leaves them.
       if (!descriptor.portable) continue
+      // Nor what the operator made here and the file does not mention. Its absence
+      // says the other side had none, which is not a request to delete these.
+      if (descriptor.authored) continue
       if (!stored.has(descriptor.key)) continue
       if (descriptor.key in profile.settings) continue
 

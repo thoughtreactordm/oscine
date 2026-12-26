@@ -230,6 +230,7 @@ export function durableBridgeFixture(options: DurableBridgeOptions = {}): Durabl
           : descriptors.filter(
               (descriptor) =>
                 descriptor.scope === 'durable' &&
+                !descriptor.authored &&
                 (request.category === undefined || descriptor.category === request.category)
             )
 

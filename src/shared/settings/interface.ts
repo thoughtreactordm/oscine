@@ -528,6 +528,7 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     default: {},
     validate: visualizerParamsValue(),
     internal: true,
+    authored: true,
     category: 'nowPlaying',
     label: 'Visualizer effect tuning',
     help: 'Each visualizer effect’s knob values, where they differ from its defaults.'

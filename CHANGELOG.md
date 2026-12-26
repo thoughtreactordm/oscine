@@ -88,6 +88,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Number fields**: Emptying an equalizer band's frequency, gain or Q and leaving the field puts the old value back. It used to write the lowest value the field allows.
 - **Equalizer presets**: Deleting a preset now asks first and says which albums, artists and playlists use it. Save as and Rename act on the preset and curve that were showing when you opened them, even if the track changes while you type.
 - **Equalizer presets**: You can save thousands of presets. The list used to stop growing at about fifty, with the next one disappearing. Oscine also now says so when any setting could not be saved.
+- **Reset settings**: Reverting the Audio section, or resetting everything, no longer deletes your saved equalizer presets and curve or your visualizer tuning.
 
 ## [1.2.2] - 2026-12-21
 

@@ -146,7 +146,8 @@ export interface SettingsStore extends SettingsReader {
    * A category is the unit the settings rail is divided into, so it is the unit
    * "put Audio back how it shipped" has to be expressed in. Internal keys carry a
    * category precisely so a sweep reaches them — closing every tab is part of
-   * resetting Interface — even though they have no row of their own.
+   * resetting Interface — even though they have no row of their own. The ones that
+   * hold the operator's own work are the exception: see `authored`.
    */
   resetCategory(category: SettingCategoryId): Promise<void>
   /**
@@ -812,7 +813,8 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
    */
   async function sweep(category: SettingCategoryId | null): Promise<void> {
     const scoped = descriptors.filter(
-      (descriptor) => category === null || descriptor.category === category
+      (descriptor) =>
+        !descriptor.authored && (category === null || descriptor.category === category)
     )
     for (const descriptor of scoped) {
       if (descriptor.scope === 'view') view.reset(descriptor.key)

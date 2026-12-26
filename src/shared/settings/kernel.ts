@@ -213,6 +213,16 @@ export interface SettingDefinition<
    */
   internal?: boolean
   /**
+   * Holds something the operator made rather than a choice between what Oscine
+   * offers: a saved equalizer preset, a tuned effect.
+   *
+   * A preference that is reset can be chosen again and a thing that is deleted has
+   * to be made again, so nothing that sweeps many keys at once touches one of
+   * these — reverting a section, resetting everything, or a replace import of a
+   * file that says nothing about it. Resetting the key by name still does.
+   */
+  authored?: boolean
+  /**
    * The platforms whose settings surface draws this row. Omit for all of them.
    *
    * Presentation only, like the flags below: the key is registered, validated
@@ -260,6 +270,7 @@ export interface SettingDescriptor<
   /** The key that has to be truthy for this row to be live, or null. */
   readonly gatedBy: SettingGate | null
   readonly internal: boolean
+  readonly authored: boolean
   /** Null for every platform. */
   readonly platforms: readonly SettingPlatform[] | null
   readonly advanced: boolean
@@ -304,6 +315,7 @@ export function defineSetting<
     order = 0,
     gatedBy,
     internal = false,
+    authored = false,
     platforms,
     advanced = false,
     requiresRestart = false
@@ -378,6 +390,7 @@ export function defineSetting<
     order,
     gatedBy: gatedBy ? Object.freeze({ ...gatedBy }) : null,
     internal,
+    authored,
     platforms: platforms ? Object.freeze([...platforms]) : null,
     advanced,
     requiresRestart
