@@ -1,4 +1,5 @@
 import Database from 'better-sqlite3'
+import { backUpDatabase, pruneBackups } from './backup'
 import { migrate, type MigrationResult } from './migrate'
 import { MIGRATIONS } from './migrations'
 
@@ -46,11 +47,42 @@ export function openDatabase(filePath: string): OpenDatabaseResult {
     // throwing SQLITE_BUSY at the user.
     db.pragma('busy_timeout = 5000')
 
+    const before = db.pragma('user_version', { simple: true }) as number
+    const backedUp = before > 0 && before < MIGRATIONS.length && tryBackUp(db, filePath, before)
     const migration = migrate(db, MIGRATIONS)
+    if (backedUp) tryPrune(filePath, before)
     return { db, migration }
   } catch (error) {
     // A half-open connection would keep the file and its -wal locked.
     db.close()
     throw error
+  }
+}
+
+/**
+ * A copy of the library before its schema changes, or a line in the log.
+ *
+ * A copy that cannot be made never stops the launch. The migration is as safe
+ * without one as every migration before this existed, and a full disk is not a
+ * reason to keep someone out of their library.
+ */
+function tryBackUp(db: Database.Database, filePath: string, version: number): boolean {
+  if (db.memory) return false
+  try {
+    const startedAt = Date.now()
+    const copy = backUpDatabase(db, filePath, version)
+    console.info(`[db] ${copy} — copied before migrating, ${Date.now() - startedAt} ms`)
+    return true
+  } catch (error) {
+    console.warn('[db] could not copy the library before migrating it:', error)
+    return false
+  }
+}
+
+function tryPrune(filePath: string, version: number): void {
+  try {
+    pruneBackups(filePath, version)
+  } catch (error) {
+    console.warn('[db] could not remove an older copy of the library:', error)
   }
 }

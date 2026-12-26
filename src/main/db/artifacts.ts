@@ -160,6 +160,11 @@ export const THEMES_ARTIFACT: UserDataArtifact = {
  * `location.ts` derives its filenames from this, so a path that exists without
  * an entry here is not possible: there is nowhere else for the name to come
  * from.
+ *
+ * One file is not listed, because its name carries a schema version: the copy of
+ * the library `backup.ts` takes before a migration, `library.db.v33.bak`. It is
+ * the whole library, so an exporter must refuse it for every reason it has to
+ * refuse `library.db` itself.
  */
 export const USER_DATA_ARTIFACTS: readonly UserDataArtifact[] = [
   LIBRARY_DATABASE_ARTIFACT,
