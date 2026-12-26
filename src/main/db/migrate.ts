@@ -72,7 +72,7 @@ export class SchemaTooNewError extends Error {
   ) {
     super(
       `Database schema version ${found} is newer than this build supports (${supported}). ` +
-        'This library was written by a newer version of Fermata.'
+        'This library was written by a newer version of Oscine.'
     )
     this.name = 'SchemaTooNewError'
   }

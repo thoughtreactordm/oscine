@@ -983,7 +983,7 @@ export class SqliteLibraryService implements LibraryService {
       code: 'ENOSPC',
       message:
         'Live library updates are unavailable because Linux exhausted its inotify watches. ' +
-        'Increase fs.inotify.max_user_watches, then restart Fermata. This folder will still ' +
+        'Increase fs.inotify.max_user_watches, then restart Oscine. This folder will still ' +
         'be reconciled at startup.'
     })
   }

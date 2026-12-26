@@ -273,7 +273,7 @@ describe('live watcher reconciliation', () => {
         kind: 'watch-degraded',
         rootId: added!.id,
         code: 'ENOSPC',
-        message: expect.stringContaining('fs.inotify.max_user_watches')
+        message: expect.stringMatching(/fs\.inotify\.max_user_watches, then restart Oscine/)
       })
     ])
     const attempts = adapter.attempts
