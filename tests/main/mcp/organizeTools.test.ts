@@ -163,6 +163,20 @@ describe('organize tools', () => {
     for (const tool of ORGANIZE_TOOLS) expect(hidden).not.toContain(tool)
   })
 
+  it('lands any order, however many entries go into the one gap', async () => {
+    const created = await call('create_playlist', { name: 'Shuffled' })
+    const playlistId = created.playlistId as number
+    await call('add_to_playlist', { playlistId, trackIds: tracks })
+    // Every order is a permutation of the last, so ids and positions drift
+    // apart and each call has to rebalance somewhere in the middle of its moves.
+    for (const stride of [109, 57, 173, 3]) {
+      const current = entries(playlistId).map((entry) => entry.id)
+      const target = current.map((_, i) => current[(i * stride) % current.length]!)
+      await call('set_playlist_order', { playlistId, entryIds: target })
+      expect(entries(playlistId).map((entry) => entry.id)).toEqual(target)
+    }
+  })
+
   it('builds, reorders and edits a 200-track playlist live, and one Revert undoes it', async () => {
     const { changesetId } = await call('begin_changeset', { description: 'Build a mix' })
     const before = libraryState()

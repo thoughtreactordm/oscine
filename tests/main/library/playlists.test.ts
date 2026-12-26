@@ -284,6 +284,63 @@ describe('fractional positions', () => {
     expect(rows[0].id).toBe(headEntry)
   })
 
+  it('keeps the order of a long playlist whose ids are out of step with it', () => {
+    // The rebalance used to re-rank rows against positions it had already
+    // written. That only shows once ids and positions disagree over a few
+    // hundred rows, which is any playlist that has been arranged by hand.
+    const tracks = seedTracks(500)
+    const playlistId = newPlaylist()
+    store.addTracks(playlistId, tracks.slice(0, 400), { at: 'end' }, tick())
+    const setPosition = db.prepare('UPDATE playlist_entries SET position = ? WHERE id = ?')
+    entryIds(playlistId).forEach((id, index) => setPosition.run((index * 149) % 400, id))
+
+    const expected = entryIds(playlistId)
+    const anchor = expected[200]
+    for (const track of tracks.slice(400)) {
+      const before = new Set(expected)
+      store.addTracks(playlistId, [track], { at: 'before', entryId: anchor }, tick())
+      const added = entryIds(playlistId).filter((id) => !before.has(id))
+      expect(added).toHaveLength(1)
+      expected.splice(expected.indexOf(anchor), 0, added[0])
+      expect(entryIds(playlistId)).toEqual(expected)
+    }
+    expect(positions(playlistId).every((row) => Number.isInteger(row.position))).toBe(false)
+  })
+
+  it('rebalances for a move as well, leaving every other playlist alone', () => {
+    const tracks = seedTracks(300)
+    const playlistId = newPlaylist()
+    const other = newPlaylist('Other')
+    store.addTracks(playlistId, tracks, { at: 'end' }, tick())
+    store.addTracks(other, tracks.slice(0, 5), { at: 'end' }, tick())
+    const untouched = positions(other)
+    const setPosition = db.prepare('UPDATE playlist_entries SET position = ? WHERE id = ?')
+    entryIds(playlistId).forEach((id, index) => setPosition.run((index * 149) % 300, id))
+
+    const expected = entryIds(playlistId)
+    const anchor = expected[10]
+    for (let index = 0; index < 120; index += 1) {
+      const moving = expected.pop()!
+      expected.splice(expected.indexOf(anchor), 0, moving)
+      store.moveEntries(playlistId, [moving], { at: 'before', entryId: anchor }, tick())
+      expect(entryIds(playlistId)).toEqual(expected)
+    }
+    expect(positions(other)).toEqual(untouched)
+  })
+
+  it('lands next to the anchor even when other entries share its position', () => {
+    const tracks = seedTracks(5)
+    const playlistId = newPlaylist()
+    store.addTracks(playlistId, tracks.slice(0, 3), { at: 'end' }, tick())
+    db.prepare('UPDATE playlist_entries SET position = 7 WHERE playlist_id = ?').run(playlistId)
+    const [first, , last] = entryIds(playlistId)
+
+    store.addTracks(playlistId, [tracks[3]], { at: 'after', entryId: first }, tick())
+    store.addTracks(playlistId, [tracks[4]], { at: 'before', entryId: last }, tick())
+
+    expect(trackOrder(playlistId)).toEqual([tracks[0], tracks[3], tracks[1], tracks[4], tracks[2]])
+  })
+
   it('reports an exhausted interval instead of writing colliding positions', () => {
     // The arithmetic in isolation, at the limit a rebalance is meant to rescue.
     expect(spread(1, 2, 1)).toEqual([1.5])
