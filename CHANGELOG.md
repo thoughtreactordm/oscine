@@ -48,6 +48,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Sign-ins on Linux**: The system's credential store is found when `XDG_DATA_DIRS` is set but empty, so scrobbling sign-ins can be saved there.
 - **Measure ReplayGain**: Albums fully measured by a run you canceled now get their album gain. Albums left without one by an earlier canceled run are completed the next time Oscine starts.
 - **Measure ReplayGain**: Starting a measurement just as another finishes works. Before, it could fail and leave a run that looked active and blocked new ones until Oscine was restarted.
+- **Measure ReplayGain**: The number of tracks that couldn't be measured no longer drops to zero after you measure a few other tracks.
 
 ## [1.2.2] - 2026-12-21
 

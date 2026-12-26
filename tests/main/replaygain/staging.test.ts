@@ -118,7 +118,7 @@ describe('ReplayGainStagingService — Decision C', () => {
     expect(staged(measured)).toEqual({})
   })
 
-  it('reports a track the latest job failed as failed', () => {
+  it('reports a track as failed until a later job has tried it again', () => {
     const albumId = addAlbum('Failed')
     addTrack('a.flac', { albumId, source: 'computed', gain: -7, peak: 0.9, albumGain: -7 })
     const bad = addTrack('b.flac', { albumId })
@@ -132,6 +132,10 @@ describe('ReplayGainStagingService — Decision C', () => {
     db.prepare(
       "INSERT INTO replaygain_job_items (job_id, track_id, status, error) VALUES (?, ?, 'failed', 'x')"
     ).run(jobId, bad)
+    // Newer, and about none of these tracks.
+    db.prepare(
+      "INSERT INTO replaygain_jobs (state, created_at, updated_at) VALUES ('completed', 2, 2)"
+    ).run()
 
     expect(staging.stage().skipped).toEqual([{ albumId, reason: 'failed' }])
   })

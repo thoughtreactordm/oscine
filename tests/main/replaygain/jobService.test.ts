@@ -532,7 +532,7 @@ describe('ReplayGainJobService', () => {
       expect(await job.summary()).toEqual({ tagged: 1, computed: 1, missing: 2, failed: 0 })
     })
 
-    it('reports failures from the latest job only, as a subset of missing', async () => {
+    it('reports failures until the track is tried again, as a subset of missing', async () => {
       addTrack('good.flac')
       addTrack('bad.flac')
       let failBad = true
@@ -547,10 +547,16 @@ describe('ReplayGainJobService', () => {
       await waitFor(job, (state) => state?.state === 'completed')
       expect(await job.summary()).toEqual({ tagged: 0, computed: 1, missing: 1, failed: 1 })
 
+      // A job about something else is not an answer.
+      const other = addTrack('other.flac', { source: 'tag', gain: -7, peak: 0.9 })
+      const scoped = await job.start({ trackIds: [other], force: true })
+      await waitFor(job, (state) => state?.jobId === scoped.jobId && state.state === 'completed')
+      expect(await job.summary()).toEqual({ tagged: 0, computed: 2, missing: 1, failed: 1 })
+
       failBad = false
       const retry = await job.start()
       await waitFor(job, (state) => state?.jobId === retry.jobId && state.state === 'completed')
-      expect(await job.summary()).toEqual({ tagged: 0, computed: 2, missing: 0, failed: 0 })
+      expect(await job.summary()).toEqual({ tagged: 0, computed: 3, missing: 0, failed: 0 })
     })
 
     it('drops a failure a rescan has since resolved with a real tag', async () => {

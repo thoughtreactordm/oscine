@@ -41,6 +41,26 @@ interface ProgressRow extends JobRow {
 /** `IN (...)` over the four ReplayGain override keys, as literal SQL. */
 const RG_KEYS_SQL = REPLAYGAIN_TAG_KEYS.map((key) => `'${key}'`).join(', ')
 
+/**
+ * That item `i` is a failure no later job has answered.
+ *
+ * Any job can be about a few tracks only, so the latest one says nothing about
+ * the rest. A later attempt that is queued in a job still to be worked through
+ * counts as an answer, because the track is being retried; one left pending by
+ * a job that has ended does not.
+ *
+ * `CROSS JOIN` here and where this is used, because SQLite takes it as the order
+ * to join in: jobs first, then one seek per job. Left to choose, it reads every
+ * item of every later job for each failure, which is seconds on a large library.
+ */
+export const STANDING_FAILURE_SQL = `
+  i.status = 'failed' AND NOT EXISTS (
+    SELECT 1 FROM replaygain_jobs later
+    CROSS JOIN replaygain_job_items again ON again.job_id = later.id AND again.track_id = i.track_id
+    WHERE later.id > i.job_id
+      AND (again.status <> 'pending' OR later.state NOT IN ('cancelled', 'completed')))
+`
+
 const PROGRESS_SQL = `
   SELECT j.id AS id, j.state AS state, j.created_at AS createdAt,
          j.updated_at AS updatedAt,
@@ -154,9 +174,8 @@ export class ReplayGainJobStore {
   /**
    * Library-wide counts for the Measure control.
    *
-   * One pass over `tracks` for the three buckets, and the failure count is
-   * read against the latest job only — `createJob` re-queues every untagged
-   * track, so an older job's failure has already been retried or superseded.
+   * One pass over `tracks` for the three buckets, and a failure counts until a
+   * later job has tried the track again (`STANDING_FAILURE_SQL`).
    * The `rg_source IS NULL` join drops a failure a rescan has since resolved
    * with a real tag.
    */
@@ -172,11 +191,10 @@ export class ReplayGainJobStore {
     const failed = this.db
       .prepare(
         `SELECT count(*) AS n
-         FROM replaygain_job_items i
-         JOIN tracks t ON t.id = i.track_id
-         WHERE i.job_id = (SELECT max(id) FROM replaygain_jobs)
-           AND i.status = 'failed'
-           AND t.rg_source IS NULL`
+         FROM replaygain_jobs j
+         CROSS JOIN replaygain_job_items i ON i.job_id = j.id
+         CROSS JOIN tracks t ON t.id = i.track_id
+         WHERE ${STANDING_FAILURE_SQL} AND t.rg_source IS NULL`
       )
       .get() as { n: number }
     return { ...buckets, failed: failed.n }
