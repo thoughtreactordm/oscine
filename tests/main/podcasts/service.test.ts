@@ -283,6 +283,44 @@ describe('SqlitePodcastService', () => {
     }
   })
 
+  it('treats a trailing slash or a fragment as the same feed', async () => {
+    const fetchImpl = vi.fn(
+      async () => new Response(FEED, { status: 200 })
+    ) as unknown as typeof fetch
+    const { db, podcasts } = service(fetchImpl)
+    try {
+      const podcast = await podcasts.subscribe('https://example.com/feed/')
+      expect(podcast.feedUrl).toBe('https://example.com/feed/')
+      for (const again of ['https://example.com/feed', 'https://example.com/feed/#top']) {
+        await expect(podcasts.subscribe(again)).rejects.toMatchObject({ code: 'conflict' })
+      }
+      const imported = await podcasts.importOpml(
+        '<opml><outline xmlUrl="https://example.com/feed"/></opml>'
+      )
+      expect(imported).toEqual({ subscribed: [], failed: [] })
+      expect(await podcasts.listPodcasts()).toHaveLength(1)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('subscribes once when the same feed is added twice at the same time', async () => {
+    const fetchImpl = vi.fn(
+      async () => new Response(FEED, { status: 200 })
+    ) as unknown as typeof fetch
+    const { db, podcasts } = service(fetchImpl)
+    try {
+      const results = await Promise.allSettled([
+        podcasts.subscribe('https://example.com/feed'),
+        podcasts.subscribe('https://example.com/feed/')
+      ])
+      expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected'])
+      expect(await podcasts.listPodcasts()).toHaveLength(1)
+    } finally {
+      db.close()
+    }
+  })
+
   it('searches the injected Apple catalogue', async () => {
     const fetchImpl = vi.fn(
       async () => new Response(FEED, { status: 200 })

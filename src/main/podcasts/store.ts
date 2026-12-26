@@ -196,24 +196,6 @@ WHERE p.id = ?
     return row ? mapPodcast(row) : null
   }
 
-  findByFeedUrl(feedUrl: string): Podcast | null {
-    const row = this.db
-      .prepare(
-        `
-SELECT
-  p.id, p.feed_url, p.title, p.author, p.description, p.site_url, p.artwork_hash,
-  p.subscribed_at, p.last_fetched_at, p.last_error, p.auto_download, p.keep_last,
-  (SELECT COUNT(*) FROM episodes e WHERE e.podcast_id = p.id) AS episode_count,
-  (SELECT COUNT(*) FROM episodes e WHERE e.podcast_id = p.id AND e.rel_path IS NULL) AS undownloaded_count,
-  (SELECT COUNT(*) FROM episodes e WHERE e.podcast_id = p.id AND e.played = 0) AS unplayed_count
-FROM podcasts p
-WHERE p.feed_url = ?
-`
-      )
-      .get(feedUrl) as PodcastRow | undefined
-    return row ? mapPodcast(row) : null
-  }
-
   insertPodcast(input: {
     feedUrl: string
     title: string

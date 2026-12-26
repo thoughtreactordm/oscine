@@ -164,12 +164,11 @@ export class SqlitePodcastService implements PodcastService {
 
   async subscribe(feedUrl: string): Promise<Podcast> {
     const url = normalizeFeedUrl(feedUrl)
-    const existing = this.store.findByFeedUrl(url)
-    if (existing) {
-      throw new OscineError('conflict', 'Already subscribed to that feed.')
-    }
+    this.refuseDuplicate(url)
 
     const feed = await this.fetchFeed(url)
+    // Asked again because the fetch took a while and a second click did not.
+    this.refuseDuplicate(url)
     const subscribedAt = this.now()
     const podcastId = this.store.insertPodcast({
       feedUrl: url,
@@ -188,6 +187,21 @@ export class SqlitePodcastService implements PodcastService {
     if (!podcast) throw new OscineError('internal', 'Subscription vanished after insert.')
     this.invalidateDiscoverCaches()
     return podcast
+  }
+
+  /**
+   * Compared by the catalogue's key, so a trailing slash or a fragment is the
+   * same feed. The stored address stays as the user gave it, because some hosts
+   * answer only one of the two spellings.
+   */
+  private isSubscribed(feedUrl: string): boolean {
+    return this.subscribedFeedKeys().has(normalizeCatalogFeedUrl(feedUrl))
+  }
+
+  private refuseDuplicate(feedUrl: string): void {
+    if (this.isSubscribed(feedUrl)) {
+      throw new OscineError('conflict', 'Already subscribed to that feed.')
+    }
   }
 
   async unsubscribe(podcastId: number): Promise<void> {
@@ -404,7 +418,7 @@ export class SqlitePodcastService implements PodcastService {
     const failed: ImportOpmlResult['failed'] = []
     for (const outline of outlines) {
       try {
-        if (this.store.findByFeedUrl(normalizeFeedUrl(outline.feedUrl))) continue
+        if (this.isSubscribed(normalizeFeedUrl(outline.feedUrl))) continue
         subscribed.push(await this.subscribe(outline.feedUrl))
       } catch (error) {
         failed.push({ feedUrl: outline.feedUrl, message: errorMessage(error) })
