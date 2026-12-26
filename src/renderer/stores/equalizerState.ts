@@ -64,8 +64,12 @@ export interface EqualizerState {
    * a boost without redrawing the curve — see `suggestedPreampDb`.
    */
   setPreamp: (db: number) => void
-  /** Save the current curve as a new named preset; returns its generated id. */
-  savePreset: (name: string) => string
+  /**
+   * Save a curve as a new named preset; returns its generated id. The live curve
+   * unless `spec` says otherwise, which is how a prompt saves the one it was opened
+   * on however long the operator took to name it.
+   */
+  savePreset: (name: string, spec?: EqualizerSpec) => string
   /**
    * Overwrite an existing preset's spec with the live curve, keeping its id and
    * name. This is the preset bar's "Save" (against "Save as…"): it clears the
@@ -200,11 +204,12 @@ export function createEqualizerState(
     void settings.set(AUDIO_EQ_PRESETS.key, next)
   }
 
-  function savePreset(name: string): string {
-    const preset: EqualizerPreset = { id: newId(), name, spec: structuredClone(active.value) }
+  function savePreset(name: string, spec: EqualizerSpec = active.value): string {
+    const preset: EqualizerPreset = { id: newId(), name, spec: structuredClone(spec) }
     writePresets([...presets.value, preset])
-    // Saving selects the new preset, so the pane shows its name and not "(modified)".
-    selectedId.value = preset.id
+    // Saving selects the new preset, so the pane shows its name and not "(modified)" —
+    // as long as it is still the curve on screen.
+    if (sameSettingValue(preset.spec, active.value)) selectedId.value = preset.id
     return preset.id
   }
 

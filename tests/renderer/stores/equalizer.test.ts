@@ -78,6 +78,19 @@ describe('createEqualizerState', () => {
     expect(eq.presets.value).toEqual([{ id: 'id-1', name: 'Bass boost', spec: bassBoost }])
   })
 
+  it('saves the curve it is handed, and selects it only while that is the live one', () => {
+    const store = settingsStoreFixture()
+    const eq = state(store.settings)
+    eq.active.value = bassBoost
+    const opened = eq.active.value
+    // What a track change does under an open Save as… prompt.
+    eq.active.value = trebleLift
+
+    const id = eq.savePreset('Bass', opened)
+    expect(eq.presets.value).toEqual([{ id, name: 'Bass', spec: bassBoost }])
+    expect(eq.appliedPresetId.value).toBeNull()
+  })
+
   it('preserves preset ids across a reload of the state', () => {
     const store = settingsStoreFixture()
     const eq = state(store.settings)

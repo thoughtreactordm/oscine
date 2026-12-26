@@ -86,6 +86,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Equalizer**: Changes made with Edit override on are kept when the track changes. They carry on through an album that shares the preset, and come back, still unsaved, the next time that preset plays. Undo can no longer put your own curve into a track's override.
 - **Equalizer import**: A profile's gain or pre-amp written with a plus sign is no longer read as 0 dB, and a bandwidth in octaves is understood. Any filter that cannot be imported, such as a shelf with a fixed 6 or 12 dB slope, is now named instead of being left out without a word.
 - **Number fields**: Emptying an equalizer band's frequency, gain or Q and leaving the field puts the old value back. It used to write the lowest value the field allows.
+- **Equalizer presets**: Deleting a preset now asks first and says which albums, artists and playlists use it. Save as and Rename act on the preset and curve that were showing when you opened them, even if the track changes while you type.
 
 ## [1.2.2] - 2026-12-21
 

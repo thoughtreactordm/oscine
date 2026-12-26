@@ -602,3 +602,20 @@ export function createRafBatch(
     }
   }
 }
+
+/** What deleting a preset costs, for the question that is asked first. */
+export function presetDeleteMessage(
+  presetId: string,
+  assignments: readonly { readonly presetId: string; readonly scope: { readonly kind: string } }[]
+): string {
+  const counts = (['album', 'artist', 'playlist'] as const).flatMap((kind) => {
+    const count = assignments.filter(
+      (row) => row.presetId === presetId && row.scope.kind === kind
+    ).length
+    return count === 0 ? [] : [`${count} ${kind}${count === 1 ? '' : 's'}`]
+  })
+  if (counts.length === 0) return 'The curve you are hearing stays as it is.'
+  const used =
+    counts.length === 1 ? counts[0] : `${counts.slice(0, -1).join(', ')} and ${counts.at(-1)}`
+  return `It is assigned to ${used}, which will play with your own curve instead.`
+}
