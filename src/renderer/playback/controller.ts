@@ -517,6 +517,8 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
   let stereoSubscribers = 0
   let releaseSchedulerStereo: (() => void) | null = null
   let order: PlayOrder | null = null
+  /** How many times the listener has picked something to play. See `startCount`. */
+  let starts = 0
 
   /**
    * The unshuffled ordering, kept alongside `order` for the whole time a
@@ -777,6 +779,7 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
     // before anything else so an autostart path can never leave a stale one
     // behind for the next `resume` to act on.
     pendingResume = null
+    if (options?.autostart !== false) starts++
     baseOrder = base
     sessionScope = scope
 
@@ -1252,6 +1255,7 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
     const from = position.value
     const entry = queue.entry(entryId)
     if (!from || !entry) return
+    starts++
     // The same synchronous shift `next` performs, for the same reason.
     queue.takeThrough(entry.id)
     await goToPosition(
@@ -1789,6 +1793,12 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
     setShuffle,
     toggleShuffle,
     stop,
+    /**
+     * Rises each time the listener starts something: a scope, or a queued row
+     * out of turn. Not on Next or on tracks following one another. For a play
+     * that has to wait, to tell whether it was overtaken (`deferredStart.ts`).
+     */
+    startCount: () => starts,
     /**
      * Time-domain samples of the audible track, for the waveform ribbon.
      *

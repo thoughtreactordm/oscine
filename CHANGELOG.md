@@ -29,6 +29,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Podcasts**: An episode you download yourself is no longer deleted later by the keep-newest limit when auto-download reached the same episode while it was still downloading.
 - **Podcasts**: Unsubscribing, or removing downloads, stops that show's running downloads and refreshes first. Before, one could finish later and attach its file or episodes to a different show.
 - **Podcasts**: Unsubscribe and Remove downloads ask first and say how many downloaded episodes will be deleted. A show with nothing downloaded or played is still removed straight away.
+- **Podcasts**: Playing an episode that has to download first no longer replaces music you started while it was downloading. The episode is ready in the list instead.
 
 ## [1.2.2] - 2026-12-21
 

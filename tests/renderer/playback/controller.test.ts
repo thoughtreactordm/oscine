@@ -2958,6 +2958,26 @@ describe('createPlaybackController', () => {
     })
   })
 
+  describe('counting what the listener started', () => {
+    it('rises on a new scope and on a queued row picked out of turn', async () => {
+      const h = harness({ playlistTotal: 4 })
+      expect(h.controller.startCount()).toBe(0)
+      await h.controller.playFromPlaylist({ playlistId: 7, index: 0 })
+      expect(h.controller.startCount()).toBe(1)
+      h.controller.enqueue([track(42)])
+      await h.controller.playQueued(h.controller.queuedUserEntries.value[0]!.id)
+      expect(h.controller.startCount()).toBe(2)
+    })
+
+    it('does not rise on Next or on stopping', async () => {
+      const h = harness({ playlistTotal: 4 })
+      await h.controller.playFromPlaylist({ playlistId: 7, index: 0 })
+      await h.controller.next()
+      h.controller.stop()
+      expect(h.controller.startCount()).toBe(1)
+    })
+  })
+
   describe('queue-session restore (G2, W14-6)', () => {
     const EMPTY = { intent: null, baseIndex: 0, trackId: null, elapsedMs: 0 }
 
