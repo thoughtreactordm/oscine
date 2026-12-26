@@ -86,6 +86,11 @@ export interface StubScrobbleTarget extends ScrobbleTarget {
    * `calls.disconnected`.
    */
   setConnected(connected: boolean): void
+  /**
+   * Stop being able to send without having been signed out of: what a refused
+   * session and a locked keyring both look like.
+   */
+  setLapsed(): void
   /** Be signed in as somebody else from now on. */
   setUsername(username: string): void
 }
@@ -103,6 +108,7 @@ export function createStubScrobbleTarget(
   }
 
   let connected = options.connected ?? true
+  let lapsed = false
 
   const submitResponders: StubSubmitResponder[] = []
   const loveResponders: StubLoveResponder[] = []
@@ -135,6 +141,7 @@ export function createStubScrobbleTarget(
     capabilities,
     calls,
     connection,
+    owner: () => (connected || lapsed ? { username } : null),
     queueSubmit: (...responders: StubSubmitResponder[]): void => {
       submitResponders.push(...responders)
     },
@@ -147,6 +154,10 @@ export function createStubScrobbleTarget(
     setConnected: (next: boolean): void => {
       connected = next
     },
+    setLapsed: (): void => {
+      connected = false
+      lapsed = true
+    },
     setUsername: (next: string): void => {
       username = next
     },
@@ -157,6 +168,7 @@ export function createStubScrobbleTarget(
     },
     disconnect: async (): Promise<void> => {
       calls.disconnected += 1
+      lapsed = false
       connected = false
     },
     nowPlaying: async (payload: NowPlayingPayload): Promise<void> => {

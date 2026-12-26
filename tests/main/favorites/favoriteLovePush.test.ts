@@ -332,6 +332,13 @@ describe('forward-only', () => {
     expect(queue()).toHaveLength(1)
   })
 
+  it('keeps queueing hearts for an account whose sign-in has stopped working', async () => {
+    const target = connected()
+    target.setLapsed()
+    await service([target]).toggle(seedTrack())
+    expect(queue()).toHaveLength(1)
+  })
+
   it('never reads a service’s loved tracks back in', () => {
     // D18: `track_favorites` is authoritative and local. There is no conflict
     // rule for "loved there, un-hearted here" and no right one to write, so the
@@ -351,6 +358,7 @@ describe('forward-only', () => {
       'disconnect',
       'love',
       'nowPlaying',
+      'owner',
       'submit',
       'unlove'
     ])

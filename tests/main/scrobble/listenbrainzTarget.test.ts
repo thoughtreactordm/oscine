@@ -302,6 +302,29 @@ describe('createListenbrainzTarget', () => {
       expect(harness.credentials.read('listenbrainz')).toBeNull()
     })
 
+    it('stays somebody’s after a 401, until they sign out', async () => {
+      const lb = await connected(() => ({
+        ok: false,
+        failure: { kind: 'rejected', message: 'No.' },
+        status: 401
+      }))
+      await lb.submit([submission(7, 1000)])
+      expect(lb.connection().connected).toBe(false)
+      expect(lb.owner()).toEqual({ username: 'operator' })
+      await lb.disconnect()
+      expect(lb.owner()).toBeNull()
+    })
+
+    it('comes back when a keyring that was locked at launch is unlocked', async () => {
+      harness.credentials.write('listenbrainz', { username: 'operator', secret: 'user-token-abc' })
+      harness.sealer.available = false
+      const lb = target(fakeTransport())
+      expect(lb.connection().connected).toBe(false)
+      expect(lb.owner()).toEqual({ username: null })
+      harness.sealer.available = true
+      expect(lb.connection().connected).toBe(true)
+    })
+
     it('drops only the listen a 400 is about, not the thousand around it', async () => {
       const lb = await connected((_token, body) =>
         body.payload.some((listen) => listen.track_metadata.track_name === 'Track 417')

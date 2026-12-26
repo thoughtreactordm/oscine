@@ -61,7 +61,8 @@ export function createScrobbleStatusService({
   const status = (): ScrobbleStatusResult => ({
     targets: accounts.connections().map((connection): ScrobbleTargetStatus => {
       const { target } = connection
-      const account = connection.username ?? undefined
+      const owner = accounts.target(target)?.owner() ?? null
+      const account = owner?.username ?? undefined
       return {
         ...connection,
         queueDepth: outbox.depth(target, account),
@@ -70,7 +71,8 @@ export function createScrobbleStatusService({
         // the reason matters most, and it is also the case where `connected`
         // has just gone false.
         lastError: outbox.lastError(target, account),
-        held: account === undefined ? [] : outbox.heldForOthers(target, account)
+        held: account === undefined ? [] : outbox.heldForOthers(target, account),
+        lapsed: connection.connected ? null : owner
       }
     })
   })

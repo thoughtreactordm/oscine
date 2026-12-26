@@ -812,9 +812,7 @@ if (!app.requestSingleInstanceLock()) {
 
     const scrobble = createScrobbleAccounts({
       targets: scrobbleTargets,
-      onLeaving: ({ target, username }) => {
-        if (username !== null) scrobbleOutbox.adopt(target, username)
-      },
+      onLeaving: (target, username) => scrobbleOutbox.adopt(target, username),
       onChanged: () => {
         broadcastScrobbleStatus()
         // Connecting an account is the moment a queue that has been filling up

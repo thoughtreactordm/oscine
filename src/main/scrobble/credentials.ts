@@ -47,7 +47,7 @@
  */
 
 import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
-import type { ScrobbleTargetId } from '@shared/scrobble'
+import type { ScrobbleOwner, ScrobbleTargetId } from '@shared/scrobble'
 import { SCROBBLE_TARGET_IDS } from '@shared/scrobble'
 
 /** What one target's sign-in produced. Never leaves main (D19). */
@@ -110,6 +110,20 @@ export interface ScrobbleCredentialStore {
   available(): boolean
   /** The stored credential for a target, or `null`. Never fails outward. */
   read(target: ScrobbleTargetId): ScrobbleCredential | null
+  /**
+   * Who is signed in, whether or not the credential can be used.
+   *
+   * `null` only when nothing is stored. A sealed blob that cannot be opened,
+   * because the keyring is still locked or has been reset, is somebody signed in
+   * whose name is not readable at the moment.
+   */
+  owner(target: ScrobbleTargetId): ScrobbleOwner | null
+  /**
+   * The service has refused this credential. Drops the secret and keeps the
+   * name, so that plays can still be queued for the account until it is
+   * connected again or signed out of. Idempotent.
+   */
+  refuse(target: ScrobbleTargetId): void
   /** Seal and store. Throws `CredentialSealingUnavailableError` if it cannot. */
   write(target: ScrobbleTargetId, credential: ScrobbleCredential): void
   /** Forget one target's credential. Idempotent. */
@@ -165,6 +179,31 @@ export function createScrobbleCredentialStore({
 }): ScrobbleCredentialStore {
   const load = (): CredentialFile => parseFile(io.read())
 
+  /** The sealed JSON, or `null` when it cannot be opened or is not ours. */
+  const open = (sealed: string): { username: string; secret: string } | null => {
+    // Checked here as well as at write time because the two are separated by a
+    // restart: a keyring that was running when the credential was stored may
+    // not be running now, and that is a "not connected", not a crash.
+    if (!sealer.isEncryptionAvailable()) return null
+    try {
+      const plain: unknown = JSON.parse(sealer.decryptString(Buffer.from(sealed, 'base64')))
+      if (typeof plain !== 'object' || plain === null) return null
+      const { username, secret } = plain as { username?: unknown; secret?: unknown }
+      if (typeof username !== 'string' || typeof secret !== 'string') return null
+      return { username, secret }
+    } catch {
+      // Sealed by a different user, a different machine, or a keyring that has
+      // since been reset. Not recoverable and not an error worth surfacing: the
+      // operator can sign in again.
+      return null
+    }
+  }
+
+  const seal = (credential: ScrobbleCredential): string =>
+    sealer
+      .encryptString(JSON.stringify({ username: credential.username, secret: credential.secret }))
+      .toString('base64')
+
   const save = (file: CredentialFile): void => {
     // An empty map removes the file rather than writing `{"targets":{}}`. The
     // operator's "disconnect everything" should leave nothing behind on disk to
@@ -181,32 +220,31 @@ export function createScrobbleCredentialStore({
 
     read: (target): ScrobbleCredential | null => {
       const sealed = load().targets[target]
-      if (sealed === undefined) return null
-      // Checked here as well as at write time because the two are separated by a
-      // restart: a keyring that was running when the credential was stored may
-      // not be running now, and that is a "not connected", not a crash.
-      if (!sealer.isEncryptionAvailable()) return null
-      try {
-        const plain: unknown = JSON.parse(sealer.decryptString(Buffer.from(sealed, 'base64')))
-        if (typeof plain !== 'object' || plain === null) return null
-        const { username, secret } = plain as { username?: unknown; secret?: unknown }
-        if (typeof username !== 'string' || typeof secret !== 'string') return null
-        if (secret === '') return null
-        return { username, secret }
-      } catch {
-        // Sealed by a different user, a different machine, or a keyring that has
-        // since been reset. Not recoverable and not an error worth surfacing:
-        // the operator is simply signed out and can sign in again.
-        return null
-      }
+      const credential = sealed === undefined ? null : open(sealed)
+      // An empty secret is what `refuse` leaves behind.
+      return credential === null || credential.secret === '' ? null : credential
+    },
+
+    owner: (target): ScrobbleOwner | null => {
+      const sealed = load().targets[target]
+      return sealed === undefined ? null : { username: open(sealed)?.username ?? null }
+    },
+
+    refuse: (target): void => {
+      const file = load()
+      const sealed = file.targets[target]
+      const credential = sealed === undefined ? null : open(sealed)
+      // Left as it is when it cannot be opened. The service will refuse it again
+      // once it can, and an unreadable name is worth more than no sign-in.
+      if (credential === null) return
+      file.targets[target] = seal({ username: credential.username, secret: '' })
+      save(file)
     },
 
     write: (target, credential): void => {
       if (!sealer.isEncryptionAvailable()) throw new CredentialSealingUnavailableError()
       const file = load()
-      file.targets[target] = sealer
-        .encryptString(JSON.stringify({ username: credential.username, secret: credential.secret }))
-        .toString('base64')
+      file.targets[target] = seal(credential)
       save(file)
     },
 

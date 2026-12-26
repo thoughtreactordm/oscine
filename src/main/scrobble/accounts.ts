@@ -65,7 +65,7 @@ export interface ScrobbleAccountsOptions {
    * Told which account is about to be replaced or forgotten, so that queued rows
    * nobody has named yet can be given to it first.
    */
-  onLeaving?: (connection: ScrobbleConnection) => void
+  onLeaving?: (target: ScrobbleTargetId, username: string) => void
 }
 
 export function createScrobbleAccounts({
@@ -83,8 +83,8 @@ export function createScrobbleAccounts({
   const announce = (): void => onChanged?.(connections())
 
   const leave = (target: ConnectableTarget): void => {
-    const connection = target.connection()
-    if (connection.username !== null) onLeaving?.(connection)
+    const username = target.owner()?.username ?? null
+    if (username !== null) onLeaving?.(target.id, username)
   }
 
   return {

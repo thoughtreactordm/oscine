@@ -51,6 +51,7 @@ import type {
   LovePayload,
   NowPlayingPayload,
   ScrobbleConnection,
+  ScrobbleOwner,
   ScrobbleSubmission,
   ScrobbleSubmissionResult,
   ScrobbleTarget,
@@ -195,14 +196,25 @@ export function createLastfmTarget({
    *
    * `connection()` is called in the drain worker's per-batch guard, and the read
    * behind it decrypts a file. `undefined` means "not looked at yet";
-   * `null` means "looked, and there is none". Both `authorize` and `disconnect`
+   * `null` means "looked, and there is none that works". Both `authorize` and `disconnect`
    * write through, so the cache cannot outlive the truth.
    */
   let cached: ScrobbleCredential | null | undefined
 
   const current = (): ScrobbleCredential | null => {
-    if (cached === undefined) cached = credentials.read('lastfm')
+    if (cached === undefined) {
+      const credential = credentials.read('lastfm')
+      // Not remembered while a sign-in is stored that cannot be read. The
+      // keyring may only be locked, and it can be unlocked a minute after launch.
+      if (credential === null && credentials.owner('lastfm') !== null) return null
+      cached = credential
+    }
     return cached
+  }
+
+  const owner = (): ScrobbleOwner | null => {
+    const credential = current()
+    return credential === null ? credentials.owner('lastfm') : { username: credential.username }
   }
 
   const connection = (): ScrobbleConnection => {
@@ -267,8 +279,10 @@ export function createLastfmTarget({
       sk: credential.secret
     })
 
-    if (!result.ok && result.code === LASTFM_ERROR.invalidSessionKey) {
-      credentials.clear('lastfm')
+    // Only the credential that was sent. The operator may have signed out or in
+    // as somebody else while the request was away.
+    if (!result.ok && result.code === LASTFM_ERROR.invalidSessionKey && current() === credential) {
+      credentials.refuse('lastfm')
       cached = null
     }
     return result
@@ -278,6 +292,7 @@ export function createLastfmTarget({
     id: 'lastfm',
     capabilities: CAPABILITIES,
     connection,
+    owner,
 
     cancelAuthorize: (): void => {
       if (pending !== null) pending.cancelled = true

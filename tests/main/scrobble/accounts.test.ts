@@ -37,10 +37,10 @@ describe('createScrobbleAccounts', () => {
 
   it('says who is leaving before the account is forgotten', async () => {
     const target = createStubScrobbleTarget({ username: 'alice' })
-    const leaving: Array<string | null> = []
+    const leaving: string[] = []
     const accounts = createScrobbleAccounts({
       targets: [target],
-      onLeaving: (connection) => leaving.push(connection.username)
+      onLeaving: (_target, username) => leaving.push(username)
     })
     await accounts.disconnect('lastfm')
     expect(leaving).toEqual(['alice'])

@@ -154,6 +154,58 @@ describe('createLastfmTarget', () => {
     })
   })
 
+  it('comes back when a keyring that was locked at launch is unlocked', () => {
+    harness.credentials.write('lastfm', { username: 'operator', secret: 'session-key-abc' })
+    harness.sealer.available = false
+    const lastfm = target(fakeTransport())
+    expect(lastfm.connection().connected).toBe(false)
+    // Still signed in, so plays are queued meanwhile.
+    expect(lastfm.owner()).toEqual({ username: null })
+
+    harness.sealer.available = true
+    expect(lastfm.connection()).toMatchObject({ connected: true, username: 'operator' })
+  })
+
+  it('is still somebody’s after a refused session, until they sign out', async () => {
+    const refused: Responder = () => ({
+      ok: false,
+      failure: { kind: 'rejected', message: 'dead' },
+      code: LASTFM_ERROR.invalidSessionKey
+    })
+    const lastfm = target(fakeTransport(tokenOk, sessionOk, refused))
+    await lastfm.authorize()
+    await lastfm.love({ artistName: 'Talk Talk', title: 'Eden' })
+
+    expect(lastfm.connection().connected).toBe(false)
+    expect(lastfm.owner()).toEqual({ username: 'operator' })
+    // A second launch says the same.
+    expect(target(fakeTransport()).owner()).toEqual({ username: 'operator' })
+
+    await lastfm.disconnect()
+    expect(lastfm.owner()).toBeNull()
+  })
+
+  it('does not let a late refusal sign out the account connected since', async () => {
+    let refuse!: () => void
+    const late: Responder = () =>
+      new Promise((resolve) => {
+        refuse = () =>
+          resolve({
+            ok: false,
+            failure: { kind: 'rejected', message: 'dead' },
+            code: LASTFM_ERROR.invalidSessionKey
+          })
+      })
+    const lastfm = target(fakeTransport(tokenOk, sessionOk, late, tokenOk, sessionOk))
+    await lastfm.authorize()
+    const sending = lastfm.love({ artistName: 'Talk Talk', title: 'Eden' })
+    await lastfm.disconnect()
+    await lastfm.authorize()
+    refuse()
+    await sending
+    expect(lastfm.connection().connected).toBe(true)
+  })
+
   describe('authorize', () => {
     it('opens the system browser at the auth page with the token', async () => {
       const result = await target(fakeTransport(tokenOk, sessionOk)).authorize()

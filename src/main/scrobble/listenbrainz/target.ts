@@ -38,6 +38,7 @@ import type {
   NowPlayingPayload,
   ScrobbleAuthorizeInput,
   ScrobbleConnection,
+  ScrobbleOwner,
   ScrobbleSubmission,
   ScrobbleSubmissionResult,
   ScrobbleTarget,
@@ -99,8 +100,21 @@ export function createListenbrainzTarget({
   let cached: ScrobbleCredential | null | undefined
 
   const current = (): ScrobbleCredential | null => {
-    if (cached === undefined) cached = credentials.read('listenbrainz')
+    if (cached === undefined) {
+      const credential = credentials.read('listenbrainz')
+      // Not remembered while a sign-in is stored that cannot be read. The
+      // keyring may only be locked, and it can be unlocked a minute after launch.
+      if (credential === null && credentials.owner('listenbrainz') !== null) return null
+      cached = credential
+    }
     return cached
+  }
+
+  const owner = (): ScrobbleOwner | null => {
+    const credential = current()
+    return credential === null
+      ? credentials.owner('listenbrainz')
+      : { username: credential.username }
   }
 
   const connection = (): ScrobbleConnection => {
@@ -117,9 +131,11 @@ export function createListenbrainzTarget({
    * retry loop without a special failure kind for re-authorization — the same
    * contract, reached through a `401` rather than a numbered error.
    */
-  const forgetIfUnauthorized = (status: number | null): void => {
-    if (status === 401) {
-      credentials.clear('listenbrainz')
+  const refuseIfUnauthorized = (status: number | null, sent: ScrobbleCredential): void => {
+    // Only the token that was sent. The operator may have signed out or in as
+    // somebody else while the request was away.
+    if (status === 401 && current() === sent) {
+      credentials.refuse('listenbrainz')
       cached = null
     }
   }
@@ -128,6 +144,7 @@ export function createListenbrainzTarget({
     id: 'listenbrainz',
     capabilities: CAPABILITIES,
     connection,
+    owner,
 
     async authorize(input?: ScrobbleAuthorizeInput): Promise<NetResult<ScrobbleConnection>> {
       const token = input?.token?.trim() ?? ''
@@ -183,7 +200,7 @@ export function createListenbrainzTarget({
         const credential = current()
         if (credential === null) return
         const result = await transport.submit(credential.secret, nowPlayingBody(payload))
-        if (!result.ok) forgetIfUnauthorized(result.status)
+        if (!result.ok) refuseIfUnauthorized(result.status, credential)
       } catch {
         // `transport.submit` returns failures rather than throwing; reaching here
         // is a bug below this line, and still not a reason to take down the
@@ -215,7 +232,7 @@ export function createListenbrainzTarget({
         if (result.ok) {
           return { ok: true, results: part.map(({ id }) => ({ id, accepted: true })) }
         }
-        forgetIfUnauthorized(result.status)
+        refuseIfUnauthorized(result.status, credential)
         return { ok: false, failure: result.failure, unreadable: result.status === 400 }
       })
     },

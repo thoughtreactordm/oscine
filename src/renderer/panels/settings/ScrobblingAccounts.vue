@@ -4,6 +4,7 @@ import { appInfo, scrobble as scrobbleIpc } from '@renderer/ipc'
 import {
   disconnectSummary,
   heldLabel,
+  lapsedLabel,
   SCROBBLE_TARGET_LABELS,
   scrobblingRows,
   waitingLabel,
@@ -263,6 +264,9 @@ async function retry(target: ScrobbleTargetId): Promise<void> {
             <template v-else-if="row.status.connected">
               Connected as {{ row.status.username }}
             </template>
+            <template v-else-if="row.status.lapsed">
+              {{ lapsedLabel(row.status.lapsed) }}
+            </template>
             <template v-else>Not connected</template>
           </span>
         </div>
@@ -299,8 +303,29 @@ async function retry(target: ScrobbleTargetId): Promise<void> {
             @click="disconnect(row.status)"
           />
         </UTooltip>
+        <!--
+          Signing out stays possible while the sign-in is not working. Plays are
+          being queued for it, and without this the only way to stop that would
+          be to connect again first.
+        -->
         <UTooltip
-          v-else
+          v-if="row.status.lapsed && connecting !== row.status.target"
+          :text="`Forget the saved ${row.label} sign-in and stop keeping plays for it. Anything queued stays queued.`"
+        >
+          <UButton
+            size="xs"
+            color="neutral"
+            variant="ghost"
+            icon="i-tabler-plug-connected-x"
+            label="Disconnect"
+            :loading="busy === row.status.target"
+            :disabled="busy !== null || connecting !== null"
+            class="shrink-0 text-xs"
+            @click="disconnect(row.status)"
+          />
+        </UTooltip>
+        <UTooltip
+          v-if="!row.status.connected && connecting !== row.status.target"
           :text="
             row.connect === 'token'
               ? `Connect to ${row.label} with your user token`

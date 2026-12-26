@@ -85,7 +85,8 @@ describe('the scrobbling status the renderer receives', () => {
         username: 'mdelally',
         queueDepth: 2,
         lastError: null,
-        held: []
+        held: [],
+        lapsed: null
       }
     ])
   })
@@ -98,6 +99,7 @@ describe('the scrobbling status the renderer receives', () => {
     expect(Object.keys(status.status().targets[0]).sort()).toEqual([
       'connected',
       'held',
+      'lapsed',
       'lastError',
       'queueDepth',
       'target',
@@ -116,7 +118,8 @@ describe('the scrobbling status the renderer receives', () => {
         username: null,
         queueDepth: 0,
         lastError: null,
-        held: []
+        held: [],
+        lapsed: null
       }
     ])
   })
@@ -169,7 +172,8 @@ describe('the scrobbling status the renderer receives', () => {
         username: 'mdelally',
         queueDepth: 0,
         lastError: null,
-        held: []
+        held: [],
+        lapsed: null
       },
       {
         target: 'listenbrainz',
@@ -177,7 +181,8 @@ describe('the scrobbling status the renderer receives', () => {
         username: null,
         queueDepth: 1,
         lastError: null,
-        held: []
+        held: [],
+        lapsed: null
       }
     ])
   })
@@ -199,6 +204,26 @@ describe('rows queued for another account', () => {
     // Signed out there is no "this account", and nothing should look lost.
     target.setConnected(false)
     expect(status.status().targets[0]).toMatchObject({ queueDepth: 4, held: [] })
+  })
+})
+
+describe('a sign-in that has stopped working', () => {
+  it('is told apart from being signed out', () => {
+    enqueue({ account: 'alice' })
+    enqueue({ account: 'bob' })
+    const target = createStubScrobbleTarget({ username: 'alice' })
+    const { status } = serviceFor(target)
+
+    target.setLapsed()
+    expect(status.status().targets[0]).toEqual({
+      target: 'lastfm',
+      connected: false,
+      username: null,
+      queueDepth: 1,
+      lastError: null,
+      held: [{ account: 'bob', count: 1 }],
+      lapsed: { username: 'alice' }
+    })
   })
 })
 

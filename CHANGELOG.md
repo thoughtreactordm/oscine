@@ -43,6 +43,7 @@ This file is the source of the GitHub release notes and the website changelog. A
 - **Scrobbling**: Loved-track updates waiting to be sent are no longer deleted when Last.fm refuses the API key, signature or sign-in, or a proxy blocks the request. They are kept and sent once that is fixed.
 - **Scrobbling**: One listen that Last.fm or ListenBrainz can't read no longer deletes the others sent with it, up to 50 or 1,000 at a time. Only that listen is dropped, and nothing is if the service refuses all of them.
 - **Scrobbling**: Scrobbles still waiting when you switch accounts are no longer sent to the new account. They are kept, shown in settings, and sent when their own account is connected again.
+- **Scrobbling**: Plays are kept when Last.fm or ListenBrainz stops accepting your sign-in, or when the system keyring is still locked at launch. Before, they were never queued and were lost. They are sent once the account works again; signing out yourself still stops it.
 
 ## [1.2.2] - 2026-12-21
 

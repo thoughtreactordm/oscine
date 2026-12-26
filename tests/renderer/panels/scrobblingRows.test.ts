@@ -12,6 +12,7 @@ import { describe, expect, it } from 'vitest'
 import {
   disconnectSummary,
   heldLabel,
+  lapsedLabel,
   scrobblingRows,
   waitingLabel
 } from '../../../src/renderer/panels/settings/scrobblingRows'
@@ -25,6 +26,7 @@ function status(overrides: Partial<ScrobbleTargetStatus> = {}): ScrobbleTargetSt
     queueDepth: 0,
     lastError: null,
     held: [],
+    lapsed: null,
     ...overrides
   }
 }
@@ -43,6 +45,15 @@ describe('the waiting count', () => {
 
   it('is plural otherwise', () => {
     expect(waitingLabel(3)).toBe('3 scrobbles waiting to send')
+  })
+})
+
+describe('a sign-in that has stopped working', () => {
+  it('says plays are being kept, with the name when there is one', () => {
+    expect(lapsedLabel({ username: 'alice' })).toBe(
+      'The sign-in for alice is not working. New plays are kept until you connect again.'
+    )
+    expect(lapsedLabel({ username: null })).toMatch(/^The saved sign-in is not working/)
   })
 })
 

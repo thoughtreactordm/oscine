@@ -125,6 +125,21 @@ afterEach(() => {
 })
 
 describe('the listen commit enqueues', () => {
+  it('keeps queueing for an account whose sign-in has stopped working', async () => {
+    const target = createStubScrobbleTarget({ username: 'alice' })
+    const trackId = seedTrack()
+    const play = (startedAt: number) =>
+      service([target]).record({ trackId, startedAt, msListened: 200_000 })
+
+    target.setLapsed()
+    await play(1_754_000_000_500)
+    expect(queue().map((row) => row.account)).toEqual(['alice'])
+
+    await target.disconnect()
+    await play(1_754_000_500_500)
+    expect(queue()).toHaveLength(1)
+  })
+
   it('names the account that was connected when it was played', async () => {
     const target = createStubScrobbleTarget({ username: 'alice' })
     const trackId = seedTrack()

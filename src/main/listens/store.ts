@@ -179,7 +179,7 @@ export class ListenStore {
   }
 
   /**
-   * One `scrobble_queue` row per connected target, for the listen just written.
+   * One `scrobble_queue` row per signed-in target, for the listen just written.
    *
    * ## Where the two records are allowed to disagree
    *
@@ -201,7 +201,12 @@ export class ListenStore {
   private enqueueScrobbles(listenId: number, trackId: number): void {
     if (this.scrobble === null) return
 
-    const targets = this.scrobble.targets().filter((target) => target.connection().connected)
+    // Everyone signed in, and not only the connected: a session the service has
+    // refused is reconnected later, and these plays are what it will be sent.
+    const targets = this.scrobble.targets().flatMap((target) => {
+      const owner = target.owner()
+      return owner === null ? [] : [{ target, owner }]
+    })
     // The overwhelmingly common case: nobody has ever signed in. It costs one
     // predicate and no query.
     if (targets.length === 0) return
@@ -223,11 +228,11 @@ export class ListenStore {
       timestamp: Math.floor(row.started_at / 1000)
     }
 
-    for (const target of targets) {
+    for (const { target, owner } of targets) {
       const entry = {
         target: target.id,
         kind: 'scrobble',
-        account: target.connection().username,
+        account: owner.username,
         listenId,
         trackId,
         payload

@@ -429,7 +429,7 @@ export class FavoriteStore {
    *
    * ## Three ways this enqueues nothing, and all of them are ordinary
    *
-   * The setting is off; no account is connected; or the connected target has no
+   * The setting is off; no account is signed in; or the signed-in target has no
    * loves to record (`supportsLove`, which is what ListenBrainz will answer in
    * W11-8). The last one matters more than it looks: a love row queued for a
    * target that can never send it is a row that can never drain, so the check
@@ -459,7 +459,7 @@ export class FavoriteStore {
 
     const targets = this.scrobble
       .targets()
-      .filter((target) => target.connection().connected && target.capabilities.supportsLove)
+      .filter((target) => target.owner() !== null && target.capabilities.supportsLove)
     if (targets.length === 0) return
 
     // Seconds, like every other `timestamp` in the queue. Never transmitted —
@@ -483,7 +483,7 @@ export class FavoriteStore {
         const entry = {
           target: target.id,
           kind,
-          account: target.connection().username,
+          account: target.owner()?.username ?? null,
           listenId: null,
           trackId: snapshot.trackId,
           payload

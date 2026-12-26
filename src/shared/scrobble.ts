@@ -186,6 +186,19 @@ export interface ScrobbleConnection {
 }
 
 /**
+ * Whose account plays are being queued for.
+ *
+ * Wider than `ScrobbleConnection` on purpose. A session the service has refused
+ * and a keyring that is still locked both leave a target unable to send, but
+ * the operator has not signed out, and what they play meanwhile belongs in the
+ * queue. Only their own sign-out ends it.
+ */
+export interface ScrobbleOwner {
+  /** `null` while the stored sign-in cannot be read. */
+  readonly username: string | null
+}
+
+/**
  * What the settings pane shows, which is a connection plus the outbox's health.
  *
  * The extra fields are all readouts of `scrobble_queue` and none is a
@@ -226,6 +239,12 @@ export interface ScrobbleTargetStatus extends ScrobbleConnection {
    * when `queueDepth` counts everything.
    */
   readonly held: readonly ScrobbleHeldRows[]
+  /**
+   * The sign-in that has stopped working, when there is one: refused by the
+   * service, or stored where it cannot be read right now. Plays are still being
+   * queued for it. `null` when connected, and when nobody is signed in.
+   */
+  readonly lapsed: ScrobbleOwner | null
 }
 
 /** Queued rows waiting for one particular account to come back. */
@@ -300,7 +319,9 @@ export interface ScrobbleStatusResult {
  * disconnects itself *before* returning, so that `connection()` immediately
  * reports the truth and the drain worker's ordinary "skip disconnected targets"
  * guard stops the retry loop. The caller does not need a special failure kind
- * for re-authorization, and therefore cannot forget to handle one.
+ * for re-authorization, and therefore cannot forget to handle one. It keeps its
+ * `owner()`, though: the service refusing a session is not the operator signing
+ * out, and only `disconnect` is.
  *
  * ### Cancellation
  *
@@ -315,6 +336,12 @@ export interface ScrobbleTarget {
 
   /** The current connection, cheap enough to call in a drain loop's guard. */
   connection(): ScrobbleConnection
+
+  /**
+   * Whom new plays are queued for, or `null` when nobody is signed in. Every
+   * connected target has an owner; one that has stood itself down still does.
+   */
+  owner(): ScrobbleOwner | null
 
   /**
    * Begin whatever flow this target uses, and store the credential it yields.
