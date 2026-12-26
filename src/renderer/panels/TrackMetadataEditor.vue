@@ -125,6 +125,16 @@ function onBool(key: string, value: boolean | 'indeterminate'): void {
 }
 
 const tooManyText = `Too many tracks to read at once — select at most ${MAX_TAG_FIELD_PREFILL_TRACKS.toLocaleString()} to edit these fields.`
+
+/**
+ * Escape, the ✕ or a click outside. Escape leaves the field focused, and a list
+ * field only turns what was typed into a value when it is left, so the field is
+ * left first. Otherwise a typed composer would go unasked about.
+ */
+function onDismiss(): void {
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
+  store.requestClose()
+}
 </script>
 
 <template>
@@ -141,7 +151,7 @@ const tooManyText = `Too many tracks to read at once — select at most ${MAX_TA
       body: 'sm:p-0',
       footer: 'justify-end border-t border-default'
     }"
-    @update:open="(value: boolean) => !value && store.requestClose()"
+    @update:open="(value: boolean) => !value && onDismiss()"
   >
     <template #body>
       <div class="relative isolate overflow-hidden">
