@@ -3,6 +3,7 @@ import {
   ByteVector,
   Picture,
   PictureType,
+  TagTypes,
   type File as TagFile,
   type IPicture
 } from 'node-taglib-sharp'
@@ -186,7 +187,9 @@ export function applyWritableTags(file: TagFile, desired: WritableTags): void {
   if (desired.year !== undefined) tag.year = desired.year ?? 0
   if (desired.trackNo !== undefined) tag.track = desired.trackNo ?? 0
   if (desired.discNo !== undefined) tag.disc = desired.discNo ?? 0
-  applyArtwork(tag, desired.artwork)
+  // Apple's `covr` holds pictures without a type, and taglib calls each a front.
+  const typed = ((file.tagTypes ?? TagTypes.None) & TagTypes.Apple) === 0
+  applyArtwork(tag, desired.artwork, typed)
   if (desired.fields !== undefined) applyTagFields(tag, desired.fields, tagAccessContext(file))
 }
 
@@ -205,12 +208,24 @@ function isFrontCoverSlot(picture: IPicture, all: readonly IPicture[]): boolean 
   return all.length === 1 && picture.type === PictureType.Other
 }
 
-/** Decision B: replace or remove only the front-cover slot; never assign on `unchanged`. */
-function applyArtwork(tag: { pictures: IPicture[] }, intent: ArtworkWriteIntent): void {
+/**
+ * Decision B: replace or remove only the front-cover slot; never assign on
+ * `unchanged`. In a container that does not type its pictures (`typed` false) the
+ * first is the cover, so a set replaces that one and keeps the rest. A clear takes
+ * them all: whichever was left would be the cover.
+ */
+function applyArtwork(
+  tag: { pictures: IPicture[] },
+  intent: ArtworkWriteIntent,
+  typed: boolean
+): void {
   if (intent.kind === 'unchanged') return
 
   const existing = tag.pictures ?? []
-  const kept = existing.filter((picture) => !isFrontCoverSlot(picture, existing))
+  const kept =
+    typed || intent.kind === 'clear'
+      ? existing.filter((picture) => !isFrontCoverSlot(picture, existing))
+      : existing.slice(1)
 
   if (intent.kind === 'clear') {
     tag.pictures = kept

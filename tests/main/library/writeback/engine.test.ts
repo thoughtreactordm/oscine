@@ -557,9 +557,8 @@ roundTrip('writeTags — five-codec round-trip on the corpus (needs ffmpeg)', ()
   }, 120_000)
 
   it('replaces the front cover by hash on every codec and leaves a back cover byte-identical', async () => {
-    // Apple `covr` has no picture-type field, so AAC cannot preserve a typed
-    // back cover across a write — Decision B applies to the four codecs whose
-    // containers actually distinguish front from the rest.
+    // Apple `covr` has no picture-type field, so AAC has no back cover to find by
+    // type — the four codecs whose containers do distinguish front from the rest.
     const typed = manifest.tracks.filter((track) => track.id !== 'aac')
     const newCover = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
@@ -590,6 +589,26 @@ roundTrip('writeTags — five-codec round-trip on the corpus (needs ffmpeg)', ()
       expect(back, track.id).toBeDefined()
       expect(Buffer.from(back!.bytes).equals(backCover), track.id).toBe(true)
     }
+  }, 120_000)
+
+  it('replaces the first cover of an m4a and keeps the pictures after it', async () => {
+    const track = manifest.tracks.find((entry) => entry.id === 'aac')!
+    const bytes = (payload: string): Uint8Array =>
+      Buffer.concat([Buffer.from(manifest.cover.bytes), Buffer.from(payload)])
+    embedPictures(track.path, [
+      { type: PictureType.FrontCover, bytes: bytes('old cover') },
+      { type: PictureType.FrontCover, bytes: bytes('booklet') }
+    ])
+
+    const outcome = await writeTags(track.path, {
+      artwork: { kind: 'set', bytes: bytes('new cover'), mime: 'image/png' }
+    })
+    expect(outcome).toMatchObject({ ok: true })
+    const pictures = await readEmbeddedArtwork(track.path)
+    expect(pictures.map((picture) => artworkHash(picture.bytes))).toEqual([
+      artworkHash(bytes('new cover')),
+      artworkHash(bytes('booklet'))
+    ])
   }, 120_000)
 
   it('clears only the front cover and leaves the back cover on every typed codec', async () => {
@@ -624,6 +643,10 @@ roundTrip('writeTags — five-codec round-trip on the corpus (needs ffmpeg)', ()
     )
 
     for (const track of manifest.tracks) {
+      // Apple's `covr` cannot say which picture is the front, so make it the only one.
+      if (track.id === 'aac') {
+        embedPictures(track.path, [{ type: PictureType.FrontCover, bytes: manifest.cover.bytes }])
+      }
       const setOutcome = await writeTags(track.path, {
         ...A_TAGS,
         artwork: { kind: 'set', bytes: newCover, mime: 'image/png' }
