@@ -1,6 +1,16 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import {
+  computed,
+  defineAsyncComponent,
+  nextTick,
+  onMounted,
+  onUnmounted,
+  ref,
+  shallowRef,
+  watch
+} from 'vue'
 import type { DropdownMenuItem } from '@nuxt/ui'
+import type { EqualizerSpec } from '@shared/audio/equalizer'
 import { parseParametricEq } from '@shared/audio/parametricEq'
 import { deviceProfilePresetName, deviceProfileToSpec } from '@shared/audio/deviceEqLibrary'
 import type { DeviceEqProfile } from '@shared/audio/deviceEqLibrary'
@@ -13,6 +23,7 @@ import {
   DISPLAY_GAIN_RANGES,
   flattenedSpec,
   formatGain,
+  presetDeleteMessage,
   presetDisplayName
 } from '@renderer/panels/tools/equalizerModel'
 
@@ -156,8 +167,25 @@ function saveOverExisting(): void {
   if (eq.appliedPresetId) eq.updatePreset(eq.appliedPresetId)
 }
 
-function deleteSelected(): void {
-  if (eq.appliedPresetId) eq.deletePreset(eq.appliedPresetId)
+// Deleting asks first, in the frame a playlist's does and for the same reason:
+// there is no undo, and the preset may be holding up more than is on screen. The id
+// is taken when the question is put, because the selection can move with the track
+// while it is being read.
+const deleting = ref<{ id: string; name: string; message: string } | null>(null)
+
+function requestDelete(): void {
+  const preset = eq.appliedPreset
+  if (!preset) return
+  deleting.value = {
+    id: preset.id,
+    name: preset.name,
+    message: presetDeleteMessage(preset.id, eq.assignments)
+  }
+}
+
+function confirmDelete(): void {
+  if (deleting.value) eq.deletePreset(deleting.value.id)
+  deleting.value = null
 }
 
 function resetFlat(): void {
@@ -165,16 +193,28 @@ function resetFlat(): void {
 }
 
 // ── The name prompt, shared by Save as… and Rename ───────────────────────────
-const prompt = ref<{ mode: 'saveAs' | 'rename'; name: string } | null>(null)
+// Each carries what it was opened on. With Edit override on, the selected preset and
+// the live curve both change with the track, and the track can change while a name is
+// being typed.
+type NamePrompt =
+  | { mode: 'saveAs'; name: string; spec: EqualizerSpec }
+  | { mode: 'rename'; name: string; id: string }
+const prompt = shallowRef<NamePrompt | null>(null)
 const nameInput = ref<{ inputRef: HTMLInputElement | null } | null>(null)
 
 function openSaveAs(): void {
-  prompt.value = { mode: 'saveAs', name: appliedName.value || 'New preset' }
+  prompt.value = { mode: 'saveAs', name: appliedName.value || 'New preset', spec: eq.active }
 }
 
 function openRename(): void {
-  if (!hasSelection.value) return
-  prompt.value = { mode: 'rename', name: appliedName.value }
+  const preset = eq.appliedPreset
+  if (!preset) return
+  prompt.value = { mode: 'rename', name: preset.name, id: preset.id }
+}
+
+/** Replaced whole, as `prompt` is shallow: the curve it holds is not this pane's to proxy. */
+function setPromptName(name: string): void {
+  if (prompt.value) prompt.value = { ...prompt.value, name }
 }
 
 const canConfirmPrompt = computed(() => (prompt.value?.name.trim().length ?? 0) > 0)
@@ -184,11 +224,8 @@ function confirmPrompt(): void {
   if (!current) return
   const name = current.name.trim()
   if (name.length === 0) return
-  if (current.mode === 'saveAs') {
-    eq.savePreset(name)
-  } else if (eq.appliedPresetId) {
-    eq.renamePreset(eq.appliedPresetId, name)
-  }
+  if (current.mode === 'saveAs') eq.savePreset(name, current.spec)
+  else eq.renamePreset(current.id, name)
   prompt.value = null
 }
 
@@ -250,7 +287,7 @@ function openDevices(): void {
 function onDeviceSelect(profile: DeviceEqProfile): void {
   eq.active = deviceProfileToSpec(profile)
   devicesOpen.value = false
-  prompt.value = { mode: 'saveAs', name: deviceProfilePresetName(profile) }
+  prompt.value = { mode: 'saveAs', name: deviceProfilePresetName(profile), spec: eq.active }
   toast.add({
     title: `Loaded ${profile.name}.${eq.enabled ? '' : ' Turn on the EQ to hear it.'}`,
     icon: 'i-tabler-headphones',
@@ -283,7 +320,7 @@ const presetMenu = computed<DropdownMenuItem[][]>(() => [
       icon: 'i-tabler-trash',
       color: 'error',
       disabled: !hasSelection.value,
-      onSelect: deleteSelected
+      onSelect: requestDelete
     }
   ],
   [
@@ -293,8 +330,9 @@ const presetMenu = computed<DropdownMenuItem[][]>(() => [
   ]
 ])
 
-watch(prompt, async (value) => {
-  if (!value) return
+watch(prompt, async (value, before) => {
+  // On opening only. A keystroke replaces the prompt too.
+  if (!value || before) return
   await nextTick()
   const input = nameInput.value?.inputRef
   input?.focus()
@@ -536,10 +574,11 @@ watch(prompt, async (value) => {
           <UInput
             v-if="prompt"
             ref="nameInput"
-            v-model="prompt.name"
+            :model-value="prompt.name"
             class="w-full"
             placeholder="Preset name"
             aria-label="Preset name"
+            @update:model-value="setPromptName(String($event))"
             @keydown.enter.prevent="confirmPrompt()"
             @keydown.esc.prevent="cancelPrompt()"
           />
@@ -550,6 +589,19 @@ watch(prompt, async (value) => {
         <UButton color="primary" :disabled="!canConfirmPrompt" @click="confirmPrompt()">
           {{ prompt?.mode === 'rename' ? 'Rename' : 'Save' }}
         </UButton>
+      </template>
+    </UModal>
+
+    <UModal
+      :open="deleting !== null"
+      :title="`Delete “${deleting?.name ?? ''}”?`"
+      :description="deleting?.message ?? ''"
+      :ui="{ footer: 'justify-end' }"
+      @update:open="(value: boolean) => !value && (deleting = null)"
+    >
+      <template #footer>
+        <UButton color="neutral" variant="ghost" @click="deleting = null">Keep</UButton>
+        <UButton color="error" icon="i-tabler-trash" @click="confirmDelete()">Delete</UButton>
       </template>
     </UModal>
 

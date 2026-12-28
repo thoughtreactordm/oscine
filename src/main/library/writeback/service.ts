@@ -1,7 +1,10 @@
+import { basename } from 'node:path'
 import type Database from 'better-sqlite3'
 import { OscineError } from '@shared/errors'
 import {
   isGroupedWritebackField,
+  reviewedDiff,
+  writebackFieldDiff,
   type AgentProvenance,
   type PendingWrite,
   type WritebackField,
@@ -11,6 +14,7 @@ import {
   type WritebackSelection
 } from '@shared/tagWriteback'
 import { toAbsPath } from '../../db/paths'
+import { artworkHash } from '../derivedArtwork'
 import type { GenreCanonicalizer } from './diff'
 import { writeTags, type WriteOutcome } from './engine'
 import { refusedTagField } from './genericFields'
@@ -35,11 +39,17 @@ import {
  * flush time, not as it stood when the operator opened the review. A field
  * another tool changed out-of-band in between is reconciled, never clobbered.
  *
+ * What it will not do is write something the operator never saw. Each approved
+ * field arrives with a fingerprint of the diff the review drew, and a field that
+ * still changes the file but no longer matches it — the correction was edited since,
+ * or the file was — refuses the whole row as `changed`. A field the file has caught
+ * up with needs no approval, and is skipped as before.
+ *
  * The renderer never sends tag *values* back — only which fields it approved, by
  * key. Main is the sole authority on what a file ends up holding: it re-derives
- * the diff, takes `proposed` for the selected fields and the file's own fresh
- * `current` for the rest, and writes the union. A compromised renderer can
- * choose *which* corrections to flush but cannot fabricate one.
+ * the diff, writes `proposed` for the selected fields that change the file, and
+ * leaves every other tag as the file holds it. A compromised renderer can choose
+ * *which* corrections to flush but cannot fabricate one.
  *
  * ## Never leak a path
  *
@@ -67,8 +77,15 @@ export interface TagWritebackServiceDeps {
   readonly write?: WriteFn
   /** All tracks with an unwritten correction — the pending set. Defaults to none. */
   readonly pendingTrackIds?: () => readonly number[] | Promise<readonly number[]>
-  /** Retires a track's just-flushed override columns. Defaults to a no-op. */
-  readonly retire?: (trackId: number, fields: readonly WritebackField[]) => void | Promise<void>
+  /**
+   * Retires a track's just-flushed override columns, leaving any corrected again
+   * after `readAt`, when the flush read them. Defaults to a no-op.
+   */
+  readonly retire?: (
+    trackId: number,
+    fields: readonly WritebackField[],
+    readAt: number
+  ) => void | Promise<void>
   /** Genre canonicalization (W16-5), applied identically to preview and apply. */
   readonly canonicalize?: GenreCanonicalizer
   /**
@@ -157,7 +174,8 @@ export class TagWritebackService {
   private readonly pendingTrackIds: () => readonly number[] | Promise<readonly number[]>
   private readonly retire: (
     trackId: number,
-    fields: readonly WritebackField[]
+    fields: readonly WritebackField[],
+    readAt: number
   ) => void | Promise<void>
   private readonly canonicalize?: GenreCanonicalizer
   private readonly resolveArtwork?: (trackId: number) => Promise<ArtworkWriteIntent>
@@ -170,7 +188,8 @@ export class TagWritebackService {
   private readonly albumOf?: (trackIds: readonly number[]) => ReadonlyMap<number, number>
 
   /** Set for the lifetime of one flush; its `aborted` flag is what cancel flips. */
-  private inFlight: { aborted: boolean } | null = null
+  private inFlight: { aborted: boolean; settled: Promise<void> } | null = null
+  private closed = false
 
   constructor(deps: TagWritebackServiceDeps) {
     this.differ = deps.differ
@@ -255,7 +274,12 @@ export class TagWritebackService {
     if (this.inFlight !== null) {
       throw new OscineError('conflict', 'A tag write-back is already running.')
     }
-    const token = { aborted: false }
+    if (this.closed) throw new OscineError('conflict', 'Oscine is closing.')
+    let settle = (): void => {}
+    const token = {
+      aborted: false,
+      settled: new Promise<void>((resolve) => (settle = resolve))
+    }
     this.inFlight = token
 
     const total = selections.length
@@ -276,7 +300,7 @@ export class TagWritebackService {
       await this.batch(async () => {
         for (const selection of selections) {
           if (token.aborted) break
-          const outcome = await this.flushOne(selection)
+          const { outcome, readAt } = await this.flushOne(selection)
           outcomes.push(outcome)
           if (outcome.status === 'written') written += 1
           else if (outcome.status === 'skipped') skipped += 1
@@ -284,12 +308,15 @@ export class TagWritebackService {
           // Written or skipped means the file now holds the selected fields, so
           // their overrides have done their job and are retired — the track leaves
           // the pending list and loses its "modified" mark. A failure keeps them.
-          if (outcome.status !== 'failed') await this.retire(selection.trackId, selection.fields)
+          if (outcome.status !== 'failed') {
+            await this.retire(selection.trackId, selection.fields, readAt)
+          }
           emitProgress(false)
         }
       })
     } finally {
       this.inFlight = null
+      settle()
     }
 
     emitProgress(true)
@@ -302,6 +329,18 @@ export class TagWritebackService {
   }
 
   /**
+   * Stops for good: no new flush starts, and this resolves once the file being
+   * written is finished and its corrections are retired. The quit waits for it
+   * before the database closes, or that file would hold the new tags while the
+   * library still listed them as unwritten.
+   */
+  async close(): Promise<void> {
+    this.closed = true
+    this.cancel()
+    await this.inFlight?.settled
+  }
+
+  /**
    * Flushes one track's approved fields, mapping the engine's outcome to the
    * renderer-safe one.
    *
@@ -309,8 +348,11 @@ export class TagWritebackService {
    * change the bytes, and drops every path and raw reason on the way out — the
    * report is `{ trackId, code }` and the detail is logged here.
    */
-  private async flushOne(selection: WritebackSelection): Promise<WritebackOutcome> {
+  private async flushOne(
+    selection: WritebackSelection
+  ): Promise<{ outcome: WritebackOutcome; readAt: number }> {
     const { trackId } = selection
+    const done = (outcome: WritebackOutcome, readAt = this.now()) => ({ outcome, readAt })
 
     // A held generic key is refused for the whole file, not dropped:
     // dropping it could leave the rest a no-op, and a skipped file retires its
@@ -320,13 +362,13 @@ export class TagWritebackService {
     )
     if (refused !== null) {
       console.warn(`[writeback] track ${trackId} selection names unflushable field ${refused}`)
-      return { trackId, status: 'failed', code: 'write-failed' }
+      return done({ trackId, status: 'failed', code: 'write-failed' })
     }
 
     const absPath = this.resolvePath(trackId)
     if (absPath === null) {
       console.warn(`[writeback] track ${trackId} no longer resolves to a file`)
-      return { trackId, status: 'failed', code: 'write-failed' }
+      return done({ trackId, status: 'failed', code: 'write-failed' })
     }
 
     let pending: PendingWrite | null
@@ -334,11 +376,29 @@ export class TagWritebackService {
       pending = await this.differ.pendingWrite(trackId, this.canonicalize)
     } catch (error) {
       console.warn(`[writeback] track ${trackId} could not be re-read for flush:`, error)
-      return { trackId, status: 'failed', code: 'write-failed' }
+      return done({ trackId, status: 'failed', code: 'write-failed' })
     }
+    // Captured right after `pendingWrite` read the override rows from SQLite so
+    // an edit made while `readTags` awaited disk I/O is properly retired, while
+    // any edit committed during the subsequent write is preserved.
+    const readAt = this.now()
     if (pending === null) {
       console.warn(`[writeback] track ${trackId} vanished before flush`)
-      return { trackId, status: 'failed', code: 'write-failed' }
+      return done({ trackId, status: 'failed', code: 'write-failed' }, readAt)
+    }
+
+    const { reviewed } = selection
+    if (reviewed !== undefined) {
+      const fresh = pending
+      const stale = selection.fields.filter(
+        (field) =>
+          writebackFieldDiff(fresh, field)?.changed === true &&
+          reviewed[field] !== reviewedDiff(fresh, field)
+      )
+      if (stale.length > 0) {
+        console.info(`[writeback] track ${trackId} changed since its review: ${stale.join(', ')}`)
+        return done({ trackId, status: 'failed', code: 'changed' }, readAt)
+      }
     }
 
     const selected = new Set(selection.fields)
@@ -349,21 +409,44 @@ export class TagWritebackService {
         artwork = this.resolveArtwork ? await this.resolveArtwork(trackId) : { kind: 'unchanged' }
       } catch (error) {
         console.warn(`[writeback] track ${trackId} could not resolve artwork for flush:`, error)
-        return { trackId, status: 'failed', code: 'write-failed' }
+        return done({ trackId, status: 'failed', code: 'write-failed' }, readAt)
+      }
+      // Resolved a moment after the diff was: the artwork override may have been
+      // reverted (`unchanged`) or swapped to a different cover since `pendingWrite`.
+      if (this.resolveArtwork !== undefined) {
+        if (artwork.kind === 'unchanged') {
+          return done({ trackId, status: 'failed', code: 'changed' }, readAt)
+        }
+        const resolved = artwork.kind === 'set' ? artworkHash(artwork.bytes) : null
+        if (resolved !== pending.artwork.proposed.hash) {
+          return done({ trackId, status: 'failed', code: 'changed' }, readAt)
+        }
       }
     }
 
-    if (!selectionChangesFile(pending, selected) && artwork.kind === 'unchanged') {
-      return { trackId, status: 'skipped' }
+    const effectiveSelected =
+      artwork.kind === 'unchanged' && selected.has('artwork')
+        ? new Set([...selected].filter((field) => field !== 'artwork'))
+        : selected
+    if (!selectionChangesFile(pending, effectiveSelected) && artwork.kind === 'unchanged') {
+      return done({ trackId, status: 'skipped' }, readAt)
     }
 
     const outcome = await this.write(absPath, {
       ...writableTagsFromSelection(pending, selected),
       artwork
     })
-    if (outcome.ok) return { trackId, status: 'written' }
+    if (outcome.ok) return done({ trackId, status: 'written' }, readAt)
 
     console.warn(`[writeback] track ${trackId} failed (${outcome.code}): ${outcome.reason}`)
-    return { trackId, status: 'failed', code: outcome.code }
+    return done(
+      {
+        trackId,
+        status: 'failed',
+        code: outcome.code,
+        ...(outcome.backup === undefined ? {} : { keptAs: basename(outcome.backup) })
+      },
+      readAt
+    )
   }
 }

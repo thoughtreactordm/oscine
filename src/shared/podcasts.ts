@@ -86,6 +86,13 @@ export interface ListRecentEpisodesResult {
   episodes: Episode[]
 }
 
+/** The most episodes one `podcasts.getEpisodes` may ask for. */
+export const MAX_EPISODE_IDS = 1000
+
+export interface GetEpisodesQuery {
+  episodeIds: number[]
+}
+
 export interface SubscribePodcastRequest {
   /** Absolute http(s) feed URL. */
   feedUrl: string

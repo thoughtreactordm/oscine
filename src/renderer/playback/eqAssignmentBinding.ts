@@ -24,7 +24,7 @@
  * during the crossfade out of the last one.
  */
 
-import { computed, ref, watch, type Ref } from 'vue'
+import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
 import {
   AUDIO_EQ_PRESETS,
   AUDIO_EQ_PRESET_ID,
@@ -77,7 +77,11 @@ export interface AssignmentLibrary {
   }) => Promise<ListArtistsResult>
   listPlaylists: () => Promise<Playlist[]>
   listAssignments: (key: string) => Promise<{
-    assignments: { scope: { kind: SettingEntityKind; id: number }; stored: { value: unknown } }[]
+    assignments: {
+      scope: { kind: SettingEntityKind; id: number }
+      stored: { value: unknown }
+      name?: string
+    }[]
   }>
 }
 
@@ -114,14 +118,20 @@ export interface EqAssignmentBinding {
   assign: (scope: AssignmentScope, presetId: string | null) => Promise<void>
   /** The preset id currently assigned at an entity, or null — for a menu's check mark. */
   assignedAt: (scope: AssignmentScope) => string | null
+  /** The preset the current override comes from, or null while there is no override. */
+  currentPresetId: ComputedRef<string | null>
 }
+
+const NO_FACETS = { albumId: null, artistId: null }
 
 export function createEqAssignmentBinding(deps: EqAssignmentBindingDeps): EqAssignmentBinding {
   const { nowPlaying, playingPlaylistId, settings, library, applyOverride } = deps
 
   // The current track's entity ids. A track carries names, so these come from a
-  // facets probe and are held here, reset the instant the track changes so a
-  // stale album can never resolve against a new track.
+  // facets probe and are held here until the next track's have landed. Clearing
+  // them as the track changes would drop the override for the length of a round
+  // trip and push it again, on every track of an album that shares one — a gap in
+  // the sound, and the end of any edit being made to it.
   const albumId = ref<number | null>(null)
   const artistId = ref<number | null>(null)
 
@@ -132,17 +142,22 @@ export function createEqAssignmentBinding(deps: EqAssignmentBindingDeps): EqAssi
   watch(
     () => nowPlaying.value?.id ?? null,
     async (trackId) => {
-      albumId.value = null
-      artistId.value = null
-      if (trackId === null) return
-      const facets = await library.trackFacets(trackId)
+      // A podcast episode has a negative id and no row in the library to ask about.
+      const facets =
+        trackId === null || trackId <= 0
+          ? NO_FACETS
+          : await library.trackFacets(trackId).catch(() => NO_FACETS)
+      // Loaded before the ids are taken up, for the reason they are held: an album
+      // whose rows have not arrived reads as one with no assignment.
+      await Promise.all([
+        facets.albumId === null ? null : loadScope({ kind: 'album', id: facets.albumId }),
+        facets.artistId === null ? null : loadScope({ kind: 'artist', id: facets.artistId })
+      ])
       // A newer track may have started while the probe was in flight; its watch
       // run owns the ids now, so drop this stale answer.
       if ((nowPlaying.value?.id ?? null) !== trackId) return
       albumId.value = facets.albumId
       artistId.value = facets.artistId
-      if (facets.albumId !== null) void loadScope({ kind: 'album', id: facets.albumId })
-      if (facets.artistId !== null) void loadScope({ kind: 'artist', id: facets.artistId })
     },
     { immediate: true }
   )
@@ -180,9 +195,16 @@ export function createEqAssignmentBinding(deps: EqAssignmentBindingDeps): EqAssi
   // not this binding's concern; `bindAudioPreferences` layers this over them.
   const overrideKey = computed(() => {
     const target = assignment.value
-    return JSON.stringify([target.spec])
+    return JSON.stringify([target.presetId, target.spec])
   })
-  watch(overrideKey, () => applyOverride(assignment.value.spec), { immediate: true })
+
+  watch(
+    overrideKey,
+    () => {
+      applyOverride(assignment.value.spec)
+    },
+    { immediate: true }
+  )
 
   const assignments = ref<AssignmentRow[]>([])
 
@@ -206,7 +228,7 @@ export function createEqAssignmentBinding(deps: EqAssignmentBindingDeps): EqAssi
     const artistName = new Map(artists?.artists.map((a) => [a.id, a.name]) ?? [])
     const playlistName = new Map(playlists?.map((p) => [p.id, p.name]) ?? [])
 
-    const nameFor = (scope: AssignmentScope): string => {
+    const nameFor = (scope: AssignmentScope, fallback: string | undefined): string => {
       const found =
         scope.kind === 'album'
           ? albumName.get(scope.id)
@@ -215,7 +237,7 @@ export function createEqAssignmentBinding(deps: EqAssignmentBindingDeps): EqAssi
             : scope.kind === 'playlist'
               ? playlistName.get(scope.id)
               : null
-      return found ?? `${scope.kind} #${scope.id}`
+      return found ?? fallback ?? `${scope.kind} #${scope.id}`
     }
 
     assignments.value = rows.map((row) => {
@@ -226,7 +248,7 @@ export function createEqAssignmentBinding(deps: EqAssignmentBindingDeps): EqAssi
       const preset = presets.find((candidate) => candidate.id === presetId) ?? null
       return {
         scope,
-        entityName: nameFor(scope),
+        entityName: nameFor(scope, row.name),
         presetId,
         presetName: preset?.name ?? null,
         dangling: preset === null
@@ -250,5 +272,9 @@ export function createEqAssignmentBinding(deps: EqAssignmentBindingDeps): EqAssi
     return resolved.overridden ? resolved.value : null
   }
 
-  return { assignments, refreshAssignments, assign, assignedAt }
+  const currentPresetId = computed(() =>
+    assignment.value.spec === null ? null : assignment.value.presetId
+  )
+
+  return { assignments, refreshAssignments, assign, assignedAt, currentPresetId }
 }

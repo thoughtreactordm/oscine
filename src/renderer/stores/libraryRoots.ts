@@ -34,6 +34,20 @@ export const useLibraryRootsStore = defineStore('libraryRoots', () => {
   const notice = ref<string | null>(null)
   const version = ref(0)
 
+  /** True while every folder is being rescanned in turn. See `report`. */
+  let rescanningAll = false
+
+  /**
+   * Shows a message, or adds it to the ones already up while a rescan of every
+   * folder is running. Each folder can have its own thing wrong with it, and the
+   * last one finishing cleanly says nothing about the drive that was missing
+   * three folders ago.
+   */
+  function report(message: string): void {
+    if (!rescanningAll || notice.value === null) notice.value = message
+    else if (!notice.value.includes(message)) notice.value = `${notice.value} ${message}`
+  }
+
   let stopScan: (() => void) | null = null
   let stopNotice: (() => void) | null = null
 
@@ -80,7 +94,7 @@ export const useLibraryRootsStore = defineStore('libraryRoots', () => {
    * once on a spinning disk is slower than doing them in turn.
    */
   async function rescan(rootId: number): Promise<void> {
-    notice.value = null
+    if (!rescanningAll) notice.value = null
     const path = roots.value.find((root) => root.id === rootId)?.path ?? 'That folder'
     try {
       const summary = await library.scanRoot(rootId)
@@ -88,18 +102,27 @@ export const useLibraryRootsStore = defineStore('libraryRoots', () => {
       // Zero files seen, and something was skipped: the walk could not read the
       // root. Zero and nothing skipped is a folder that genuinely holds no
       // audio, which is a different sentence and not an error.
-      notice.value =
+      report(
         summary.filesSkipped > 0
           ? `Could not read ${path}. It may be disconnected, so nothing was changed.`
           : `No audio files found in ${path}.`
+      )
     } catch (cause) {
-      notice.value =
-        cause instanceof OscineError ? cause.message : 'That folder could not be rescanned.'
+      report(cause instanceof OscineError ? cause.message : 'That folder could not be rescanned.')
     }
   }
 
   async function rescanAll(): Promise<void> {
-    for (const root of [...roots.value]) await rescan(root.id)
+    // A second request while one is running would clear what the first has found,
+    // and the scans it asked for are already on their way.
+    if (rescanningAll) return
+    notice.value = null
+    rescanningAll = true
+    try {
+      for (const root of [...roots.value]) await rescan(root.id)
+    } finally {
+      rescanningAll = false
+    }
   }
 
   /**
@@ -151,8 +174,10 @@ export const useLibraryRootsStore = defineStore('libraryRoots', () => {
       // The reassurance last, because it is the thing the operator is actually
       // worried about and the thing they will remember reading.
       message:
-        `${target.path}: its ${tracks} leave the library, along with their play history ` +
-        `and any playlist entries pointing at them. Nothing is deleted from disk.`
+        `${target.path}: its ${tracks} leave the library, along with their favorites, tags, ` +
+        `play history and playlist entries, and any corrections or chosen covers not yet saved ` +
+        `to the files. None of that comes back if you add the folder again. ` +
+        `No files are deleted from disk.`
     }
   })
 
@@ -187,7 +212,7 @@ export const useLibraryRootsStore = defineStore('libraryRoots', () => {
       }
     })
     stopNotice = library.onNotice((finding) => {
-      notice.value = finding.message
+      report(finding.message)
       void refresh()
     })
     void refresh()

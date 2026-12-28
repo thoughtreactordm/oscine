@@ -62,9 +62,10 @@ const section = computed(() =>
  */
 const sectionChanged = computed(() => (catalog.value.spanning ? 0 : (section.value?.changed ?? 0)))
 
-function revertSection(): void {
+async function revertSection(): Promise<void> {
   const id = catalog.value.category
-  if (id) void settings.resetCategory(id)
+  if (!id) return
+  await settings.resetCategory(id)
 }
 
 /**

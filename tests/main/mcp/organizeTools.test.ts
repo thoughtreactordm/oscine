@@ -78,7 +78,7 @@ describe('organize tools', () => {
     )()
     playlists = new SqlitePlaylistService({ db, changes, pickExportFile: async () => null })
     tags = new TagStore(db, changes)
-    const noWrites = async (): Promise<never> => {
+    const noWrites = (): never => {
       throw new Error('unused')
     }
     journal = createAgentJournal({
@@ -86,9 +86,10 @@ describe('organize tools', () => {
       changes,
       entities: createJournalEntities({
         db,
-        playlists,
+        playlists: playlists.edits,
         tags,
-        library: {
+        overrides: {
+          readFiles: noWrites,
           setOverrides: noWrites,
           clearOverrides: noWrites,
           setTagOverrides: noWrites,
@@ -100,7 +101,7 @@ describe('organize tools', () => {
       {
         ...overviewOnlyTools(OVERVIEW),
         journal,
-        organize: { playlists, tags, reads: createOrganizeReads(db) }
+        organize: { playlists, edits: playlists.edits, tags, reads: createOrganizeReads(db) }
       },
       '0.0.0-test'
     )
@@ -161,6 +162,20 @@ describe('organize tools', () => {
     applyAgentCapabilities(server, { read: true, organize: false, stage: true })
     const hidden = await names()
     for (const tool of ORGANIZE_TOOLS) expect(hidden).not.toContain(tool)
+  })
+
+  it('lands any order, however many entries go into the one gap', async () => {
+    const created = await call('create_playlist', { name: 'Shuffled' })
+    const playlistId = created.playlistId as number
+    await call('add_to_playlist', { playlistId, trackIds: tracks })
+    // Every order is a permutation of the last, so ids and positions drift
+    // apart and each call has to rebalance somewhere in the middle of its moves.
+    for (const stride of [109, 57, 173, 3]) {
+      const current = entries(playlistId).map((entry) => entry.id)
+      const target = current.map((_, i) => current[(i * stride) % current.length]!)
+      await call('set_playlist_order', { playlistId, entryIds: target })
+      expect(entries(playlistId).map((entry) => entry.id)).toEqual(target)
+    }
   })
 
   it('builds, reorders and edits a 200-track playlist live, and one Revert undoes it', async () => {

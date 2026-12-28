@@ -30,7 +30,8 @@ export const useEqualizerStore = defineStore('equalizer', () => {
   // it so the in-situ mode (W19-11) can edit the override in place; the ref survives
   // the store hop inside the `markRaw` holder (see `playback.ts`).
   const state = createEqualizerState(useSettings(), {
-    override: usePlaybackStore().equalizerOverride.spec
+    override: usePlaybackStore().equalizerOverride.spec,
+    overridePresetId: () => usePlaybackStore().equalizerAssignment.currentPresetId.value
   })
 
   // The clip indicator (R11). Lit is reactive; the rest is the rAF poll lifecycle

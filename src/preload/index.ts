@@ -51,6 +51,7 @@ import type {
   BrowsePodcastCategoryQuery,
   EpisodeDownloadProgress,
   ListEpisodesQuery,
+  GetEpisodesQuery,
   ListRecentEpisodesQuery,
   SearchPodcastCatalogQuery
 } from '@shared/podcasts'
@@ -226,8 +227,9 @@ const api = {
     /** Revert the named fields on a batch to what the files hold. */
     clear: (trackIds: readonly number[], fields: readonly OverrideField[]) =>
       request('overrides.clear', { trackIds: [...trackIds], fields: [...fields] }),
-    /** Discard every pending edit — revert the whole correction layer to the files. */
-    discardAll: () => request('overrides.discardAll', null)
+    /** Discard every pending edit on a set of tracks — revert them to their files. */
+    discard: (trackIds: readonly number[]) =>
+      request('overrides.discard', { trackIds: [...trackIds] })
   },
   /**
    * Generic tag editing — **W16-15**. Records corrections in
@@ -468,6 +470,7 @@ const api = {
     refreshAll: () => request('podcasts.refreshAll', null),
     listEpisodes: (query: ListEpisodesQuery) => request('podcasts.listEpisodes', query),
     listRecent: (query: ListRecentEpisodesQuery) => request('podcasts.listRecent', query),
+    getEpisodes: (query: GetEpisodesQuery) => request('podcasts.getEpisodes', query),
     downloadEpisode: (episodeId: number) => request('podcasts.downloadEpisode', { episodeId }),
     cancelDownload: (episodeId: number) => request('podcasts.cancelDownload', { episodeId }),
     deleteDownload: (episodeId: number) => request('podcasts.deleteDownload', { episodeId }),

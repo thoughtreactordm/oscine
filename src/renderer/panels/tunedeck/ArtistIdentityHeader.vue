@@ -157,6 +157,7 @@ watch(
         class="shrink-0"
         :class="identity.corrected ? 'text-primary' : 'text-dimmed'"
         aria-label="Not this artist?"
+        :disabled="identity.loading"
         @click="identity.openPicker()"
       />
     </UTooltip>

@@ -43,7 +43,7 @@ describe('changeset tools', () => {
     dir = mkdtempSync(join(tmpdir(), 'oscine-changeset-tools-'))
     db = openDatabase(join(dir, 'library.db')).db
     playlists = new SqlitePlaylistService({ db, pickExportFile: async () => null })
-    const noWrites = async (): Promise<never> => {
+    const noWrites = (): never => {
       throw new Error('unused')
     }
     journal = createAgentJournal({
@@ -51,9 +51,10 @@ describe('changeset tools', () => {
       changes: NO_LIBRARY_CHANGES,
       entities: createJournalEntities({
         db,
-        playlists,
+        playlists: playlists.edits,
         tags: new TagStore(db),
-        library: {
+        overrides: {
+          readFiles: noWrites,
           setOverrides: noWrites,
           clearOverrides: noWrites,
           setTagOverrides: noWrites,
@@ -122,7 +123,7 @@ describe('changeset tools', () => {
     const cs = journal.openChangeset({ clientName: 'x', description: null, origin: 'explicit' })
     await journal.record(cs, {
       targets: [{ kind: 'playlist', entityId: playlist.id, field: 'name' }],
-      apply: () => playlists.rename(playlist.id, 'After')
+      apply: () => playlists.edits.rename(playlist.id, 'After')
     })
 
     switches = { read: true, organize: false, stage: true }

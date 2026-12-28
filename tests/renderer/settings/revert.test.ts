@@ -2,8 +2,12 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { effectScope, watch } from 'vue'
 import {
   AUDIO_CROSSFADE_MS,
+  AUDIO_EQ_ACTIVE,
+  AUDIO_EQ_ENABLED,
+  AUDIO_EQ_PRESETS,
   DEFAULT_PROVENANCE,
   GLOBAL_SCOPE,
+  VISUALIZER_PARAMS_KEY,
   provenanceLabel
 } from '../../../src/shared/settings'
 import { settingsStoreFixture, storedValue } from './fixture'
@@ -163,6 +167,17 @@ describe('reverting one setting', () => {
   })
 })
 
+const CURVE = {
+  enabled: true,
+  preampDb: -3,
+  bands: [{ id: 'b1', type: 'peaking', frequencyHz: 1000, gainDb: 3, q: 1, enabled: true }]
+}
+const EQUALIZER = {
+  [AUDIO_EQ_ENABLED.key]: true,
+  [AUDIO_EQ_ACTIVE.key]: CURVE,
+  [AUDIO_EQ_PRESETS.key]: [{ id: 'p1', name: 'Mine', spec: CURVE }]
+}
+
 describe('reverting a section', () => {
   it('sweeps both halves of the category and leaves the others alone', async () => {
     const { settings, storage, bridge } = settingsStoreFixture({
@@ -183,6 +198,21 @@ describe('reverting a section', () => {
     expect(storedValue(storage, REPEAT)).toBe('all')
   })
 
+  it('keeps saved equalizer presets when Audio is reverted, and resets the live curve and switch', async () => {
+    const { settings, bridge } = settingsStoreFixture({
+      stored: { [CROSSFADE]: 3000, ...EQUALIZER }
+    })
+    await settings.ready
+
+    await settings.resetCategory('audio')
+
+    expect(bridge.rows.has(CROSSFADE)).toBe(false)
+    expect(bridge.rows.has(AUDIO_EQ_ENABLED.key)).toBe(false)
+    expect(bridge.rows.has(AUDIO_EQ_ACTIVE.key)).toBe(false)
+    expect(bridge.rows.get(AUDIO_EQ_PRESETS.key)).toEqual(EQUALIZER[AUDIO_EQ_PRESETS.key])
+    expect(settings.get(AUDIO_EQ_PRESETS.key)).toEqual(EQUALIZER[AUDIO_EQ_PRESETS.key])
+  })
+
   it('asks main once for the whole category rather than once per key', async () => {
     // N round trips and N broadcasts for one operator action would be the cost
     // of a loop here, and main already takes a category.
@@ -192,6 +222,26 @@ describe('reverting a section', () => {
     await settings.resetCategory('interface')
 
     expect(bridge.calls.reset).toEqual([{ category: 'interface', scope: GLOBAL_SCOPE }])
+  })
+
+  it('goes back to what is stored when main refuses', async () => {
+    const { settings } = settingsStoreFixture({
+      stored: { [CROSSFADE]: 3000 },
+      refuseReset: 'database is locked',
+      debounceMs: 1000
+    })
+    await settings.ready
+    const refusals: string[] = []
+    settings.onRefused(({ action, reason }) => refusals.push(`${action}: ${reason}`))
+    // Typed and still in the debounce when the section is reverted.
+    const typed = settings.set(CROSSFADE, 5000)
+
+    await expect(settings.resetCategory('audio')).rejects.toThrow('locked')
+
+    expect(await typed).toMatchObject({ ok: false })
+    expect(settings.get<number>(CROSSFADE)).toBe(3000)
+    expect(settings.isStored(CROSSFADE)).toBe(true)
+    expect(refusals).toEqual(['reset: database is locked'])
   })
 
   it('refuses a category the rail does not have', async () => {
@@ -216,6 +266,24 @@ describe('resetting everything', () => {
     expect(storage.read(VIEW_STORAGE_PREFIX + GROUPING)).toBeNull()
     expect(storage.read(VIEW_STORAGE_PREFIX + REPEAT)).toBeNull()
     expect(settings.changedKeys.value).toEqual([])
+  })
+
+  it('keeps saved equalizer presets while resetting live EQ and visualizer tuning', async () => {
+    const tuned = { bars: { decay: 0.4 } }
+    const { settings, bridge } = settingsStoreFixture({
+      stored: { [CROSSFADE]: 3000, [VISUALIZER_PARAMS_KEY]: tuned, ...EQUALIZER }
+    })
+    await settings.ready
+
+    await settings.resetAll()
+
+    expect([...bridge.rows.keys()]).toEqual([AUDIO_EQ_PRESETS.key])
+    expect(settings.get(VISUALIZER_PARAMS_KEY)).toEqual({})
+    expect(settings.get(AUDIO_EQ_ENABLED.key)).toBe(false)
+
+    // By name is not a sweep.
+    await settings.reset(AUDIO_EQ_PRESETS.key)
+    expect(settings.get(AUDIO_EQ_PRESETS.key)).toEqual([])
   })
 
   it('preserves what it has no descriptor for, in both halves', async () => {

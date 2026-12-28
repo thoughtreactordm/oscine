@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import type Database from 'better-sqlite3'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { GenreValue } from '@shared/tagWriteback'
+import { artworkHash } from '../../../../src/main/library/derivedArtwork'
 import { openDatabase, type OpenDatabaseResult } from '../../../../src/main/db'
 import { LibraryStore } from '../../../../src/main/library/store'
 import type { MetadataReader, TrackTags } from '../../../../src/main/library/metadata'
@@ -188,6 +189,29 @@ describe('computePendingWrite — genre merge', () => {
     expect(pw.hasChanges).toBe(true)
   })
 
+  it('keeps every genre value in the file, not only the one the library indexes', () => {
+    const file = fileTags({ genre: 'Jazz', genres: ['Jazz', 'Dub'] })
+
+    const untouched = computePendingWrite({ trackId: 1, file, override: override(), userTags: [] })
+    expect(labels(untouched.genres.current)).toEqual(['Jazz', 'Dub'])
+    expect(untouched.genres.changed).toBe(false)
+
+    const tagged = computePendingWrite({
+      trackId: 1,
+      file,
+      override: override(),
+      userTags: [userTag('Ambient')]
+    })
+    expect(labels(tagged.genres.proposed)).toEqual(['Jazz', 'Dub', 'Ambient'])
+
+    // A correction to one of them still replaces the frame, and shows that it does.
+    const corrected = override({ genre: 'Jazz' })
+    const replaced = computePendingWrite({ trackId: 1, file, override: corrected, userTags: [] })
+    expect(replaced.genres.changed).toBe(true)
+    expect(labels(replaced.genres.proposed)).toEqual(['Jazz'])
+    expect(redundantOverrideColumns(file, corrected)).toEqual([])
+  })
+
   it('drops a tag whose key the base already carries, keeping the base spelling', () => {
     const pw = computePendingWrite({
       trackId: 1,
@@ -283,6 +307,55 @@ describe('computePendingWrite — genre merge', () => {
     expect(pw.genres.proposed).toEqual([])
     expect(pw.genres.changed).toBe(false)
     expect(pw.hasChanges).toBe(false)
+  })
+})
+
+describe('computePendingWrite — fields that hold more than the app reads', () => {
+  const file = fileTags({
+    artist: 'One',
+    artists: { shown: 'One; Two', values: ['One', 'Two'] },
+    year: 2001,
+    date: '2001-05-14'
+  })
+  const diff = (over: Partial<TrackOverrideRow>, held = file) =>
+    computePendingWrite({ trackId: 1, file: held, override: override(over), userTags: [] })
+
+  it('shows every artist, and writes the corrected one with the others', () => {
+    expect(diff({ artist_name: 'Uno' }).artist).toEqual({
+      current: 'One',
+      proposed: 'Uno',
+      changed: true,
+      currentFull: 'One; Two',
+      proposedNames: ['Uno', 'Two']
+    })
+    // Named twice is named once, and an empty field has no names in it.
+    expect(diff({ artist_name: 'Two' }).artist.proposedNames).toBeUndefined()
+    expect(diff({ artist_name: '' }).artist).toEqual({
+      current: 'One',
+      proposed: '',
+      changed: true,
+      currentFull: 'One; Two'
+    })
+  })
+
+  it('shows but does not rebuild names the format joins into one string', () => {
+    const joined = fileTags({ artist: 'AC', artists: { shown: 'AC/DC' } })
+    expect(diff({ artist_name: 'ACDC' }, joined).artist).toEqual({
+      current: 'AC',
+      proposed: 'ACDC',
+      changed: true,
+      currentFull: 'AC/DC'
+    })
+  })
+
+  it('leaves a full date alone when its year is right, and shows it when it is not', () => {
+    expect(diff({ year: 2001 }).year).toEqual({ current: 2001, proposed: 2001, changed: false })
+    expect(diff({ year: 2003 }).year).toEqual({
+      current: 2001,
+      proposed: 2003,
+      changed: true,
+      currentFull: '2001-05-14'
+    })
   })
 })
 
@@ -428,22 +501,55 @@ describe('TagWritebackDiffer — fresh file read (R7)', () => {
     expect(await differ.pendingWrite(99999)).toBeNull()
   })
 
-  it('diffs artwork against the album cover and the override row', async () => {
-    const fileHash = 'f'.repeat(64)
+  it('diffs a chosen cover against the file’s own front cover, not the album’s', async () => {
+    const own = Buffer.from('the-cover-in-this-file')
     const chosenHash = 'c'.repeat(64)
     const trackId = seedTrack(fileTags())
     const albumId = (
       db.prepare('SELECT album_id AS id FROM tracks WHERE id = ?').get(trackId) as { id: number }
     ).id
-    library.setAlbumArtwork(albumId, fileHash)
+    // The album already shows the chosen image: a folder image, or a track that
+    // was flushed a moment ago. This file has not got it.
+    library.setAlbumArtwork(albumId, chosenHash)
     library.setArtworkOverride(trackId, chosenHash, 'image/png', 1)
 
-    const differ = new TagWritebackDiffer(db, async () => fileTags())
+    let pictures = [
+      { index: 0, format: 'image/jpeg', type: 'Cover (front)', bytes: new Uint8Array(own) }
+    ]
+    const differ = new TagWritebackDiffer(
+      db,
+      async () => fileTags(),
+      undefined,
+      async () => pictures
+    )
     const pw = await differ.pendingWrite(trackId)
 
-    expect(pw?.artwork.current).toEqual({ present: true, hash: fileHash, mime: null })
+    expect(pw?.artwork.current).toEqual({
+      present: true,
+      hash: artworkHash(own),
+      mime: 'image/jpeg'
+    })
     expect(pw?.artwork.proposed).toEqual({ present: true, hash: chosenHash, mime: 'image/png' })
     expect(pw?.artwork.changed).toBe(true)
     expect(pw?.hasChanges).toBe(true)
+
+    pictures = []
+    expect((await differ.pendingWrite(trackId))?.artwork).toMatchObject({
+      current: { present: false },
+      changed: true
+    })
+  })
+
+  it('does not read pictures for a track with no cover correction', async () => {
+    const trackId = seedTrack(fileTags())
+    const differ = new TagWritebackDiffer(
+      db,
+      async () => fileTags(),
+      undefined,
+      async () => {
+        throw new Error('should not read pictures')
+      }
+    )
+    expect((await differ.pendingWrite(trackId))?.artwork.changed).toBe(false)
   })
 })

@@ -18,4 +18,25 @@ describe('parseOpml', () => {
       { title: 'Tech', feedUrl: 'https://b.example/rss' }
     ])
   })
+
+  it('keeps apostrophes, angle brackets and character references in attributes', () => {
+    expect(
+      parseOpml(`<opml><body>
+<outline text="Bob's > Best" xmlUrl="https://a.example/bob's/feed?x=1&#038;y=2"/>
+<outline text='Say &quot;hi&quot; &amp;lt;' xmlUrl='https://b.example/rss'/>
+</body></opml>`)
+    ).toEqual([
+      { title: "Bob's > Best", feedUrl: "https://a.example/bob's/feed?x=1&y=2" },
+      { title: 'Say "hi" &lt;', feedUrl: 'https://b.example/rss' }
+    ])
+  })
+
+  it('ignores commented-out outlines', () => {
+    expect(
+      parseOpml(`<opml><body>
+<!-- <outline text="Old" xmlUrl="https://old.example/feed"/> -->
+<outline text="Live" xmlUrl="https://b.example/feed"/>
+</body></opml>`).map((outline) => outline.feedUrl)
+    ).toEqual(['https://b.example/feed'])
+  })
 })

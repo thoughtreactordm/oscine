@@ -154,6 +154,58 @@ describe('createLastfmTarget', () => {
     })
   })
 
+  it('comes back when a keyring that was locked at launch is unlocked', () => {
+    harness.credentials.write('lastfm', { username: 'operator', secret: 'session-key-abc' })
+    harness.sealer.available = false
+    const lastfm = target(fakeTransport())
+    expect(lastfm.connection().connected).toBe(false)
+    // Still signed in, so plays are queued meanwhile.
+    expect(lastfm.owner()).toEqual({ username: null })
+
+    harness.sealer.available = true
+    expect(lastfm.connection()).toMatchObject({ connected: true, username: 'operator' })
+  })
+
+  it('is still somebody’s after a refused session, until they sign out', async () => {
+    const refused: Responder = () => ({
+      ok: false,
+      failure: { kind: 'rejected', message: 'dead' },
+      code: LASTFM_ERROR.invalidSessionKey
+    })
+    const lastfm = target(fakeTransport(tokenOk, sessionOk, refused))
+    await lastfm.authorize()
+    await lastfm.love({ artistName: 'Talk Talk', title: 'Eden' })
+
+    expect(lastfm.connection().connected).toBe(false)
+    expect(lastfm.owner()).toEqual({ username: 'operator' })
+    // A second launch says the same.
+    expect(target(fakeTransport()).owner()).toEqual({ username: 'operator' })
+
+    await lastfm.disconnect()
+    expect(lastfm.owner()).toBeNull()
+  })
+
+  it('does not let a late refusal sign out the account connected since', async () => {
+    let refuse!: () => void
+    const late: Responder = () =>
+      new Promise((resolve) => {
+        refuse = () =>
+          resolve({
+            ok: false,
+            failure: { kind: 'rejected', message: 'dead' },
+            code: LASTFM_ERROR.invalidSessionKey
+          })
+      })
+    const lastfm = target(fakeTransport(tokenOk, sessionOk, late, tokenOk, sessionOk))
+    await lastfm.authorize()
+    const sending = lastfm.love({ artistName: 'Talk Talk', title: 'Eden' })
+    await lastfm.disconnect()
+    await lastfm.authorize()
+    refuse()
+    await sending
+    expect(lastfm.connection().connected).toBe(true)
+  })
+
   describe('authorize', () => {
     it('opens the system browser at the auth page with the token', async () => {
       const result = await target(fakeTransport(tokenOk, sessionOk)).authorize()
@@ -489,24 +541,41 @@ describe('createLastfmTarget', () => {
       expect(lastfm.connection().connected).toBe(true)
     })
 
-    it('drops the batch rather than wedging the outbox on error 6', async () => {
-      const lastfm = await connected(() => ({
-        ok: false,
-        failure: { kind: 'rejected', message: 'Invalid parameters.' },
-        code: LASTFM_ERROR.invalidParameters
-      }))
+    /** Answers error 6 for any request that carries the given artist. */
+    const refusing =
+      (artist: string): Responder =>
+      (params) =>
+        Object.values(params).includes(artist)
+          ? {
+              ok: false,
+              failure: { kind: 'rejected', message: 'Invalid parameters.' },
+              code: LASTFM_ERROR.invalidParameters
+            }
+          : {
+              ok: true,
+              value: {
+                scrobbles: {
+                  scrobble: Object.keys(params)
+                    .filter((name) => name.startsWith('timestamp['))
+                    .map((name) => ({ timestamp: params[name], ignoredMessage: { code: '0' } }))
+                }
+              }
+            }
 
-      const result = await lastfm.submit([submission(7, 1000), submission(8, 2000)])
-      // Per-item rejections rather than a call failure: a payload Last.fm will
-      // not parse is one it will not parse next time either, and a retry loop
-      // here is an outbox that never drains.
-      expect(result).toMatchObject({
-        ok: true,
-        value: [
-          { id: 7, accepted: false },
-          { id: 8, accepted: false }
-        ]
+    it('drops only the listen error 6 is about, not its batch-mates', async () => {
+      const batch = [1, 2, 3, 4].map((id) => {
+        const item = submission(id, id * 1000)
+        return id === 3 ? { ...item, payload: { ...item.payload, artistName: 'Bad' } } : item
       })
+      const lastfm = await connected(...Array.from({ length: 5 }, () => refusing('Bad')))
+
+      const result = await lastfm.submit(batch)
+      expect(result.ok && [...result.value].sort((a, b) => a.id - b.id)).toEqual([
+        { id: 1, accepted: true },
+        { id: 2, accepted: true },
+        { id: 3, accepted: false, reason: 'Invalid parameters.' },
+        { id: 4, accepted: true }
+      ])
       expect(lastfm.connection().connected).toBe(true)
     })
 
@@ -650,6 +719,30 @@ describe('createLastfmTarget', () => {
       const result = await lastfm.love(song)
       expect(result.ok).toBe(false)
       expect(result.ok === false && result.failure.kind).toBe('rejected')
+    })
+
+    it.each([
+      ['the sign-in', LASTFM_ERROR.authenticationFailed],
+      ['the API key', LASTFM_ERROR.invalidApiKey],
+      ['the signature', LASTFM_ERROR.invalidMethodSignature],
+      ['a suspended application', LASTFM_ERROR.suspendedApiKey],
+      ['a proxy or an unexplained status', null]
+    ])('does not blame the love for a refusal of %s', async (_what, code) => {
+      const refusal: Responder = () => ({
+        ok: false,
+        failure: { kind: 'rejected', message: 'Refused.', status: 407 },
+        code
+      })
+      const lastfm = await signedIn(refusal, refusal)
+
+      for (const result of [await lastfm.love(song), await lastfm.unlove(song)]) {
+        // Anything but `rejected`, which is what gets the row deleted.
+        expect(result).toMatchObject({
+          ok: false,
+          failure: { kind: 'unavailable', message: 'Refused.' }
+        })
+      }
+      expect(lastfm.connection().connected).toBe(true)
     })
 
     it('disconnects the account when the session is refused', async () => {

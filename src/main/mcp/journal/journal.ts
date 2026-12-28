@@ -24,26 +24,27 @@ import {
  * write tool goes through (W24-7, W24-8, W24-9; no tool writes without it). It
  * reads each target's value, runs the service call, reads them again, and
  * inserts one `agent_changes` row per value that moved — all inside one
- * `BEGIN IMMEDIATE`, so a write and its record commit or roll back together.
+ * transaction, so a write and its record commit or roll back together.
  * Services are called, not bypassed (D36.5); their own `db.transaction`s nest
  * as savepoints inside this one.
  *
- * The transaction is held across the service's `await`. Every SQLite service
- * does its writing synchronously before it first yields, so nothing else gets
- * the connection in between — except `clearOverrides`, which reads each file
- * before it writes. A renderer write landing during that read joins this
- * transaction; it commits with it, and is only lost if the agent's own call
- * throws and rolls back, which the services avoid by design (an unreadable
- * file keeps its correction rather than throwing). Journal calls are
- * serialized among themselves, so two agent writes never nest.
+ * **No transaction is open across an `await`, anywhere here.** Main has one
+ * connection. Whatever else is written while a transaction waits — a heart, a
+ * finished listen, an edit in the renderer — joins it, and is gone if it rolls
+ * back or the app quits before the commit. So the service call is synchronous,
+ * and whatever has to be read from files is read before the transaction opens.
+ * Journal calls are serialized among themselves, so two agent writes never
+ * interleave.
  *
  * **Reverting.** {@link AgentJournal.revert} walks a changeset's unreverted
  * changes newest first and restores each one's *before* only while the entity
  * still holds its *after* — the operator's later edit, or another changeset's,
- * is skipped and reported, never overwritten. Each restore runs in its own
- * savepoint, so a failed one leaves nothing half-done; the whole revert is one
- * transaction and one `library.changed`. Restored changes are stamped
- * `reverted_at`, so reverting twice is a no-op.
+ * is skipped and reported, never overwritten. Each restore is its own
+ * transaction together with its `reverted_at` stamp, and looks at the entity
+ * again inside it, so an edit made while a file was being read still wins, a
+ * failed restore leaves nothing half-done, and a revert cut short by a quit can
+ * be run again for the rest. Reverting twice is a no-op. The whole revert sends
+ * one `library.changed`.
  */
 
 export interface JournalTarget {
@@ -55,8 +56,11 @@ export interface JournalTarget {
 export interface JournalWrite<T> {
   /** Every (entity, field) the call may change. Unchanged ones record nothing. */
   readonly targets: readonly JournalTarget[]
-  /** The service call. */
-  readonly apply: () => Promise<T>
+  /**
+   * The service call. Synchronous: it runs inside the transaction, and one that
+   * answers a promise is refused and rolled back.
+   */
+  readonly apply: () => T
   /**
    * Entities the call created, known only from its result (a new playlist's
    * id). Their value before is `null` — they did not exist — so name only
@@ -103,6 +107,11 @@ export interface AgentJournal {
   list(limit: number, offset?: number): AgentChangesetSummary[]
   count(): number
   get(changesetId: number): AgentChangesetSummary | null
+  /**
+   * Lets the write under way finish and refuses any after it; a revert stops
+   * after the change it is on. The quit waits for this before the database closes.
+   */
+  close(): Promise<void>
 }
 
 export interface AgentJournalDeps {
@@ -171,9 +180,13 @@ export function createAgentJournal(deps: AgentJournalDeps): AgentJournal {
      WHERE ended_at IS NULL`
   ).run()
 
+  let closing = false
   let chain: Promise<unknown> = Promise.resolve()
   function exclusive<T>(fn: () => Promise<T>): Promise<T> {
-    const next = chain.then(fn)
+    const next = chain.then(() => {
+      if (closing) throw new Error('Oscine is closing.')
+      return fn()
+    })
     chain = next.catch(() => {})
     return next
   }
@@ -196,10 +209,6 @@ export function createAgentJournal(deps: AgentJournalDeps): AgentJournal {
       seen.add(key)
       return true
     })
-  }
-
-  function rollback(): void {
-    if (db.inTransaction) db.exec('ROLLBACK')
   }
 
   function toSummary(row: AgentChangesetSummary | undefined): AgentChangesetSummary | null {
@@ -234,44 +243,45 @@ export function createAgentJournal(deps: AgentJournalDeps): AgentJournal {
             // before anything is opened.
             for (const target of targets) read(target)
 
-            db.exec('BEGIN IMMEDIATE')
-            let recorded = 0
-            let result: Awaited<ReturnType<typeof write.apply>>
-            try {
-              const before = targets.map(read)
-              result = await write.apply()
-              const created = dedupe(write.created?.(result) ?? [])
-              const at = now()
-              const rows: Array<[JournalTarget, string, string]> = [
-                ...targets.map((target, i): [JournalTarget, string, string] => [
-                  target,
-                  before[i]!,
-                  read(target)
-                ]),
-                ...created.map((target): [JournalTarget, string, string] => [
-                  target,
-                  journalJson(null),
-                  read(target)
-                ])
-              ]
-              for (const [target, from, to] of rows) {
-                if (from === to) continue
-                statements.insert.run(
-                  changesetId,
-                  target.kind,
-                  target.entityId,
-                  target.field,
-                  from,
-                  to,
-                  at
-                )
-                recorded += 1
-              }
-              db.exec('COMMIT')
-            } catch (error) {
-              rollback()
-              throw error
-            }
+            const { result, recorded } = db
+              .transaction(() => {
+                const before = targets.map(read)
+                const result = write.apply()
+                if (isPromise(result)) {
+                  result.then(undefined, () => {})
+                  throw new Error('A journaled write must not wait for anything.')
+                }
+                const created = dedupe(write.created?.(result) ?? [])
+                const at = now()
+                const rows: Array<[JournalTarget, string, string]> = [
+                  ...targets.map((target, i): [JournalTarget, string, string] => [
+                    target,
+                    before[i]!,
+                    read(target)
+                  ]),
+                  ...created.map((target): [JournalTarget, string, string] => [
+                    target,
+                    journalJson(null),
+                    read(target)
+                  ])
+                ]
+                let recorded = 0
+                for (const [target, from, to] of rows) {
+                  if (from === to) continue
+                  statements.insert.run(
+                    changesetId,
+                    target.kind,
+                    target.entityId,
+                    target.field,
+                    from,
+                    to,
+                    at
+                  )
+                  recorded += 1
+                }
+                return { result, recorded }
+              })
+              .immediate()
             if (recorded > 0) changed()
             return { result, recorded }
           })
@@ -301,53 +311,57 @@ export function createAgentJournal(deps: AgentJournalDeps): AgentJournal {
             }
           }
 
-          db.exec('BEGIN IMMEDIATE')
-          try {
-            for (const row of rows) {
-              const target = { kind: row.kind, entityId: row.entityId, field: row.field }
-              let handler
-              try {
-                handler = entity(row.kind)
-              } catch {
-                skip(row, 'failed')
-                continue
-              }
-              if (options.allowed && !options.allowed(handler.capability)) {
-                skip(row, 'capability')
-                continue
-              }
-              db.exec('SAVEPOINT agent_revert')
-              try {
-                const current = read(target)
-                if (current === row.before) {
-                  // Already back where it was — by hand, or by another revert.
-                  statements.markReverted.run(now(), row.id)
-                  restored += 1
-                } else if (current !== row.after) {
-                  skip(row, 'conflict')
-                } else {
-                  const value = JSON.parse(row.before) as JournalValue
-                  await handler.write(row.entityId, row.field, value)
-                  if (read(target) !== row.before) {
-                    throw new Error('The restore did not land on the recorded value.')
-                  }
-                  statements.markReverted.run(now(), row.id)
-                  restored += 1
-                }
-                db.exec('RELEASE agent_revert')
-              } catch (error) {
-                db.exec('ROLLBACK TO agent_revert')
-                db.exec('RELEASE agent_revert')
-                if (!(error instanceof JournalConflictError)) {
-                  console.warn('[mcp] a journaled change could not be reverted:', error)
-                }
-                skip(row, error instanceof JournalConflictError ? 'conflict' : 'failed')
+          // Restores one change if its entity still holds what was recorded.
+          const settle = db.transaction((row: ChangeRow, write: (() => void) | null): boolean => {
+            const current = read(row)
+            // Not already back where it was, by hand or by another revert.
+            if (current !== row.before) {
+              if (current !== row.after || write === null) return false
+              write()
+              if (read(row) !== row.before) {
+                throw new Error('The restore did not land on the recorded value.')
               }
             }
-            db.exec('COMMIT')
-          } catch (error) {
-            rollback()
-            throw error
+            statements.markReverted.run(now(), row.id)
+            return true
+          })
+
+          for (const row of rows) {
+            if (closing) break
+            let handler
+            try {
+              handler = entity(row.kind)
+            } catch {
+              skip(row, 'failed')
+              continue
+            }
+            if (options.allowed && !options.allowed(handler.capability)) {
+              skip(row, 'capability')
+              continue
+            }
+            if (handler.exists?.(row.entityId) === false) {
+              // Kept open: a track whose file comes back can still be reverted.
+              skip(row, 'conflict')
+              continue
+            }
+            try {
+              // Asked before the restore is prepared, which may read a file for it.
+              const write =
+                read(row) === row.after
+                  ? await handler.restore(
+                      row.entityId,
+                      row.field,
+                      JSON.parse(row.before) as JournalValue
+                    )
+                  : null
+              if (settle.immediate(row, write)) restored += 1
+              else skip(row, 'conflict')
+            } catch (error) {
+              if (!(error instanceof JournalConflictError)) {
+                console.warn('[mcp] a journaled change could not be reverted:', error)
+              }
+              skip(row, error instanceof JournalConflictError ? 'conflict' : 'failed')
+            }
           }
           if (restored > 0) changed()
           return { changesetId, restored, skipped, skippedChanges }
@@ -367,6 +381,15 @@ export function createAgentJournal(deps: AgentJournalDeps): AgentJournal {
 
     get(changesetId) {
       return toSummary(statements.get.get(changesetId) as AgentChangesetSummary | undefined)
+    },
+
+    async close() {
+      closing = true
+      await chain
     }
   }
+}
+
+function isPromise(value: unknown): value is Promise<unknown> {
+  return value instanceof Promise
 }

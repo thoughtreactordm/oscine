@@ -1,6 +1,5 @@
 import type Database from 'better-sqlite3'
 import {
-  TAG_FIELDS,
   tagField,
   type TagFieldDef,
   type TagFieldKey,
@@ -54,11 +53,10 @@ function decode(field: TagFieldDef, json: string): TagFieldValue | null | undefi
   return fitsKind(field, value) ? value : undefined
 }
 
-const KNOWN_KEYS: readonly string[] = TAG_FIELDS.map((field) => field.key)
-
 export class TagOverrideStore {
   private readonly upsert: Database.Statement
   private readonly remove: Database.Statement
+  private readonly retireWritten: Database.Statement
   private readonly selectForTrack: Database.Statement
 
   constructor(private readonly db: Database.Database) {
@@ -67,6 +65,9 @@ export class TagOverrideStore {
        ON CONFLICT(track_id, field) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`
     )
     this.remove = db.prepare('DELETE FROM track_tag_overrides WHERE track_id = ? AND field = ?')
+    this.retireWritten = db.prepare(
+      'DELETE FROM track_tag_overrides WHERE track_id = ? AND field = ? AND updated_at <= ?'
+    )
     this.selectForTrack = db.prepare(
       'SELECT field, value FROM track_tag_overrides WHERE track_id = ? ORDER BY field'
     )
@@ -103,15 +104,14 @@ export class TagOverrideStore {
   }
 
   /**
-   * Drops every correction this build understands — the generic half of
-   * "discard all". Rows under unknown keys survive, per the preservation rule.
+   * Drops the rows a flush just wrote to one file. `readAt` is when it read them;
+   * a field corrected again since then is not what the file holds, and stays.
    */
-  revertAll(): void {
-    this.db
-      .prepare(
-        `DELETE FROM track_tag_overrides WHERE field IN (${KNOWN_KEYS.map(() => '?').join(', ')})`
-      )
-      .run(...KNOWN_KEYS)
+  retire(trackId: number, fields: readonly TagFieldKey[], readAt: number): void {
+    if (fields.length === 0) return
+    this.db.transaction(() => {
+      for (const field of fields) this.retireWritten.run(trackId, field, readAt)
+    })()
   }
 
   /** One track's corrections, registry fields only, in key order. */

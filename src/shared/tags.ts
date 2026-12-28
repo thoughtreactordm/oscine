@@ -6,10 +6,11 @@ import { MAX_TRACK_ID_PAGE } from './library'
  * A tag is one label the operator coined and hung on a set of tracks; the store
  * (`src/main/tags`) keys it by the *same* rule a file genre is grouped by, so a
  * tag spelled `Hip-Hop` and a file genre spelled `hip-hop` land on one identity
- * rather than two vocabularies that never meet. That keying is D7's line held by
- * construction: **v1 never writes tags to disk** — a file's genres are what the
- * file says, and a user tag is this layer's own, editable here and nowhere near
- * the bytes.
+ * rather than two vocabularies that never meet. The two stay apart (D7): a file's
+ * genres are what the file says, and a user tag is this layer's own. Tagging a
+ * track never touches its file. The one crossing is the tag write-back (D28,
+ * `tagWriteback.ts`), which unions a track's user tags onto its genre when the
+ * operator reviews and approves that file.
  *
  * The wire shapes below live here rather than in the store because `src/shared`
  * is the only cross-process contract: main mints these rows and the renderer

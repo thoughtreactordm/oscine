@@ -213,6 +213,26 @@ export interface SettingDefinition<
    */
   internal?: boolean
   /**
+   * Holds something the operator made rather than a choice between what Oscine
+   * offers: a saved equalizer preset, a tuned effect.
+   *
+   * A preference that is reset can be chosen again and a thing that is deleted has
+   * to be made again, so nothing that sweeps many keys at once touches one of
+   * these — reverting a section, resetting everything, or a replace import of a
+   * file that says nothing about it. Resetting the key by name still does.
+   */
+  authored?: boolean
+  /**
+   * How a merge import joins the file's value to the one here. Omit for the usual
+   * answer, which is that the file's value replaces it.
+   *
+   * For a value that is a collection, where replacing it is not what "merge" says:
+   * the file's presets would arrive by deleting these. Called on both sides of IPC,
+   * for the preview and for the write, so it has to answer the same to the same
+   * inputs — no generated ids — and to importing the same file again.
+   */
+  merge?: (current: T, incoming: T) => T
+  /**
    * The platforms whose settings surface draws this row. Omit for all of them.
    *
    * Presentation only, like the flags below: the key is registered, validated
@@ -260,6 +280,9 @@ export interface SettingDescriptor<
   /** The key that has to be truthy for this row to be live, or null. */
   readonly gatedBy: SettingGate | null
   readonly internal: boolean
+  readonly authored: boolean
+  /** Untyped, or a list of descriptors of different types could not be one array. */
+  readonly merge: ((current: unknown, incoming: unknown) => unknown) | null
   /** Null for every platform. */
   readonly platforms: readonly SettingPlatform[] | null
   readonly advanced: boolean
@@ -304,6 +327,8 @@ export function defineSetting<
     order = 0,
     gatedBy,
     internal = false,
+    authored = false,
+    merge,
     platforms,
     advanced = false,
     requiresRestart = false
@@ -378,6 +403,8 @@ export function defineSetting<
     order,
     gatedBy: gatedBy ? Object.freeze({ ...gatedBy }) : null,
     internal,
+    authored,
+    merge: (merge as SettingDescriptor['merge'] | undefined) ?? null,
     platforms: platforms ? Object.freeze([...platforms]) : null,
     advanced,
     requiresRestart

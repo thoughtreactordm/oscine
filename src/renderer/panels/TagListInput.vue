@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { ref, watch } from 'vue'
 
 /**
  * A list tag's input — **W16-18**, Decision G. One chip per value, in the order
@@ -17,9 +17,15 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (event: 'update:modelValue', value: string[]): void
+  (event: 'draftChange', hasDraft: boolean): void
 }>()
 
 const draft = ref('')
+
+watch(
+  () => draft.value.trim() !== '',
+  (hasDraft) => emit('draftChange', hasDraft)
+)
 
 function commit(): void {
   const entry = draft.value.trim()

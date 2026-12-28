@@ -1,5 +1,4 @@
 import type Database from 'better-sqlite3'
-import { writeFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { OscineError } from '@shared/errors'
 import { snapshotPlaylistName } from '@shared/playlists'
@@ -21,6 +20,7 @@ import type {
   PlaylistKind,
   RemovePlaylistEntriesRequest
 } from '@shared/playlists'
+import { writeFileAtomic } from '../../fileWrites'
 import { NO_LIBRARY_CHANGES, type LibraryChangeNotifier } from '../changes'
 import { renderM3u8, suggestedFileName, withM3u8Extension, type M3uTrack } from './m3u8'
 import { PlaylistStore, type ExclusionEffect } from './store'
@@ -108,65 +108,47 @@ export interface SqlitePlaylistDeps {
   changes?: LibraryChangeNotifier
 }
 
-export class SqlitePlaylistService implements PlaylistService {
-  private readonly store: PlaylistStore
-  private readonly now: () => number
-  private readonly pickExportFile: SqlitePlaylistDeps['pickExportFile']
-  private readonly changes: LibraryChangeNotifier
+/**
+ * The playlist writes, each done by the time its call returns.
+ *
+ * {@link PlaylistService} is what the IPC layer calls, and it is async. The agent
+ * journal needs these instead: it wraps an edit and the record of it in one
+ * transaction, and there is one connection, so a transaction left open across an
+ * `await` takes in whatever else is written meanwhile and rolls it back with the
+ * edit.
+ */
+export class PlaylistEdits {
+  constructor(
+    private readonly store: PlaylistStore,
+    private readonly changes: LibraryChangeNotifier,
+    private readonly now: () => number
+  ) {}
 
-  constructor(deps: SqlitePlaylistDeps) {
-    this.store = new PlaylistStore(deps.db)
-    this.now = deps.now ?? (() => Date.now())
-    this.pickExportFile = deps.pickExportFile
-    this.changes = deps.changes ?? NO_LIBRARY_CHANGES
-  }
-
-  async list(): Promise<Playlist[]> {
-    return this.store.list()
-  }
-
-  async create(name: string): Promise<Playlist> {
+  create(name: string): Playlist {
     const playlist = this.store.create(name, this.now())
     this.changes.notify({ playlists: [playlist.id] })
     return playlist
   }
 
-  async rename(playlistId: number, name: string): Promise<Playlist> {
+  rename(playlistId: number, name: string): Playlist {
     const playlist = this.store.rename(playlistId, name, this.now())
     this.changes.notify({ playlists: [playlistId] })
     return playlist
   }
 
-  async delete(playlistId: number): Promise<void> {
+  delete(playlistId: number): void {
     this.store.delete(playlistId)
     this.changes.notify({ playlists: [playlistId], playlistEntries: [playlistId] })
   }
 
-  async reorder(playlistId: number, toIndex: number): Promise<Playlist[]> {
+  reorder(playlistId: number, toIndex: number): Playlist[] {
     const list = this.store.reorder(playlistId, toIndex, this.now())
     // Every position after the moved row shifted, so the whole rail order is news.
     this.changes.notify({ playlists: 'all' })
     return list
   }
 
-  async listEntries(query: ListPlaylistEntriesQuery): Promise<ListPlaylistEntriesResult> {
-    return this.store.listEntries(query)
-  }
-
-  async listEntryIds(query: ListPlaylistEntryIdsQuery): Promise<ListPlaylistEntryIdsResult> {
-    return this.store.listEntryIds(query)
-  }
-
-  async listEntryGroups(
-    query: ListPlaylistEntryGroupsQuery
-  ): Promise<ListPlaylistEntryGroupsResult> {
-    return this.store.listEntryGroups(query)
-  }
-
-  async addTracks(
-    request: AddTracksToPlaylistRequest,
-    options: PlaylistEditOptions = {}
-  ): Promise<Playlist> {
+  addTracks(request: AddTracksToPlaylistRequest, options: PlaylistEditOptions = {}): Playlist {
     const actor = options.actor ?? 'operator'
     const smart = this.isSmart(request.playlistId)
     const effect: ExclusionEffect =
@@ -191,7 +173,7 @@ export class SqlitePlaylistService implements PlaylistService {
     return playlist
   }
 
-  async moveEntries(request: MovePlaylistEntriesRequest): Promise<Playlist> {
+  moveEntries(request: MovePlaylistEntriesRequest): Playlist {
     const playlist = this.store.moveEntries(
       request.playlistId,
       request.entryIds,
@@ -202,10 +184,10 @@ export class SqlitePlaylistService implements PlaylistService {
     return playlist
   }
 
-  async removeEntries(
+  removeEntries(
     request: RemovePlaylistEntriesRequest,
     options: PlaylistEditOptions = {}
-  ): Promise<Playlist> {
+  ): Playlist {
     const actor = options.actor ?? 'operator'
     const smart = this.isSmart(request.playlistId)
     const excludeOnRemove: PlaylistExclusionSource | null = !smart
@@ -222,45 +204,41 @@ export class SqlitePlaylistService implements PlaylistService {
     return playlist
   }
 
-  async setKind(playlistId: number, kind: PlaylistKind): Promise<Playlist> {
+  setKind(playlistId: number, kind: PlaylistKind): Playlist {
     const playlist = this.store.setKind(playlistId, kind, this.now())
     this.changes.notify({ playlists: [playlistId] })
     return playlist
   }
 
-  async setBrief(playlistId: number, brief: string | null): Promise<Playlist> {
+  setBrief(playlistId: number, brief: string | null): Playlist {
     const playlist = this.store.setBrief(playlistId, blankToNull(brief), this.now())
     this.changes.notify({ playlists: [playlistId] })
     return playlist
   }
 
-  async setAgentNotes(playlistId: number, notes: string | null): Promise<Playlist> {
+  setAgentNotes(playlistId: number, notes: string | null): Playlist {
     const playlist = this.store.setAgentNotes(playlistId, blankToNull(notes), this.now())
     this.changes.notify({ playlists: [playlistId] })
     return playlist
   }
 
-  async listExclusions(playlistId: number): Promise<PlaylistExclusion[]> {
-    return this.store.listExclusions(playlistId)
-  }
-
-  async addExclusions(
+  addExclusions(
     playlistId: number,
     trackIds: readonly number[],
     source: PlaylistExclusionSource
-  ): Promise<Playlist> {
+  ): Playlist {
     this.store.addExclusions(playlistId, trackIds, source, this.now())
     this.changes.notify({ playlists: [playlistId] })
     return this.store.get(playlistId) ?? notFound()
   }
 
-  async clearExclusions(request: ClearPlaylistExclusionsRequest): Promise<Playlist> {
+  clearExclusions(request: ClearPlaylistExclusionsRequest): Playlist {
     this.store.clearExclusions(request.playlistId, request.trackIds ?? null)
     this.changes.notify({ playlists: [request.playlistId] })
     return this.store.get(request.playlistId) ?? notFound()
   }
 
-  async saveSnapshot(playlistId: number): Promise<Playlist> {
+  saveSnapshot(playlistId: number): Playlist {
     const source = this.store.get(playlistId) ?? notFound()
     const now = this.now()
     const playlist = this.store.snapshot(playlistId, snapshotPlaylistName(source.name, now), now)
@@ -278,6 +256,107 @@ export class SqlitePlaylistService implements PlaylistService {
    */
   private notifyEntries(playlistId: number): void {
     this.changes.notify({ playlists: [playlistId], playlistEntries: [playlistId] })
+  }
+}
+
+export class SqlitePlaylistService implements PlaylistService {
+  /** The same writes in synchronous form, for the agent journal. */
+  readonly edits: PlaylistEdits
+  private readonly store: PlaylistStore
+  private readonly pickExportFile: SqlitePlaylistDeps['pickExportFile']
+
+  constructor(deps: SqlitePlaylistDeps) {
+    this.store = new PlaylistStore(deps.db)
+    this.pickExportFile = deps.pickExportFile
+    this.edits = new PlaylistEdits(
+      this.store,
+      deps.changes ?? NO_LIBRARY_CHANGES,
+      deps.now ?? (() => Date.now())
+    )
+  }
+
+  async list(): Promise<Playlist[]> {
+    return this.store.list()
+  }
+
+  async create(name: string): Promise<Playlist> {
+    return this.edits.create(name)
+  }
+
+  async rename(playlistId: number, name: string): Promise<Playlist> {
+    return this.edits.rename(playlistId, name)
+  }
+
+  async delete(playlistId: number): Promise<void> {
+    return this.edits.delete(playlistId)
+  }
+
+  async reorder(playlistId: number, toIndex: number): Promise<Playlist[]> {
+    return this.edits.reorder(playlistId, toIndex)
+  }
+
+  async listEntries(query: ListPlaylistEntriesQuery): Promise<ListPlaylistEntriesResult> {
+    return this.store.listEntries(query)
+  }
+
+  async listEntryIds(query: ListPlaylistEntryIdsQuery): Promise<ListPlaylistEntryIdsResult> {
+    return this.store.listEntryIds(query)
+  }
+
+  async listEntryGroups(
+    query: ListPlaylistEntryGroupsQuery
+  ): Promise<ListPlaylistEntryGroupsResult> {
+    return this.store.listEntryGroups(query)
+  }
+
+  async addTracks(
+    request: AddTracksToPlaylistRequest,
+    options: PlaylistEditOptions = {}
+  ): Promise<Playlist> {
+    return this.edits.addTracks(request, options)
+  }
+
+  async moveEntries(request: MovePlaylistEntriesRequest): Promise<Playlist> {
+    return this.edits.moveEntries(request)
+  }
+
+  async removeEntries(
+    request: RemovePlaylistEntriesRequest,
+    options: PlaylistEditOptions = {}
+  ): Promise<Playlist> {
+    return this.edits.removeEntries(request, options)
+  }
+
+  async setKind(playlistId: number, kind: PlaylistKind): Promise<Playlist> {
+    return this.edits.setKind(playlistId, kind)
+  }
+
+  async setBrief(playlistId: number, brief: string | null): Promise<Playlist> {
+    return this.edits.setBrief(playlistId, brief)
+  }
+
+  async setAgentNotes(playlistId: number, notes: string | null): Promise<Playlist> {
+    return this.edits.setAgentNotes(playlistId, notes)
+  }
+
+  async listExclusions(playlistId: number): Promise<PlaylistExclusion[]> {
+    return this.store.listExclusions(playlistId)
+  }
+
+  async addExclusions(
+    playlistId: number,
+    trackIds: readonly number[],
+    source: PlaylistExclusionSource
+  ): Promise<Playlist> {
+    return this.edits.addExclusions(playlistId, trackIds, source)
+  }
+
+  async clearExclusions(request: ClearPlaylistExclusionsRequest): Promise<Playlist> {
+    return this.edits.clearExclusions(request)
+  }
+
+  async saveSnapshot(playlistId: number): Promise<Playlist> {
+    return this.edits.saveSnapshot(playlistId)
   }
 
   /**
@@ -309,10 +388,7 @@ export class SqlitePlaylistService implements PlaylistService {
 
     const text = renderM3u8(tracks, { destination, pathStyle: request.pathStyle })
     try {
-      // UTF-8 spelled out rather than inherited from Node's default for a
-      // string: the format is named after its encoding, so that is not a detail
-      // to leave to a default someone could change under us.
-      await writeFile(destination, text, 'utf8')
+      await writeFileAtomic(destination, text)
     } catch (error) {
       // The path is logged in main and deliberately not forwarded: an
       // `IpcErrorPayload` never carries one. See `toSafeError`.

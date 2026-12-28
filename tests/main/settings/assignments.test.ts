@@ -69,6 +69,18 @@ describe('listAssignments', () => {
     expect(result.assignments).toHaveLength(3)
   })
 
+  it('names an entity itself, since one with no tracks is in no listing', () => {
+    const db = freshDb()
+    const id = Number(
+      db.prepare("INSERT INTO albums (title) VALUES ('Away')").run().lastInsertRowid
+    )
+    seed(db, [{ key, scope: ['album', id], value: '"preset-a"' }])
+
+    expect(service(db).listAssignments(key).assignments).toEqual([
+      { scope: { kind: 'album', id }, stored: { value: 'preset-a', version: 1 }, name: 'Away' }
+    ])
+  })
+
   it('never leaks the global floor', () => {
     const db = freshDb()
     seed(db, [

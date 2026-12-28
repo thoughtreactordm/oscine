@@ -31,11 +31,12 @@ export function overviewOnlyTools(overview: LibraryOverview): AgentToolDeps {
       revert: unused,
       list: unused,
       count: unused,
-      get: unused
+      get: unused,
+      close: unused
     },
     organize: {
-      playlists: {
-        list: unused,
+      playlists: { list: unused },
+      edits: {
         create: unused,
         rename: unused,
         reorder: unused,
@@ -56,12 +57,13 @@ export function overviewOnlyTools(overview: LibraryOverview): AgentToolDeps {
       }
     },
     stage: {
-      library: {
+      library: { pendingWritebackTrackIds: unused },
+      edits: {
+        readFiles: unused,
         setOverrides: unused,
         clearOverrides: unused,
         setTagOverrides: unused,
-        revertTagOverrides: unused,
-        pendingWritebackTrackIds: unused
+        revertTagOverrides: unused
       },
       writeback: { preview: unused },
       reads: { tracks: unused, stagedFields: unused, changesetTracks: unused }

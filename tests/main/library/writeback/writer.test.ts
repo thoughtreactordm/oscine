@@ -137,6 +137,11 @@ describe('applyWritableTags — sets only the modelled fields', () => {
     })
   })
 
+  it('assigns nothing for an omitted field, so the file keeps its own value', () => {
+    expect(capture({ artwork: ARTWORK_UNCHANGED })).toEqual({})
+    expect(capture({ title: 'Title', artwork: ARTWORK_UNCHANGED })).toEqual({ title: 'Title' })
+  })
+
   it('never sets an unmodelled field, so artwork and custom frames survive', () => {
     const tag = capture({
       ...SCALARS,
@@ -161,7 +166,7 @@ describe('applyWritableTags — sets only the modelled fields', () => {
 })
 
 describe('writableTagsFromPending — the diff→engine bridge', () => {
-  it('takes the proposed side of every field, omitting an unchanged album artist', () => {
+  it('takes the proposed side of every changed field and omits the rest', () => {
     const pending: PendingWrite = {
       trackId: 7,
       title: { current: 'old', proposed: 'new', changed: true },
@@ -189,7 +194,6 @@ describe('writableTagsFromPending — the diff→engine bridge', () => {
     }
     expect(writableTagsFromPending(pending)).toEqual({
       title: 'new',
-      artist: 'a',
       album: 'Album',
       trackNo: 3,
       discNo: null,

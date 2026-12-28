@@ -316,6 +316,142 @@ describe('cdRipSession lookup', () => {
   })
 })
 
+describe('leaving the pane during a lookup', () => {
+  it('looks the disc up again on the way back, once', async () => {
+    vi.useFakeTimers()
+    const answers: Array<() => void> = []
+    const found: DiscLookupResult = {
+      discId: 'x',
+      candidates: [proposal('cdtext', { album: 'Found' })]
+    }
+    const { session, lookup } = harness({
+      lookup: () => new Promise((resolve) => answers.push(() => resolve(found)))
+    })
+    session.startPolling()
+    await settle()
+    session.stopPolling()
+    answers[0]!()
+    await settle()
+    expect(session.album.value).toBe('')
+
+    session.startPolling()
+    await settle()
+    await session.refresh()
+    expect(lookup).toHaveBeenCalledTimes(2)
+    expect(session.lookingUp.value).toBe(true)
+    answers[1]!()
+    await settle()
+    expect(session.album.value).toBe('Found')
+
+    session.stopPolling()
+    session.startPolling()
+    await settle()
+    expect(lookup).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe('titles typed by hand', () => {
+  const release = proposal('musicbrainz', {
+    album: 'Release',
+    albumArtist: 'Band',
+    year: 1999,
+    releaseMbid: '11111111-1111-4111-8111-111111111111',
+    tracks: [
+      { number: 1, title: 'One', artist: 'Band' },
+      { number: 2, title: 'Two', artist: 'Band' }
+    ]
+  })
+
+  function pendingLookup(candidates: DiscMetadataProposal[]) {
+    let finish!: () => void
+    const h = harness({
+      lookup: () =>
+        new Promise<DiscLookupResult>((resolve) => {
+          finish = () => resolve({ discId: 'x', candidates })
+        })
+    })
+    return { ...h, finish: () => finish() }
+  }
+
+  it('survive a lookup that finds nothing', async () => {
+    vi.useFakeTimers()
+    const blank = proposal('manual', {
+      tracks: [
+        { number: 1, title: '', artist: '' },
+        { number: 2, title: '', artist: '' }
+      ]
+    })
+    const { session, finish } = pendingLookup([blank])
+    session.startPolling()
+    await settle()
+    session.setAlbum('Mine')
+    session.setYear(2001)
+    session.setTrackTitle(1, 'My title')
+    finish()
+    await settle()
+    expect(session.album.value).toBe('Mine')
+    expect(session.year.value).toBe(2001)
+    expect(session.tracks.value[0]?.title).toBe('My title')
+  })
+
+  it('survive confirming a release, which fills only the rest', async () => {
+    vi.useFakeTimers()
+    const { session, finish } = pendingLookup([release])
+    session.startPolling()
+    await settle()
+    session.setTrackTitle(1, 'My title')
+    session.setTrackArtist(2, 'Guest')
+    session.setAlbumArtist('Someone')
+    session.setAlbumArtist('')
+    finish()
+    await settle()
+    session.selectCandidate(0)
+    session.confirmCandidate()
+    expect(session.album.value).toBe('Release')
+    expect(session.albumArtist.value).toBe('Band')
+    expect(session.tracks.value.map((track) => [track.title, track.artist])).toEqual([
+      ['My title', 'Band'],
+      ['Two', 'Guest']
+    ])
+  })
+
+  it('survive polling, leaving the pane, and the drive losing the disc for a moment', async () => {
+    vi.useFakeTimers()
+    const { session, readToc } = harness()
+    session.startPolling()
+    await settle()
+    session.setAlbum('Mine')
+    session.setTrackTitle(2, 'My title')
+    const kept = (): unknown => [session.album.value, session.tracks.value[1]?.title]
+
+    await session.refresh()
+    expect(kept()).toEqual(['Mine', 'My title'])
+    session.stopPolling()
+    session.startPolling()
+    await settle()
+    expect(kept()).toEqual(['Mine', 'My title'])
+
+    readToc.mockRejectedValueOnce(new OscineError('not-found', 'No disc in the drive.'))
+    await session.refresh()
+    expect(session.tracks.value).toHaveLength(0)
+    await session.refresh()
+    await settle()
+    expect(kept()).toEqual(['Mine', 'My title'])
+  })
+
+  it('stay with their own disc', async () => {
+    vi.useFakeTimers()
+    const { session, readToc } = harness()
+    session.startPolling()
+    await settle()
+    session.setTrackTitle(1, 'My title')
+    readToc.mockResolvedValue(toc(3))
+    await session.refresh()
+    await settle()
+    expect(session.tracks.value.map((track) => track.title)).toEqual(['', '', ''])
+  })
+})
+
 describe('cdRipSession rip', () => {
   it.each(['replacement', 'empty tray', 'disconnected drive', 'data disc'] as const)(
     'clears completed outcomes on %s while preserving results for the same disc',
@@ -556,6 +692,30 @@ describe('rip artwork auto-fetch from a matched release', () => {
     await settle()
     expect(cdrip.proposeArtwork).toHaveBeenCalledWith(mbid)
     expect(session.artwork.value).toEqual(netCover)
+  })
+
+  it('leaves a cover picked during the lookup alone', async () => {
+    vi.useFakeTimers()
+    let finish!: () => void
+    const { session, cdrip } = harness({
+      lookup: () =>
+        new Promise((resolve) => {
+          finish = () => resolve({ discId: 'x', candidates: matched() })
+        })
+    })
+    cdrip.pickArtwork = async () => cover
+    cdrip.proposeArtwork = vi.fn(async () => netCover)
+    session.startPolling()
+    await settle()
+    await session.pickArtwork()
+    finish()
+    await settle()
+    session.selectCandidate(0)
+    session.confirmCandidate()
+    await settle()
+    expect(session.artwork.value).toEqual(cover)
+    // Main holds one cover, so even an ignored fetch would replace its bytes.
+    expect(cdrip.proposeArtwork).not.toHaveBeenCalled()
   })
 
   it('does not fetch for a disc with no release match', async () => {

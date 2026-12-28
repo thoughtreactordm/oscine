@@ -53,6 +53,20 @@ export function selectionIntent(modifiers: SelectionModifiers): SelectionIntent 
 }
 
 /**
+ * Whether this click is the one that activates a row.
+ *
+ * The second of a run and no other. `detail` goes on counting, so "two or more"
+ * makes a triple click activate twice, and where activating adds to a playlist or
+ * the queue that is the track in there twice.
+ *
+ * Only a plain click: a modified double-click is a selection gesture, since
+ * Ctrl+clicking the same row twice is how an overshot toggle is undone.
+ */
+export function clickActivates(intent: SelectionIntent, detail: number): boolean {
+  return intent === 'replace' && detail === 2
+}
+
+/**
  * Where a navigation key moves the focus, or `null` when the key is not a
  * navigation key and the event should be left alone.
  *
@@ -139,6 +153,18 @@ export function createIndexedSelection(deps: IndexedSelectionDeps) {
   const anchorIndex = ref<number | null>(null)
   const anchorId = ref<number | null>(null)
 
+  /**
+   * Which gestures are still wanted, and in what order they take effect.
+   *
+   * Two rows on different pages answer in whatever order main does, and the
+   * selection is what a Delete or a drag acts on, so it has to end up as the
+   * gestures were made. One that replaces the selection bumps `epoch`, and anything
+   * older that is still being resolved finds it moved and does nothing. One that
+   * adds to it waits its turn behind `settling`.
+   */
+  let epoch = 0
+  let settling: Promise<unknown> | null = null
+
   /** Non-zero while a range is being resolved from main, for a busy affordance. */
   const resolving = ref(0)
 
@@ -207,29 +233,56 @@ export function createIndexedSelection(deps: IndexedSelectionDeps) {
    * when the rows behind a Shift-range still have to be fetched. The set itself
    * is updated in place, and only for the ids that changed.
    */
-  async function apply(index: number, intent: SelectionIntent): Promise<void> {
-    if (!inBounds(index)) return
+  function apply(index: number, intent: SelectionIntent): Promise<void> {
+    if (!inBounds(index)) return Promise.resolve()
     setFocus(index)
 
+    const ranged = intent === 'range' || intent === 'extend'
+    // The anchor deliberately stays put under Shift. Successive Shift+clicks all
+    // measure from the same row, which is what lets an overshot range be corrected
+    // without starting the selection over.
+    if (!ranged || anchorIndex.value === null) setAnchor(index)
+    const anchor = ranged ? (anchorIndex.value ?? index) : index
+
+    const replacing = intent === 'replace' || intent === 'range'
+    if (replacing) epoch += 1
+    const before = replacing ? null : settling
+    const applied = applyRange(
+      idsInRange(Math.min(anchor, index), Math.max(anchor, index)),
+      index,
+      intent,
+      epoch,
+      before
+    )
+    const done = applied.finally(() => {
+      if (settling === done) settling = null
+    })
+    settling = done
+    return done
+  }
+
+  async function applyRange(
+    resolved: Promise<number[] | null>,
+    index: number,
+    intent: SelectionIntent,
+    wanted: number,
+    before: Promise<unknown> | null
+  ): Promise<void> {
+    const range = await resolved
+    // Whether the earlier one worked is its caller's to hear about.
+    if (before) await before.catch(() => {})
+    if (range === null || wanted !== epoch) return
+
     if (intent === 'range' || intent === 'extend') {
-      if (anchorIndex.value === null) setAnchor(index)
-      const anchor = anchorIndex.value ?? index
-      const range = await idsInRange(Math.min(anchor, index), Math.max(anchor, index))
-      if (range === null) return
-      // The anchor deliberately stays put. Successive Shift+clicks all measure
-      // from the same row, which is what lets an overshot range be corrected
-      // without starting the selection over.
       if (intent === 'range') ids.value.clear()
       for (const id of range) ids.value.add(id)
       return
     }
 
-    const range = await idsInRange(index, index)
-    const id = range?.[0]
+    const id = range[0]
     if (id === undefined) return
-    setAnchor(index)
     // A row selected before its page arrived left the anchor without an id.
-    if (anchorId.value === null) anchorId.value = id
+    if (anchorIndex.value === index && anchorId.value === null) anchorId.value = id
 
     if (intent === 'toggle') {
       if (!ids.value.delete(id)) ids.value.add(id)
@@ -246,8 +299,15 @@ export function createIndexedSelection(deps: IndexedSelectionDeps) {
   }
 
   function clear(): void {
+    epoch += 1
     ids.value.clear()
     setAnchor(null)
+  }
+
+  /** Forgets the keyboard's place as well, for a window pointed at another list. */
+  function reset(): void {
+    clear()
+    setFocus(null)
   }
 
   /**
@@ -267,6 +327,7 @@ export function createIndexedSelection(deps: IndexedSelectionDeps) {
    * has never been about positions.
    */
   function selectOnly(id: number): void {
+    epoch += 1
     ids.value.clear()
     ids.value.add(id)
     focusIndex.value = null
@@ -359,6 +420,7 @@ export function createIndexedSelection(deps: IndexedSelectionDeps) {
     apply,
     moveFocusOnly,
     clear,
+    reset,
     selectOnly,
     retain,
     adoptPage,

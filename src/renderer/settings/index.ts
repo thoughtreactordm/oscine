@@ -15,6 +15,7 @@ export {
   createSettingsStore,
   DURABLE_WRITE_DEBOUNCE_MS,
   type DurableSettingsBridge,
+  type SettingRefusal,
   type SettingsStore,
   type SettingsStoreDeps
 } from './settingsStore'

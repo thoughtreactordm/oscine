@@ -38,6 +38,7 @@ import type {
   NowPlayingPayload,
   ScrobbleAuthorizeInput,
   ScrobbleConnection,
+  ScrobbleOwner,
   ScrobbleSubmission,
   ScrobbleSubmissionResult,
   ScrobbleTarget,
@@ -49,6 +50,7 @@ import {
   type ScrobbleCredentialStore
 } from '../credentials'
 import { nowPlayingBody, submitBody } from './listens'
+import { submitSplitting } from '../splitBatch'
 import type { ListenbrainzTransport } from './transport'
 
 /**
@@ -81,6 +83,11 @@ const NOT_CONNECTED: ScrobbleConnection = {
   username: null
 }
 
+const SIGNED_OUT = {
+  ok: false,
+  failure: { kind: 'cancelled', message: 'The ListenBrainz account was disconnected.' }
+} as const
+
 export function createListenbrainzTarget({
   transport,
   credentials
@@ -93,8 +100,22 @@ export function createListenbrainzTarget({
   let cached: ScrobbleCredential | null | undefined
 
   const current = (): ScrobbleCredential | null => {
-    if (cached === undefined) cached = credentials.read('listenbrainz')
+    if (cached === undefined) {
+      const credential = credentials.read('listenbrainz')
+      // Not remembered while the keyring itself is locked (`username === null`),
+      // because unlocking it later makes the stored sign-in readable again. A
+      // refused credential has a known username and is safe to cache as null.
+      if (credential === null && credentials.owner('listenbrainz')?.username === null) return null
+      cached = credential
+    }
     return cached
+  }
+
+  const owner = (): ScrobbleOwner | null => {
+    const credential = current()
+    return credential === null
+      ? credentials.owner('listenbrainz')
+      : { username: credential.username }
   }
 
   const connection = (): ScrobbleConnection => {
@@ -111,9 +132,11 @@ export function createListenbrainzTarget({
    * retry loop without a special failure kind for re-authorization — the same
    * contract, reached through a `401` rather than a numbered error.
    */
-  const forgetIfUnauthorized = (status: number | null): void => {
-    if (status === 401) {
-      credentials.clear('listenbrainz')
+  const refuseIfUnauthorized = (status: number | null, sent: ScrobbleCredential): void => {
+    // Only the token that was sent. The operator may have signed out or in as
+    // somebody else while the request was away.
+    if (status === 401 && current() === sent) {
+      credentials.refuse('listenbrainz')
       cached = null
     }
   }
@@ -122,6 +145,7 @@ export function createListenbrainzTarget({
     id: 'listenbrainz',
     capabilities: CAPABILITIES,
     connection,
+    owner,
 
     async authorize(input?: ScrobbleAuthorizeInput): Promise<NetResult<ScrobbleConnection>> {
       const token = input?.token?.trim() ?? ''
@@ -177,7 +201,7 @@ export function createListenbrainzTarget({
         const credential = current()
         if (credential === null) return
         const result = await transport.submit(credential.secret, nowPlayingBody(payload))
-        if (!result.ok) forgetIfUnauthorized(result.status)
+        if (!result.ok) refuseIfUnauthorized(result.status, credential)
       } catch {
         // `transport.submit` returns failures rather than throwing; reaching here
         // is a bug below this line, and still not a reason to take down the
@@ -196,32 +220,22 @@ export function createListenbrainzTarget({
         return netFailed({ kind: 'rejected', message: 'No ListenBrainz account is connected.' })
       }
 
-      const result = await transport.submit(credential.secret, submitBody(batch))
-      if (result.ok) {
-        // ListenBrainz accepts or refuses a submit whole — a 200 is every listen
-        // in it accepted, so each row echoes back accepted.
-        return netOk(batch.map(({ id }) => ({ id, accepted: true })))
-      }
+      // ListenBrainz accepts or refuses a submit whole. A 200 is every listen in
+      // it accepted; a 400 is a request it will not parse, because of a listen it
+      // does not name, so the batch is split to find that one. Anything else
+      // fails the call and the rows are retried.
+      return submitSplitting(batch, async (part) => {
+        // Signing out or switching accounts between two halves ends the call,
+        // or the second half would go to the new account.
+        if (current() !== credential) return { ...SIGNED_OUT, unreadable: false }
 
-      if (result.status === 401) {
-        forgetIfUnauthorized(result.status)
-        return netFailed(result.failure)
-      }
-
-      // A 400 is a request ListenBrainz will not parse, and it says so about the
-      // whole submit — retrying is the one thing that certainly does not work, so
-      // every row is rejected and the queue drains past them. The same
-      // over-reach as Last.fm's error 6, kept rare by the same upstream guard:
-      // `scrobbleEnqueueRejection` refuses a row with no artist or title at
-      // enqueue.
-      if (result.status === 400) {
-        return netOk(
-          batch.map(({ id }) => ({ id, accepted: false, reason: result.failure.message }))
-        )
-      }
-
-      // Transient (status null): the whole batch backs off and retries.
-      return netFailed(result.failure)
+        const result = await transport.submit(credential.secret, submitBody(part))
+        if (result.ok) {
+          return { ok: true, results: part.map(({ id }) => ({ id, accepted: true })) }
+        }
+        refuseIfUnauthorized(result.status, credential)
+        return { ok: false, failure: result.failure, unreadable: result.status === 400 }
+      })
     },
 
     // Never called — `capabilities.supportsLove` is false. Refuses rather than

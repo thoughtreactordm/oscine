@@ -3,7 +3,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { openDatabase, type OpenDatabaseResult } from '../../../src/main/db'
+import { AgentReadStore } from '../../../src/main/library/agentReads'
+import { FavoriteStore } from '../../../src/main/favorites/store'
+import type { TrackTags } from '../../../src/main/library/metadata'
 import { LibraryStore } from '../../../src/main/library/store'
+import { SearchStore } from '../../../src/main/search/store'
 
 /**
  * Removing a library folder.
@@ -185,6 +189,122 @@ describe('LibraryStore.removeRoot', () => {
     store.removeRoot(doomedRootId)
     expect(count('SELECT COUNT(*) c FROM artists WHERE id = ?', strayArtist)).toBe(0)
     expect(count('SELECT COUNT(*) c FROM albums WHERE id = ?', strayAlbum)).toBe(0)
+  })
+
+  describe('what the operator attached to an artist or album', () => {
+    const SOLO_TAGS: TrackTags = {
+      title: 'Go',
+      artist: 'Solo Artist',
+      album: 'Solo Album',
+      albumArtist: 'Solo Artist',
+      trackNo: 1,
+      discNo: 1,
+      year: 2001,
+      durationMs: 1000,
+      codec: 'flac',
+      sampleRate: null,
+      channels: null,
+      bitDepth: null,
+      genre: null,
+      replayGain: null,
+      lyrics: null
+    }
+
+    const star = (id: number): void => {
+      opened.db
+        .prepare('INSERT INTO artist_favorites (artist_id, favorited_at) VALUES (?, 1)')
+        .run(id)
+    }
+    const identify = (id: number, source: string): void => {
+      opened.db
+        .prepare("UPDATE artists SET mbid = 'an-mbid', mbid_source = ? WHERE id = ?")
+        .run(source, id)
+    }
+    const equalize = (kind: string, id: number): void => {
+      opened.db
+        .prepare(
+          `INSERT INTO settings (key, scope_kind, scope_id, value, version, updated_at)
+           VALUES ('audio.eq.presetId', ?, ?, '"warm"', 1, 1)`
+        )
+        .run(kind, id)
+    }
+    const artistExists = (id: number): boolean =>
+      count('SELECT COUNT(*) c FROM artists WHERE id = ?', id) === 1
+
+    it.each([
+      ['a star', () => star(soloArtistId)],
+      ['a hand-picked identity', () => identify(soloArtistId, 'manual')],
+      ['an equalizer preset', () => equalize('artist', soloArtistId)],
+      ['an equalizer preset on their album', () => equalize('album', soloAlbumId)]
+    ])('keeps an artist with %s', (_what, attach) => {
+      attach()
+      store.removeRoot(doomedRootId)
+      expect(artistExists(soloArtistId)).toBe(true)
+    })
+
+    it('does not keep one for an identity that was matched automatically', () => {
+      identify(soloArtistId, 'auto')
+      store.removeRoot(doomedRootId)
+      expect(artistExists(soloArtistId)).toBe(false)
+    })
+
+    it('has it all back when the folder is added again', () => {
+      star(soloArtistId)
+      identify(soloArtistId, 'manual')
+      equalize('album', soloAlbumId)
+      store.removeRoot(doomedRootId)
+
+      const root = Number(
+        opened.db
+          .prepare('INSERT INTO roots (label, path, added_at) VALUES (?, ?, ?)')
+          .run('Doomed', '/elsewhere/doomed', 2).lastInsertRowid
+      )
+      const absPath = '/elsewhere/doomed/go.flac'
+      store.writeTracks(root, [
+        { file: { absPath, relPath: 'go.flac', size: 1, mtime: 1 }, tags: SOLO_TAGS }
+      ])
+
+      expect(new FavoriteStore(opened.db).listArtists(10).artists).toMatchObject([
+        { id: soloArtistId, name: 'Solo Artist' }
+      ])
+      expect(
+        opened.db
+          .prepare(
+            `SELECT t.album_id AS albumId, a.mbid AS mbid FROM tracks t
+             JOIN artists a ON a.id = t.artist_id WHERE t.root_id = ?`
+          )
+          .get(root)
+      ).toEqual({ albumId: soloAlbumId, mbid: 'an-mbid' })
+      expect(count("SELECT COUNT(*) c FROM settings WHERE scope_kind = 'album'")).toBe(1)
+    })
+
+    it('lists neither the artist nor the album anywhere in the meantime', () => {
+      star(soloArtistId)
+      equalize('album', soloAlbumId)
+      store.removeRoot(doomedRootId)
+      expect(artistExists(soloArtistId)).toBe(true)
+      expect(count('SELECT COUNT(*) c FROM albums WHERE id = ?', soloAlbumId)).toBe(1)
+
+      const page = { offset: 0, limit: 100 }
+      expect(store.listArtists(page)).toMatchObject({
+        artists: [{ id: sharedArtistId }],
+        total: 1
+      })
+      expect(store.listAlbums(page)).toMatchObject({ albums: [{ id: sharedAlbumId }], total: 1 })
+      expect(store.libraryOverview()).toMatchObject({ artists: 1, albums: 1 })
+      expect(store.recentlyAddedAlbums(10).map((album) => album.albumId)).not.toContain(soloAlbumId)
+      expect(new FavoriteStore(opened.db).listArtists(10).artists).toEqual([])
+      expect(
+        new SearchStore(opened.db).query({ text: 'solo', mode: 'blended', limitPerGroup: 10 })
+          .groups
+      ).toEqual([])
+      const agent = new AgentReadStore(opened.db)
+      expect(agent.findArtists({ ...page, name: { contains: 'Solo' } }).total).toBe(0)
+      expect(agent.findAlbums({ ...page, title: { contains: 'Solo' } }).total).toBe(0)
+      for (const view of ['mcp_artists', 'mcp_albums']) {
+        expect(count(`SELECT COUNT(*) c FROM ${view}`), view).toBe(1)
+      }
+    })
   })
 
   it('reports a root that was already gone rather than throwing', () => {

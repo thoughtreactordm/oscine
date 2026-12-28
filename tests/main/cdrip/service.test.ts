@@ -4,13 +4,20 @@ import { SqliteLibraryService } from '../../../src/main/library/sqliteService'
 import { LibraryStore } from '../../../src/main/library/store'
 import { readEmbeddedArtwork } from '../../../src/main/library/metadata'
 import { artworkHash, createDerivedArtworkStore } from '../../../src/main/library/derivedArtwork'
-import { existsSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Database from 'better-sqlite3'
 import { computeDiscId } from '@shared/discId'
-import type { CdToc, RipProgress, RipRequest, RipTrackSelection } from '@shared/cdrip'
+import {
+  audioDurationSec,
+  trackDurationSec,
+  type CdToc,
+  type RipProgress,
+  type RipRequest,
+  type RipTrackSelection
+} from '@shared/cdrip'
 import { OscineError } from '@shared/errors'
 import { MIGRATIONS, migrate } from '../../../src/main/db'
 import { CdDriveError, type CdDrive } from '../../../src/main/cdrip/drive'
@@ -172,6 +179,32 @@ describe('trackRanges', () => {
   })
 })
 
+describe('an enhanced CD', () => {
+  // Two songs, then a data session. The gap in front of it is 11400 sectors.
+  const toc: CdToc = {
+    firstTrack: 1,
+    lastTrack: 3,
+    leadOutSector: 13_000,
+    entries: [audioEntry(1, 0, 100), audioEntry(2, 100, 11_500), audioEntry(3, 11_600, 1400, false)]
+  }
+
+  it('ends the last song before the gap', () => {
+    expect(trackRanges(toc).get(1)?.count).toBe(100)
+    expect(trackRanges(toc).get(2)?.count).toBe(100)
+    expect(trackDurationSec(toc, 2)).toBe(100 / 75)
+    expect(audioDurationSec(toc)).toBe(200 / 75)
+  })
+
+  it('leaves a data track in front of the audio alone', () => {
+    const mixed: CdToc = {
+      ...toc,
+      entries: [audioEntry(1, 0, 100, false), audioEntry(2, 100, 100), audioEntry(3, 200, 12_800)]
+    }
+    expect(trackRanges(mixed).get(2)?.count).toBe(100)
+    expect(trackRanges(mixed).get(3)?.count).toBe(12_800)
+  })
+})
+
 describe('RipService.start', () => {
   it('rips twelve audio tracks to the templated paths', async () => {
     const drive = fakeDrive(consecutiveToc(12, 8))
@@ -307,6 +340,25 @@ describe('RipService.start', () => {
     expect(report.written).toBe(0)
   })
 
+  it('keeps the existing file when its replacement fails verification', async () => {
+    writeFileSync(join(dir, '01 Track 1.flac'), 'good')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const drive = fakeDrive(consecutiveToc(1, 8), { fill: (_start, pass) => pass })
+    const { service } = makeService(drive)
+    const report = await service.start(
+      request({ tracks: tracks(1), verify: true, onCollision: 'overwrite' }),
+      noProgress
+    )
+    warn.mockRestore()
+
+    expect(report.outcomes[0]).toMatchObject({
+      status: 'verify-failed',
+      relPath: '01 Track 1 (2).flac'
+    })
+    expect(readFileSync(join(dir, '01 Track 1.flac'), 'utf8')).toBe('good')
+    expect(existsSync(join(dir, '01 Track 1 (2).flac'))).toBe(true)
+  })
+
   it('coalesces progress by elapsed time, not chunk count', async () => {
     let clock = 0
     const toc = consecutiveToc(1, 80)
@@ -340,6 +392,71 @@ describe('RipService.start', () => {
       relPath: '01 Track 1.flac'
     })
     expect(dests).toHaveLength(0)
+  })
+
+  describe('two tracks that render to the same name', () => {
+    const twins = [
+      { number: 1, title: 'Interlude', artist: 'Artist' },
+      { number: 2, title: 'INTERLUDE', artist: 'Artist' }
+    ]
+
+    /** Each file holds the first byte of its own sectors, so swaps are visible. */
+    function markedEncoder(): Encoder {
+      return {
+        ext: 'flac',
+        async encode(pcm, dest) {
+          let first: number | undefined
+          for await (const chunk of pcm) first ??= (chunk as Buffer)[0]
+          writeFileSync(dest, `track ${first}`)
+        }
+      }
+    }
+
+    function twinService() {
+      const drive = fakeDrive(consecutiveToc(2, 4), { fill: (start) => (start === 0 ? 1 : 2) })
+      return makeService(drive, { encoder: markedEncoder() }).service
+    }
+
+    const read = (name: string): string => readFileSync(join(dir, name), 'utf8')
+
+    it.each(['overwrite', 'skip', 'suffix'] as const)('keeps both under %s', async (policy) => {
+      const report = await twinService().start(
+        request({ tracks: twins, template: '{title}', onCollision: policy }),
+        noProgress
+      )
+      expect(report.outcomes.map((outcome) => [outcome.status, outcome.relPath])).toEqual([
+        ['written', 'Interlude.flac'],
+        ['written', 'INTERLUDE (2).flac']
+      ])
+      expect([read('Interlude.flac'), read('INTERLUDE (2).flac')]).toEqual(['track 1', 'track 2'])
+    })
+
+    it('lines up with the last rip when repeated', async () => {
+      const again = { tracks: twins.map((track) => ({ ...track, title: 'Interlude' })) }
+      const rip = (onCollision: 'overwrite' | 'skip') =>
+        twinService().start(request({ ...again, template: '{title}', onCollision }), noProgress)
+      await rip('overwrite')
+      expect((await rip('skip')).skipped).toBe(2)
+      await rip('overwrite')
+      expect(readdirSync(dir).sort()).toEqual(['Interlude (2).flac', 'Interlude.flac'])
+    })
+  })
+
+  it('rips titles too long for a file name, and keeps two that shorten alike', async () => {
+    const long = 'é'.repeat(200)
+    const { service } = makeService(fakeDrive(consecutiveToc(2, 4)))
+    const report = await service.start(
+      request({
+        template: '{title}',
+        tracks: [
+          { number: 1, title: `${long} one`, artist: 'Artist' },
+          { number: 2, title: `${long} two`, artist: 'Artist' }
+        ]
+      }),
+      noProgress
+    )
+    expect(report.outcomes.map((outcome) => outcome.status)).toEqual(['written', 'written'])
+    expect(readdirSync(dir)).toHaveLength(2)
   })
 
   it('ingests written paths once after the last rename', async () => {
@@ -643,6 +760,47 @@ describe('RipService session persistence', () => {
     expect(sessions.load(id).tracks.filter((track) => track.status === 'written')).toHaveLength(12)
   })
 
+  /** Rips two tracks and calls `stop` as the second one is being read. */
+  async function interrupted(stop: (service: RipService) => void) {
+    const toc = consecutiveToc(3, 4)
+    const box: { service: RipService | null } = { service: null }
+    let stopped = false
+    const made = persisted(
+      fakeDrive(toc, {
+        onRead: (start) => {
+          if (start !== 4 || stopped) return
+          stopped = true
+          stop(box.service!)
+        }
+      })
+    )
+    box.service = made.service
+    const report = await made.service.start(request({ tracks: tracks(3) }), noProgress)
+    expect(report).toMatchObject({ cancelled: true, written: 1 })
+    return made
+  }
+
+  it('offers the rest of a rip that the app closing cut short', async () => {
+    const { service, sessions } = await interrupted((rip) => rip.suspend())
+    expect(service.unfinishedSession()).toMatchObject({ remaining: 2, written: 1 })
+
+    const { sessionId } = sessions.unfinished()!
+    const report = await service.resume(
+      { sessionId, driveId: 'fake', onCollision: 'overwrite' },
+      noProgress
+    )
+    expect(report.written).toBe(3)
+    expect(service.unfinishedSession()).toBeNull()
+  })
+
+  it('does not offer a rip the operator cancelled, even if the app closes next', async () => {
+    const { service } = await interrupted((rip) => {
+      rip.cancel()
+      rip.suspend()
+    })
+    expect(service.unfinishedSession()).toBeNull()
+  })
+
   it('refuses resume against a different disc', async () => {
     const original = consecutiveToc(12, 4)
     const other = consecutiveToc(10, 8)
@@ -672,6 +830,29 @@ describe('RipService session persistence', () => {
     expect(row.relPath).toBe('01 Track 1.flac')
     expect(row.relPath.startsWith('/')).toBe(false)
     expect(row.sha256).toMatch(/^[0-9a-f]{64}$/)
+  })
+
+  it('does not resume onto a file the first run wrote under the same name', async () => {
+    const toc = consecutiveToc(2, 4)
+    const { service, sessions } = persisted(fakeDrive(toc))
+    const twin = (number: number) => ({
+      number,
+      title: 'Interlude',
+      artist: 'Artist',
+      relPath: 'Interlude.flac'
+    })
+    const id = sessions.create({
+      ...sessionInput(toc, 2),
+      template: '{title}',
+      tracks: [twin(1), twin(2)]
+    })
+    writeFileSync(join(dir, 'Interlude.flac'), 'track 1')
+    sessions.recordOutcome(id, { trackNumber: 1, status: 'written', relPath: 'Interlude.flac' })
+
+    await service.resume({ sessionId: id, driveId: 'fake', onCollision: 'overwrite' }, noProgress)
+
+    expect(readFileSync(join(dir, 'Interlude.flac'), 'utf8')).toBe('track 1')
+    expect(existsSync(join(dir, 'Interlude (2).flac'))).toBe(true)
   })
 
   it('retries a failed track on resume', async () => {

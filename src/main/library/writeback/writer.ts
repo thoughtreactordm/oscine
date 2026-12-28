@@ -1,8 +1,13 @@
 import { extname } from 'node:path'
 import {
   ByteVector,
+  Mpeg4AppleDataBoxFlagType,
+  Mpeg4AppleTag,
+  Mpeg4BoxType,
   Picture,
   PictureType,
+  StringType,
+  TagTypes,
   type File as TagFile,
   type IPicture
 } from 'node-taglib-sharp'
@@ -12,6 +17,7 @@ import type {
   FieldDiff,
   GenreValue,
   GroupedWritebackField,
+  NameDiff,
   PendingWrite,
   WritebackCodec,
   WritebackField
@@ -42,12 +48,10 @@ import { applyTagFields, tagAccessContext } from './genericFields'
  *      never reach the container.
  *   2. **The field mapping.** {@link applyWritableTags} sets exactly the scalar
  *      fields the diff models, plus the artwork intent when it is not
- *      `unchanged`. Custom frames, and ReplayGain unless a staged ReplayGain
- *      field names it, survive the write untouched — the corpus's `preserved:*`
- *      checks. Album
- *      artist is the same for a flush; only a rip, which authors the file,
- *      supplies it. Pictures follow Decision B: replace or clear only the front
- *      cover, leave the rest.
+ *      `unchanged`. A field the flush does not change, custom frames, and
+ *      ReplayGain unless a staged ReplayGain field names it, survive the write
+ *      untouched — the corpus's `preserved:*` checks. Pictures follow Decision
+ *      B: replace or clear only the front cover, leave the rest.
  *
  * The `tagFamily` each writer declares is documentation of the routing above and
  * the label a per-file report names; the bytes are written through the container
@@ -113,23 +117,26 @@ export type ArtworkWriteIntent =
 /** The no-op artwork intent — omit pictures entirely. */
 export const ARTWORK_UNCHANGED: ArtworkWriteIntent = { kind: 'unchanged' }
 
-/** The resolved target values a flush writes into a file's tags. */
+/**
+ * The resolved target values a flush writes into a file's tags.
+ *
+ * Every tag here is optional, and omitted means *untouched*: the writer never
+ * assigns it, so the file keeps exactly what it holds. That matters because the
+ * reader these values come from is lossy — one artist, one genre value, a year
+ * out of a full date — so a value written back "unchanged" is not unchanged.
+ * `null` clears. A rip, which authors the file, sets them all.
+ */
 export interface WritableTags {
-  readonly title: string | null
-  readonly artist: string | null
-  readonly album: string | null
-  readonly trackNo: number | null
-  readonly discNo: number | null
-  readonly year: number | null
-  /**
-   * The album-artist frame. Omitted means untouched; `null` clears. A rip sets
-   * it; a write-back flush sets it only when an album-artist correction is
-   * selected and actually changes the file (W16-14), so a flush without one
-   * leaves the file's frame exactly as it was.
-   */
-  readonly albumArtist?: string | null
-  /** The proposed genre frame, written as one delimited string. */
-  readonly genres: readonly GenreValue[]
+  readonly title?: string | null
+  /** One name, or every name the field is to hold, in order. */
+  readonly artist?: string | readonly string[] | null
+  readonly album?: string | null
+  readonly trackNo?: number | null
+  readonly discNo?: number | null
+  readonly year?: number | null
+  readonly albumArtist?: string | readonly string[] | null
+  /** The genre frame, written as one delimited string. Empty clears. */
+  readonly genres?: readonly GenreValue[]
   /** Front-cover intent, resolved from the override store at apply time. */
   readonly artwork: ArtworkWriteIntent
   /**
@@ -155,38 +162,65 @@ export function writtenGenreValue(genres: readonly GenreValue[]): string[] {
 }
 
 /**
- * Sets the modelled scalar fields and, when asked, the front-cover picture.
+ * The names a field is to hold. A blank one (`''`, "no artist") clears the frame
+ * rather than writing an empty value a tagger would still show as present.
+ */
+export function writtenNames(names: string | readonly string[] | null): string[] {
+  const list = typeof names === 'string' ? [names.trim()] : [...(names ?? [])]
+  return list.filter((name) => name !== '')
+}
+
+/**
+ * Writes several names as several values in an mp4. taglib's own setter joins them
+ * into one string, which would read back as a single long name.
+ */
+function separateMp4Names(file: TagFile, box: ByteVector, names: readonly string[]): void {
+  if (names.length < 2) return
+  const tag = file.getTag(TagTypes.Apple, false)
+  if (!(tag instanceof Mpeg4AppleTag)) return
+  tag.setQuickTimeData(
+    box,
+    names.map((name) => ByteVector.fromString(name, StringType.UTF8)),
+    Mpeg4AppleDataBoxFlagType.ContainsText
+  )
+}
+
+/**
+ * Sets the fields present on `desired` and, when asked, the front-cover picture.
  *
- * Every proposed scalar is written unconditionally — an unchanged field is
- * re-written to its own value, which is a no-op in content — so the file ends
- * holding the full merged state. A `null` proposal clears the field: an empty
- * string or list, or `0`, are node-taglib-sharp's "unset" for these, and the app
- * reader normalises a blank read back to `null` besides. Artwork is the one
- * modelled field that is *not* rewritten unconditionally: {@link ARTWORK_UNCHANGED}
- * never assigns `tag.pictures`, so back covers, booklet scans and artist images
- * survive a scalar-only flush by construction. `set` / `clear` replace or remove
- * only the front-cover slot (Decision B). Album artist is likewise written only
- * when present on `desired`, and so is each generic field (W16-17) — only the
- * keys in `desired.fields`, through the registry's taglib property — on an Opus
- * file, ReplayGain gains as `R128_*` (D37 Decision E). Any custom frame, and
- * every ReplayGain key not in `desired.fields`, remains untouched.
+ * Only what `desired` carries is assigned; an omitted field is left as the file
+ * holds it, second artists, second genres and full dates included. A `null`
+ * clears the field: an empty string or list, or `0`, are node-taglib-sharp's
+ * "unset" for these, and the app reader normalises a blank read back to `null`
+ * besides. {@link ARTWORK_UNCHANGED} likewise never assigns `tag.pictures`, so
+ * back covers, booklet scans and artist images survive a scalar-only flush by
+ * construction. `set` / `clear` replace or remove only the front-cover slot
+ * (Decision B). Generic fields (W16-17) are written only for the keys in
+ * `desired.fields`, through the registry's taglib property — on an Opus file,
+ * ReplayGain gains as `R128_*` (D37 Decision E). Any custom frame, and every
+ * ReplayGain key not in `desired.fields`, remains untouched.
  */
 export function applyWritableTags(file: TagFile, desired: WritableTags): void {
   const tag = file.tag
-  tag.title = desired.title ?? ''
-  tag.performers = desired.artist === null ? [] : [desired.artist]
-  if (desired.albumArtist !== undefined) {
-    // A blank correction (`''`, "no album artist") clears the frame rather than
-    // writing an empty value a tagger would still show as present.
-    const name = desired.albumArtist?.trim() ?? ''
-    tag.albumArtists = name === '' ? [] : [name]
+  if (desired.title !== undefined) tag.title = desired.title ?? ''
+  if (desired.artist !== undefined) {
+    const names = writtenNames(desired.artist)
+    tag.performers = names
+    separateMp4Names(file, Mpeg4BoxType.ART, names)
   }
-  tag.album = desired.album ?? ''
-  tag.genres = writtenGenreValue(desired.genres)
-  tag.year = desired.year ?? 0
-  tag.track = desired.trackNo ?? 0
-  tag.disc = desired.discNo ?? 0
-  applyArtwork(tag, desired.artwork)
+  if (desired.albumArtist !== undefined) {
+    const names = writtenNames(desired.albumArtist)
+    tag.albumArtists = names
+    separateMp4Names(file, Mpeg4BoxType.AART, names)
+  }
+  if (desired.album !== undefined) tag.album = desired.album ?? ''
+  if (desired.genres !== undefined) tag.genres = writtenGenreValue(desired.genres)
+  if (desired.year !== undefined) tag.year = desired.year ?? 0
+  if (desired.trackNo !== undefined) tag.track = desired.trackNo ?? 0
+  if (desired.discNo !== undefined) tag.disc = desired.discNo ?? 0
+  // Apple's `covr` holds pictures without a type, and taglib calls each a front.
+  const typed = ((file.tagTypes ?? TagTypes.None) & TagTypes.Apple) === 0
+  applyArtwork(tag, desired.artwork, typed)
   if (desired.fields !== undefined) applyTagFields(tag, desired.fields, tagAccessContext(file))
 }
 
@@ -205,12 +239,24 @@ function isFrontCoverSlot(picture: IPicture, all: readonly IPicture[]): boolean 
   return all.length === 1 && picture.type === PictureType.Other
 }
 
-/** Decision B: replace or remove only the front-cover slot; never assign on `unchanged`. */
-function applyArtwork(tag: { pictures: IPicture[] }, intent: ArtworkWriteIntent): void {
+/**
+ * Decision B: replace or remove only the front-cover slot; never assign on
+ * `unchanged`. In a container that does not type its pictures (`typed` false) the
+ * first is the cover, so a set replaces that one and keeps the rest. A clear takes
+ * them all: whichever was left would be the cover.
+ */
+function applyArtwork(
+  tag: { pictures: IPicture[] },
+  intent: ArtworkWriteIntent,
+  typed: boolean
+): void {
   if (intent.kind === 'unchanged') return
 
   const existing = tag.pictures ?? []
-  const kept = existing.filter((picture) => !isFrontCoverSlot(picture, existing))
+  const kept =
+    typed || intent.kind === 'clear'
+      ? existing.filter((picture) => !isFrontCoverSlot(picture, existing))
+      : existing.slice(1)
 
   if (intent.kind === 'clear') {
     tag.pictures = kept
@@ -260,23 +306,41 @@ export async function resolveArtworkIntent(input: {
  * The bridge from a reviewed pending write (W16-1) to the engine's input.
  *
  * A `PendingWrite` carries both sides of every field; the flush wants only the
- * `proposed` side — the merged target the operator approved. Kept here so the
- * engine's public input is the small {@link WritableTags} and not the whole diff.
+ * `proposed` side of the ones that change the file. Kept here so the engine's
+ * public input is the small {@link WritableTags} and not the whole diff.
  */
 export function writableTagsFromPending(pending: PendingWrite): WritableTags {
+  return changedTags(pending, () => true)
+}
+
+function proposedNames(diff: NameDiff): string | readonly string[] | null {
+  return diff.proposedNames ?? diff.proposed
+}
+
+/**
+ * Every field that `include` admits and whose value actually changes the file,
+ * at its `proposed` value. The rest are omitted, so the writer never assigns them.
+ */
+function changedTags(
+  pending: PendingWrite,
+  include: (field: WritebackField) => boolean
+): WritableTags {
+  const writes = (field: Exclude<GroupedWritebackField, 'artwork'>): boolean =>
+    pending[field].changed && include(field)
   return {
-    title: pending.title.proposed,
-    artist: pending.artist.proposed,
-    ...(pending.albumArtist.changed ? { albumArtist: pending.albumArtist.proposed } : {}),
-    album: pending.album.proposed,
-    trackNo: pending.trackNo.proposed,
-    discNo: pending.discNo.proposed,
-    year: pending.year.proposed,
-    genres: pending.genres.proposed,
-    // Artwork bytes never live on the pending write; the apply path overlays
-    // a freshly resolved intent when the `artwork` field is selected (W16-12).
+    ...(writes('title') ? { title: pending.title.proposed } : {}),
+    ...(writes('artist') ? { artist: proposedNames(pending.artist) } : {}),
+    ...(writes('albumArtist') ? { albumArtist: proposedNames(pending.albumArtist) } : {}),
+    ...(writes('album') ? { album: pending.album.proposed } : {}),
+    ...(writes('trackNo') ? { trackNo: pending.trackNo.proposed } : {}),
+    ...(writes('discNo') ? { discNo: pending.discNo.proposed } : {}),
+    ...(writes('year') ? { year: pending.year.proposed } : {}),
+    ...(writes('genres') ? { genres: pending.genres.proposed } : {}),
+    // Artwork bytes never live on the pending write; the apply path overlays a
+    // freshly resolved intent, and only when the review selected the field (R7,
+    // W16-12) — see {@link TagWritebackService}.
     artwork: ARTWORK_UNCHANGED,
-    fields: changedTagFields(pending, () => true)
+    fields: changedTagFields(pending, include)
   }
 }
 
@@ -298,49 +362,20 @@ function changedTagFields(
   return fields
 }
 
-/** Whether one scalar field's key is selected: `proposed` if so, else `current`. */
-function pick<T extends string | number>(
-  field: GroupedWritebackField,
-  diff: FieldDiff<T>,
-  selected: ReadonlySet<WritebackField>
-): T | null {
-  return selected.has(field) ? diff.proposed : diff.current
-}
-
 /**
  * A flush target honouring the review's per-field selection — **W16-6**.
  *
- * The engine rewrites the whole tag block, so a deselected field cannot simply
- * be omitted: it is written back at its *current* value, which the file already
- * holds, so the write is a content no-op for it and every unmodelled tag it
- * carries survives untouched. Only the selected fields take their `proposed`
- * value. `current` here is the field's fresh read from the pending write the
- * flush re-derived at apply time (R7), never a value the renderer supplied — so
- * a field the operator left unchecked keeps whatever the file holds now, even if
- * another tool changed it since the diff was reviewed. Generic fields are never
- * rewritten at all unless selected and changed — they are simply omitted.
+ * Only a selected field that changes the file is written, at its `proposed`
+ * value from the pending write the flush re-derived at apply time (R7). Every
+ * other field is omitted rather than written back at its `current` value: that
+ * value is what the app's reader made of the tag, and rewriting it would cut a
+ * second artist, a second genre or a full date the operator never touched.
  */
 export function writableTagsFromSelection(
   pending: PendingWrite,
   selected: ReadonlySet<WritebackField>
 ): WritableTags {
-  return {
-    title: pick('title', pending.title, selected),
-    artist: pick('artist', pending.artist, selected),
-    // Omitted unless it is a selected change, so the frame is otherwise untouched.
-    ...(selected.has('albumArtist') && pending.albumArtist.changed
-      ? { albumArtist: pending.albumArtist.proposed }
-      : {}),
-    album: pick('album', pending.album, selected),
-    trackNo: pick('trackNo', pending.trackNo, selected),
-    discNo: pick('discNo', pending.discNo, selected),
-    year: pick('year', pending.year, selected),
-    genres: selected.has('genres') ? pending.genres.proposed : pending.genres.current,
-    // Artwork bytes are resolved at apply time from the override store (R7),
-    // and only when the review selected the field — see {@link TagWritebackService}.
-    artwork: ARTWORK_UNCHANGED,
-    fields: changedTagFields(pending, (key) => selected.has(key))
-  }
+  return changedTags(pending, (field) => selected.has(field))
 }
 
 /**

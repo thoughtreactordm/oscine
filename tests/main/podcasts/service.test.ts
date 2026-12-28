@@ -130,6 +130,9 @@ describe('SqlitePodcastService', () => {
       const recent = await podcasts.listRecent({ offset: 0, limit: 10 })
       expect(recent.episodes[0]?.podcastTitle).toBe('Test Pod')
 
+      const byId = await podcasts.getEpisodes({ episodeIds: [9999, downloaded.id] })
+      expect(byId).toEqual([downloaded])
+
       const removed = await podcasts.deleteDownload(downloaded.id)
       expect(removed.downloadStatus).toBe('remote')
       await expect(stat(abs!)).rejects.toMatchObject({ code: 'ENOENT' })
@@ -278,6 +281,44 @@ describe('SqlitePodcastService', () => {
       await expect(podcasts.subscribe('https://example.com/feed.xml')).rejects.toMatchObject({
         code: 'conflict'
       })
+    } finally {
+      db.close()
+    }
+  })
+
+  it('treats a trailing slash or a fragment as the same feed', async () => {
+    const fetchImpl = vi.fn(
+      async () => new Response(FEED, { status: 200 })
+    ) as unknown as typeof fetch
+    const { db, podcasts } = service(fetchImpl)
+    try {
+      const podcast = await podcasts.subscribe('https://example.com/feed/')
+      expect(podcast.feedUrl).toBe('https://example.com/feed/')
+      for (const again of ['https://example.com/feed', 'https://example.com/feed/#top']) {
+        await expect(podcasts.subscribe(again)).rejects.toMatchObject({ code: 'conflict' })
+      }
+      const imported = await podcasts.importOpml(
+        '<opml><outline xmlUrl="https://example.com/feed"/></opml>'
+      )
+      expect(imported).toEqual({ subscribed: [], failed: [] })
+      expect(await podcasts.listPodcasts()).toHaveLength(1)
+    } finally {
+      db.close()
+    }
+  })
+
+  it('subscribes once when the same feed is added twice at the same time', async () => {
+    const fetchImpl = vi.fn(
+      async () => new Response(FEED, { status: 200 })
+    ) as unknown as typeof fetch
+    const { db, podcasts } = service(fetchImpl)
+    try {
+      const results = await Promise.allSettled([
+        podcasts.subscribe('https://example.com/feed'),
+        podcasts.subscribe('https://example.com/feed/')
+      ])
+      expect(results.map((result) => result.status).sort()).toEqual(['fulfilled', 'rejected'])
+      expect(await podcasts.listPodcasts()).toHaveLength(1)
     } finally {
       db.close()
     }

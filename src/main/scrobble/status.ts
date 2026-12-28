@@ -59,15 +59,22 @@ export function createScrobbleStatusService({
   drain
 }: ScrobbleStatusOptions): ScrobbleStatusService {
   const status = (): ScrobbleStatusResult => ({
-    targets: accounts.connections().map((connection): ScrobbleTargetStatus => ({
-      ...connection,
-      queueDepth: outbox.depth(connection.target),
-      // Read whether or not the target is connected. A queue that stopped
-      // draining because the session was refused is exactly the case where
-      // the reason matters most, and it is also the case where `connected`
-      // has just gone false.
-      lastError: outbox.lastError(connection.target)
-    }))
+    targets: accounts.connections().map((connection): ScrobbleTargetStatus => {
+      const { target } = connection
+      const owner = accounts.target(target)?.owner() ?? null
+      const account = owner?.username ?? undefined
+      return {
+        ...connection,
+        queueDepth: outbox.depth(target, account),
+        // Read whether or not the target is connected. A queue that stopped
+        // draining because the session was refused is exactly the case where
+        // the reason matters most, and it is also the case where `connected`
+        // has just gone false.
+        lastError: outbox.lastError(target, account),
+        held: account === undefined ? [] : outbox.heldForOthers(target, account),
+        lapsed: connection.connected ? null : owner
+      }
+    })
   })
 
   return {

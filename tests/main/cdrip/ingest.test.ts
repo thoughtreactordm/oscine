@@ -78,6 +78,25 @@ describe('commitRipPart', () => {
   })
 })
 
+describe('commitRipPart over an existing file', () => {
+  it('leaves the old file in place when the new one cannot take over', async () => {
+    const finalAbs = join(dir, '01 Track.flac')
+    writeFileSync(finalAbs, 'old')
+    // Nothing to rename: the same failure as a part locked by another program.
+    await expect(commitRipPart(`${finalAbs}.gone.part`, finalAbs, true)).rejects.toThrow()
+    expect(readFileSync(finalAbs, 'utf8')).toBe('old')
+  })
+
+  it('does not replace a file it was not asked to', async () => {
+    const finalAbs = join(dir, '01 Track.flac')
+    const partPath = `${finalAbs}.cafe.part`
+    writeFileSync(finalAbs, 'old')
+    writeFileSync(partPath, 'new')
+    await expect(commitRipPart(partPath, finalAbs, false)).rejects.toThrow(/taken/)
+    expect(readFileSync(finalAbs, 'utf8')).toBe('old')
+  })
+})
+
 describe('placeRipDest', () => {
   it('leaves an existing file untouched and reports skip', async () => {
     const relPath = '01 Track 1.flac'
@@ -92,7 +111,7 @@ describe('placeRipDest', () => {
       resolvePath
     })
 
-    expect(placed).toBe('skip')
+    expect(placed).toEqual({ relPath, absPath, skip: true })
     expect(readFileSync(absPath, 'utf8')).toBe('existing')
   })
 
@@ -109,7 +128,7 @@ describe('placeRipDest', () => {
       resolvePath
     })
 
-    expect(placed).toEqual({ relPath, absPath })
+    expect(placed).toEqual({ relPath, absPath, skip: false })
     expect(readFileSync(absPath, 'utf8')).toBe('existing')
 
     const partPath = `${absPath}.cafe.part`
@@ -136,7 +155,8 @@ describe('placeRipDest', () => {
 
     expect(placed).toEqual({
       relPath: 'Artist/Album/01 Title (3).flac',
-      absPath: resolvePath(1, 'Artist/Album/01 Title (3).flac')
+      absPath: resolvePath(1, 'Artist/Album/01 Title (3).flac'),
+      skip: false
     })
     expect(readFileSync(resolvePath(1, relPath), 'utf8')).toBe('one')
 

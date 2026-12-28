@@ -285,6 +285,100 @@ describe('ReplayGainJobService', () => {
     expect(rows[1].albumPeak).toBe(0.95)
   })
 
+  it('starts the next job when asked while the last one is still putting its tools away', async () => {
+    const first = addTrack('first.flac')
+    let closeTools!: () => void
+    const toolsClosed = new Promise<void>((resolve) => {
+      closeTools = resolve
+    })
+    const job = service(() => ({ analyze: async () => result(), close: () => toolsClosed }))
+    await job.start()
+    await waitFor(job, (state) => state?.state === 'completed')
+
+    const again = job.start({ trackIds: [first], force: true })
+    setTimeout(closeTools, 10)
+    const started = await again
+    const done = await waitFor(
+      job,
+      (state) => state?.jobId === started.jobId && state.state === 'completed'
+    )
+    expect(done.completed).toBe(1)
+  })
+
+  describe('an album measured by a job that did not run to its end', () => {
+    /** Album `a`+`b`, plus a track that never finishes and keeps the job alive. */
+    function seed(): { albumId: number; other: number } {
+      const albumId = Number(
+        db
+          .prepare('INSERT INTO albums (title, album_artist_id, year) VALUES (?, NULL, NULL)')
+          .run('Half').lastInsertRowid
+      )
+      addTrack('a.flac', { albumId })
+      addTrack('b.flac', { albumId })
+      addTrack('stuck.flac')
+      return { albumId, other: addTrack('other.flac', { source: 'tag', gain: -7, peak: 0.9 }) }
+    }
+
+    const stuckOnOne = (): ReplayGainAnalyzer =>
+      analyzer(async (path, signal) => {
+        if (basename(path) !== 'stuck.flac') return result()
+        return new Promise((_resolve, reject) => {
+          signal.addEventListener('abort', () => reject(new Error('cancelled')), { once: true })
+        })
+      })
+
+    const missingAlbumGain = (albumId: number): number =>
+      (
+        db
+          .prepare('SELECT count(*) AS n FROM tracks WHERE album_id = ? AND rg_album_gain IS NULL')
+          .get(albumId) as { n: number }
+      ).n
+
+    it('gets its album gain when the job is cancelled', async () => {
+      const { albumId } = seed()
+      const job = service(stuckOnOne)
+      const started = await job.start()
+      await waitFor(job, (state) => state?.completed === 2)
+      await job.cancel(started.jobId)
+      expect(missingAlbumGain(albumId)).toBe(0)
+    })
+
+    it('gets it when a paused job is replaced by a scoped one', async () => {
+      const { albumId, other } = seed()
+      const before = service(stuckOnOne)
+      await before.start()
+      await waitFor(before, (state) => state?.completed === 2)
+      await before.close()
+      expect(missingAlbumGain(albumId)).toBe(2)
+
+      // Undone, so that it is the replacement and not the launch that repairs it.
+      const next = service(() => analyzer(async () => result()))
+      db.prepare('UPDATE tracks SET rg_album_gain = NULL WHERE album_id = ?').run(albumId)
+      await next.start({ trackIds: [other], force: true })
+      expect(missingAlbumGain(albumId)).toBe(0)
+    })
+
+    it('gets it at the next launch when an older version left it behind', async () => {
+      const { albumId } = seed()
+      const job = service(stuckOnOne)
+      const started = await job.start()
+      await waitFor(job, (state) => state?.completed === 2)
+      await job.cancel(started.jobId)
+      db.prepare('UPDATE tracks SET rg_album_gain = NULL WHERE album_id = ?').run(albumId)
+
+      // Not while its gains wait to be written: finishing it would unstage them.
+      db.exec(`INSERT INTO track_tag_overrides
+        SELECT id, 'replayGainTrackGain', '-6.00 dB', 1 FROM tracks WHERE rel_path = 'a.flac'`)
+      service(stuckOnOne)
+      expect(missingAlbumGain(albumId)).toBe(2)
+      expect(db.prepare('SELECT count(*) FROM track_tag_overrides').pluck().get()).toBe(1)
+
+      db.exec('DELETE FROM track_tag_overrides')
+      service(stuckOnOne)
+      expect(missingAlbumGain(albumId)).toBe(0)
+    })
+  })
+
   /**
    * `audio.replayGainComputeWhenMissing`, the one audio key whose consumer is in
    * main rather than in the renderer.
@@ -446,7 +540,7 @@ describe('ReplayGainJobService', () => {
       expect(await job.summary()).toEqual({ tagged: 1, computed: 1, missing: 2, failed: 0 })
     })
 
-    it('reports failures from the latest job only, as a subset of missing', async () => {
+    it('reports failures until the track is tried again, as a subset of missing', async () => {
       addTrack('good.flac')
       addTrack('bad.flac')
       let failBad = true
@@ -461,10 +555,16 @@ describe('ReplayGainJobService', () => {
       await waitFor(job, (state) => state?.state === 'completed')
       expect(await job.summary()).toEqual({ tagged: 0, computed: 1, missing: 1, failed: 1 })
 
+      // A job about something else is not an answer.
+      const other = addTrack('other.flac', { source: 'tag', gain: -7, peak: 0.9 })
+      const scoped = await job.start({ trackIds: [other], force: true })
+      await waitFor(job, (state) => state?.jobId === scoped.jobId && state.state === 'completed')
+      expect(await job.summary()).toEqual({ tagged: 0, computed: 2, missing: 1, failed: 1 })
+
       failBad = false
       const retry = await job.start()
       await waitFor(job, (state) => state?.jobId === retry.jobId && state.state === 'completed')
-      expect(await job.summary()).toEqual({ tagged: 0, computed: 2, missing: 0, failed: 0 })
+      expect(await job.summary()).toEqual({ tagged: 0, computed: 3, missing: 0, failed: 0 })
     })
 
     it('drops a failure a rescan has since resolved with a real tag', async () => {

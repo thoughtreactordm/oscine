@@ -50,6 +50,7 @@ import type { PresenceSignal, PresenceTrack } from '@shared/presence'
 import type { TrayNowPlaying } from '@shared/tray'
 import {
   MAX_WRITEBACK_TRACKS,
+  REVIEWED_DIFF_LENGTH,
   WRITEBACK_FIELDS,
   isWritebackField,
   type WritebackField,
@@ -107,7 +108,7 @@ import {
   type ScrobbleTargetId,
   type ScrobbleTargetRequest
 } from '@shared/scrobble'
-import { PODCAST_BROWSE_CATEGORIES } from '@shared/podcasts'
+import { MAX_EPISODE_IDS, PODCAST_BROWSE_CATEGORIES, type GetEpisodesQuery } from '@shared/podcasts'
 import {
   parseSettingsProfile,
   SETTING_SCOPE_KINDS,
@@ -116,6 +117,7 @@ import {
   type ImportSettingsProfileRequest,
   type ListSettingAssignmentsRequest,
   type ResetSettingsRequest,
+  AUDIO_EQ_PRESETS,
   type SetSettingRequest,
   type SettingScopeKind,
   type SettingScopeRef,
@@ -530,10 +532,12 @@ export function assertStartReplayGainRequest(value: unknown): ReplayGainStartReq
 /** One track's approved fields — a positive id and a non-empty, deduped field subset. */
 function assertWritebackSelection(value: unknown): WritebackSelection {
   const raw = assertRecord(value, 'selection')
-  assertOnlyKeys(raw, ['trackId', 'fields'])
+  assertOnlyKeys(raw, ['trackId', 'fields', 'reviewed'])
 
   const trackId = assertPositiveInt(raw.trackId, 'trackId')
 
+  const reviewedRaw = assertRecord(raw.reviewed, 'reviewed')
+  const reviewed: Partial<Record<WritebackField, string>> = {}
   const fields = raw.fields
   if (!Array.isArray(fields)) invalid('fields must be an array.')
   if (fields.length === 0) invalid('fields must not be empty.')
@@ -546,9 +550,16 @@ function assertWritebackSelection(value: unknown): WritebackSelection {
       invalid(`fields entry must be a tag field or one of: ${WRITEBACK_FIELDS.join(', ')}.`)
     }
     seen.add(field)
+    // Without it main could not tell a value the operator approved from a newer one.
+    const mark = reviewedRaw[field]
+    if (typeof mark !== 'string' || mark.length !== REVIEWED_DIFF_LENGTH) {
+      invalid(`reviewed must hold what the review showed for ${field}.`)
+    }
+    reviewed[field] = mark
   }
+  assertOnlyKeys(reviewedRaw, [...seen])
 
-  return { trackId, fields: [...seen] }
+  return { trackId, fields: [...seen], reviewed }
 }
 
 /** The editable field keys, as a set — the allowed contents of a clear request. */
@@ -611,6 +622,11 @@ export function assertOverrideEditStateRequest(value: unknown): { trackIds: numb
   const raw = assertRecord(value, 'request')
   assertOnlyKeys(raw, ['trackIds'])
   return { trackIds: assertOverrideTrackIds(raw.trackIds) }
+}
+
+/** The tracks whose every pending edit the operator confirmed discarding. */
+export function assertDiscardOverridesRequest(value: unknown): { trackIds: number[] } {
+  return assertOverrideEditStateRequest(value)
 }
 
 /** A metadata edit: the tracks to touch and the field changes to apply. */
@@ -1718,6 +1734,17 @@ export function assertListRecentEpisodesQuery(value: unknown): {
   return assertWindow(raw, MAX_PODCAST_RECENT_PAGE)
 }
 
+export function assertGetEpisodesQuery(value: unknown): GetEpisodesQuery {
+  const raw = assertRecord(value, 'request')
+  assertOnlyKeys(raw, ['episodeIds'])
+  const ids = raw.episodeIds
+  if (!Array.isArray(ids)) invalid('episodeIds must be an array.')
+  if (ids.length > MAX_EPISODE_IDS) {
+    invalid(`episodeIds must not exceed ${MAX_EPISODE_IDS} entries.`)
+  }
+  return { episodeIds: ids.map((id) => assertPositiveInt(id, 'episodeIds entry')) }
+}
+
 const MAX_CATALOG_SEARCH_TERM = 200
 const MAX_CATALOG_SEARCH_LIMIT = 25
 
@@ -1771,6 +1798,17 @@ export function assertBrowsePodcastCategoryQuery(value: unknown): { genreId: str
 const MAX_SETTING_VALUE_CHARS = 64 * 1024
 
 /**
+ * The one key that is a collection rather than a setting.
+ *
+ * A preset with a full set of bands is over a kilobyte, so the ordinary ceiling is
+ * reached at about fifty, and what is refused there is the whole list and with it
+ * the preset being saved. This leaves room for a few thousand and is still a ceiling.
+ */
+const LARGE_SETTING_VALUE_CHARS: Readonly<Record<string, number>> = {
+  [AUDIO_EQ_PRESETS.key]: 4 * 1024 * 1024
+}
+
+/**
  * The value survives the trip to a TEXT column.
  *
  * Structured cloning carries things JSON does not — `undefined`, cyclic
@@ -1781,7 +1819,7 @@ const MAX_SETTING_VALUE_CHARS = 64 * 1024
  * What the value *means* is still the descriptor's validator's business, and the
  * settings service runs it before anything is written.
  */
-function assertSettingValue(value: unknown): unknown {
+function assertSettingValue(key: string, value: unknown): unknown {
   let json: string | undefined
   try {
     json = JSON.stringify(value)
@@ -1789,8 +1827,9 @@ function assertSettingValue(value: unknown): unknown {
     invalid('value must be JSON-serialisable.')
   }
   if (json === undefined) invalid('value must not be undefined.')
-  if (json.length > MAX_SETTING_VALUE_CHARS) {
-    invalid(`value must serialise to at most ${MAX_SETTING_VALUE_CHARS} characters.`)
+  const ceiling = LARGE_SETTING_VALUE_CHARS[key] ?? MAX_SETTING_VALUE_CHARS
+  if (json.length > ceiling) {
+    invalid(`value must serialise to at most ${ceiling} characters.`)
   }
   return value
 }
@@ -1825,7 +1864,7 @@ export function assertSetSettingRequest(value: unknown): SetSettingRequest {
   }
   return {
     key: raw.key,
-    value: assertSettingValue(raw.value),
+    value: assertSettingValue(raw.key, raw.value),
     ...(raw.scope === undefined ? {} : { scope: assertScopeRef(raw.scope) })
   }
 }
@@ -1909,7 +1948,7 @@ export function assertImportSettingsProfileRequest(value: unknown): ImportSettin
   if (keys.length > MAX_PROFILE_KEYS) {
     invalid(`profile must hold at most ${MAX_PROFILE_KEYS} settings.`)
   }
-  for (const key of keys) assertSettingValue(parsed.profile.settings[key].value)
+  for (const key of keys) assertSettingValue(key, parsed.profile.settings[key].value)
 
   return { profile: parsed.profile, mode: raw.mode as SettingsImportMode }
 }

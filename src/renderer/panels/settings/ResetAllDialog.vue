@@ -58,6 +58,7 @@ async function confirm(): Promise<void> {
           <strong class="font-semibold text-highlighted">cannot be undone</strong>: nothing keeps a
           copy of what the values were.
         </p>
+        <p>Your saved equalizer presets are kept.</p>
         <p class="text-xs text-dimmed">
           Settings belonging to a version of Oscine this build does not know about are left alone.
         </p>

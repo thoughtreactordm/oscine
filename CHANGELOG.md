@@ -8,6 +8,23 @@ This file is the source of the GitHub release notes and the website changelog. A
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-28
+
+### Fixed
+- **Library & disconnected drives**: Unmounted or unreachable library folders no longer clear their tracks, favorites, playlists, or play history on scan. Symlinks pointing back inside a library root no longer displace originals, removing a folder preserves starred/identified artists and EQ assignments (while hiding empty artists/albums from search and MCP views), and correcting artist/album names carries those attachments along.
+- **Database safety & Fermata upgrade**: Oscine now saves a `library.db.vN.bak` backup before schema migrations, cleans up orphaned per-entity settings so deleted playlists/tracks can't pass settings to reused IDs, and migrates existing Fermata libraries on first launch.
+- **Quit & shutdown**: Closing the window now flushes in-progress listens, queue position, pending settings, tag write-backs, CD rips, scrobble drains, and library scans cleanly before closing SQLite.
+- **Tag write-back & artwork**: Tag write-back now writes only approved fields, preserves multi-artist/multi-genre values and extra M4A pictures, keeps a complete file at the track path throughout writes, refuses stale unreviewed edits, preserves unchecked selections across reloads, and prevents artwork pruning races against chosen covers.
+- **Metadata editor & Tunedeck**: Fixed stale async loads across rapid selections, Escape/Cancel discard prompts, validation for invalid numbers, unreadable-file revert notices, artist picker races, tag writes over 10,000 tracks, podcast-episode handling in Tunedeck, and queued tag edits.
+- **Playback & queue restore**: Restored queues now preserve playback position, work with Next/Previous/Shuffle before pressing Play, restore podcast queues, keep Up Next edits when skipping, and avoid double-activation on triple clicks or row buttons.
+- **Playlists & track lists**: Fixed playlist reordering/rebalancing shuffling order, Windows-safe/atomic M3U8 exports, smart-playlist brief drafts, keyboard focus resets when switching playlists, Shift-selection races, and context menus acting on stale rows after a list refresh.
+- **Equalizer & settings**: Fixed EQ overrides resetting between tracks on the same album, Undo crossing override boundaries, EQ preset limits (raised from ~50 to thousands), preset delete/rename safety, profile import parsing/merging, refused-write notices, long theme names, and keeping saved EQ presets when resetting Audio or all settings.
+- **Podcasts**: Replaced the custom RSS/OPML scanner with `fast-xml-parser` to fix show metadata, escaped HTML descriptions, entities, and quoted URLs; stabilized episode matching when feeds change GUIDs; stopped in-flight downloads cleanly before unsubscribe/clear; deduplicated normalized feed URLs; preserved manual downloads against auto-prune; and added confirmation before deleting downloads or played history.
+- **CD ripping**: Fixed atomic overwrite/collision naming, long track titles, enhanced-CD session-gap calculation, preserving typed edits and picked covers across disc lookups, resuming rips interrupted by quitting, and reporting encoder startup failures cleanly.
+- **Scrobbling**: Scoped queued scrobbles by account, kept queueing during auth failures or locked Linux keyrings (and when `XDG_DATA_DIRS` is empty), preserved love/unlove ordering, isolated single bad listens from failing entire batches, and logged dropped scrobbles.
+- **ReplayGain**: Indexed per-track measurements to stop large-library cancellation stalls, finalized album gain for completed albums in canceled runs, fixed restarting while a prior job closes, and preserved standing failure counts.
+- **Agent access (MCP)**: Released SQLite transactions while reverts read files from disk and guarded playlist/tag/override reverts against conflicts.
+
 ## [1.2.2] - 2026-12-21
 
 ### Added
@@ -270,7 +287,8 @@ First tagged release. Oscine is a desktop music player for large local libraries
 - **Theming**: Light, dark and system modes, built-in Oscine, Nocturne and High Contrast themes, a token editor for colours, fonts, radius and spacing, and an optional accent colour taken from album art.
 - **Platforms**: Windows installer, Linux AppImage and deb.
 
-[Unreleased]: https://github.com/thoughtreactordm/oscine/compare/v1.2.2...HEAD
+[Unreleased]: https://github.com/thoughtreactordm/oscine/compare/v1.2.3...HEAD
+[1.2.3]: https://github.com/thoughtreactordm/oscine/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/thoughtreactordm/oscine/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/thoughtreactordm/oscine/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/thoughtreactordm/oscine/compare/v1.1.4...v1.2.0

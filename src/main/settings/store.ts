@@ -31,6 +31,8 @@ interface SettingRow {
 export interface KeyScopeRead {
   scope: { kind: SettingEntityKind; id: number }
   stored: StoredSetting
+  /** The entity's own name; absent when it has none or is not one with a name. */
+  name?: string
 }
 
 /** What one scope's rows resolved to, plus the ones that were unreadable. */
@@ -134,10 +136,21 @@ export class SettingsStore {
     const raw = this.db
       .prepare<
         [string],
-        { scope_kind: string; scope_id: number | null; value: string; version: number }
+        {
+          scope_kind: string
+          scope_id: number | null
+          value: string
+          version: number
+          name: string | null
+        }
       >(
-        'SELECT scope_kind, scope_id, value, version FROM settings ' +
-          "WHERE key = ? AND scope_kind != 'global'"
+        `SELECT scope_kind, scope_id, value, version,
+                CASE scope_kind
+                  WHEN 'album' THEN (SELECT title FROM albums WHERE id = scope_id)
+                  WHEN 'artist' THEN (SELECT name FROM artists WHERE id = scope_id)
+                  WHEN 'playlist' THEN (SELECT name FROM playlists WHERE id = scope_id)
+                END AS name
+         FROM settings WHERE key = ? AND scope_kind != 'global'`
       )
       .all(key)
 
@@ -148,7 +161,8 @@ export class SettingsStore {
       try {
         rows.push({
           scope: { kind: row.scope_kind as SettingEntityKind, id: row.scope_id as number },
-          stored: { value: JSON.parse(row.value) as unknown, version: row.version }
+          stored: { value: JSON.parse(row.value) as unknown, version: row.version },
+          ...(row.name === null ? {} : { name: row.name })
         })
       } catch (error) {
         malformed.push({

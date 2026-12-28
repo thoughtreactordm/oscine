@@ -9,23 +9,26 @@ import {
   type TagFieldValue
 } from '@shared/tagFields'
 import type { TagSource } from '@shared/tags'
-import type { PlaylistService } from '../../library/playlists/service'
-import type { LibraryService } from '../../library/service'
+import type { PlaylistEdits } from '../../library/playlists/service'
+import type { OverrideEdits } from '../../library/overrides/edits'
 import type { TagStore } from '../../tags/store'
 
 /**
  * How the journal reads and restores each kind of thing an agent can change —
  * **W24-6**, `oscine-mcp` → D36.5/D36.6.
  *
- * Each entity kind is a `read` and a `write` over one `(entity id, field)`:
+ * Each entity kind is a `read` and a `restore` over one `(entity id, field)`:
  *
  * - **`read`** is plain SQL on main's connection and returns the field's value
  *   in a canonical JSON form, so two reads of the same state serialise to the
  *   same string. That string equality is the whole conflict test.
- * - **`write`** goes through the service a manual edit uses (D36.5) — never
+ * - **`restore`** goes through the code a manual edit runs (D36.5) — never
  *   SQL — so a revert stages, announces and materialises exactly as the
- *   operator's own edit would. A write that would destroy something the value
- *   does not describe throws {@link JournalConflictError} instead.
+ *   operator's own edit would. It answers with the write rather than doing it:
+ *   anything slow, like reading a file, comes first, and what is left is one
+ *   synchronous step the journal can hold a transaction around. A write that
+ *   would destroy something the value does not describe throws
+ *   {@link JournalConflictError} instead.
  *
  * The values, per kind and field:
  *
@@ -75,13 +78,19 @@ export interface JournalEntity {
   /** The capability an agent needs to change (or revert) this kind (D36.7). */
   capability: AgentCapability
   read(entityId: number, field: string): JournalValue
-  write(entityId: number, field: string, value: JournalValue): Promise<void>
+  /**
+   * Whether the entity is still there to restore. Only for a kind whose `read`
+   * cannot tell: a track that is gone reads as one with nothing staged on it.
+   */
+  exists?(entityId: number): boolean
+  /** Resolves with the write that puts `value` back, ready to run. */
+  restore(entityId: number, field: string, value: JournalValue): Promise<() => void>
 }
 
 export interface JournalEntityDeps {
   db: Database.Database
   playlists: Pick<
-    PlaylistService,
+    PlaylistEdits,
     | 'rename'
     | 'delete'
     | 'reorder'
@@ -93,9 +102,9 @@ export interface JournalEntityDeps {
     | 'addExclusions'
     | 'clearExclusions'
   >
-  library: Pick<
-    LibraryService,
-    'setOverrides' | 'clearOverrides' | 'setTagOverrides' | 'revertTagOverrides'
+  overrides: Pick<
+    OverrideEdits,
+    'readFiles' | 'setOverrides' | 'clearOverrides' | 'setTagOverrides' | 'revertTagOverrides'
   >
   tags: Pick<TagStore, 'addTag' | 'removeTag'>
 }
@@ -130,6 +139,13 @@ function tagOverrideKey(field: string): TagFieldKey {
   return field as TagFieldKey
 }
 
+/** A restore with nothing to wait for: all of it is the write. */
+function immediate(
+  write: (entityId: number, field: string, value: JournalValue) => void
+): JournalEntity['restore'] {
+  return async (entityId, field, value) => () => write(entityId, field, value)
+}
+
 interface TagRow {
   id: number
   key: string
@@ -151,6 +167,7 @@ export function createJournalEntities(deps: JournalEntityDeps): JournalEntities 
     entries: db.prepare(
       'SELECT id, track_id AS trackId FROM playlist_entries WHERE playlist_id = ? ORDER BY position ASC, id ASC'
     ),
+    track: db.prepare('SELECT 1 FROM tracks WHERE id = ?'),
     tagOverride: db.prepare(
       'SELECT value FROM track_tag_overrides WHERE track_id = ? AND field = ?'
     ),
@@ -198,26 +215,38 @@ export function createJournalEntities(deps: JournalEntityDeps): JournalEntities 
       if (field === 'exclusions') return exclusionIds(id)
       throw new JournalFieldError(`"${field}" is not a journaled playlist field.`)
     },
-    async write(id, field, value) {
+    restore: immediate((id, field, value) => {
       if (field === 'name') {
         if (value === null) {
           // Undoing a create. Only an empty playlist goes: entries the agent
           // added are a separate change reverted before this one, so any left
           // are someone else's, and deleting would take them too.
           if (!playlistExists(id)) return
-          if (entryRows(id).length > 0) {
-            throw new JournalConflictError('The playlist has entries that are not the agent’s.')
+          const smart = statements.smartFields.get(id) as
+            { kind: string; brief: string | null; agentNotes: string | null } | undefined
+          if (
+            entryRows(id).length > 0 ||
+            exclusionIds(id).length > 0 ||
+            (smart !== undefined && smart.brief !== null)
+          ) {
+            throw new JournalConflictError(
+              'The playlist has entries or operator edits that are not the agent’s.'
+            )
           }
-          await deps.playlists.delete(id)
+          deps.playlists.delete(id)
           return
         }
         if (typeof value !== 'string') throw new JournalFieldError('A name is a string.')
-        await deps.playlists.rename(id, value)
+        deps.playlists.rename(id, value)
         return
       }
       if (field === 'position') {
         if (typeof value !== 'number') throw new JournalConflictError('The playlist is gone.')
-        await deps.playlists.reorder(id, value)
+        const tabs = statements.tabIds.all() as Array<{ id: number }>
+        if (value < 0 || value >= tabs.length) {
+          throw new JournalConflictError('The playlist list changed since this move.')
+        }
+        deps.playlists.reorder(id, value)
         return
       }
       if (field === 'kind') {
@@ -228,7 +257,7 @@ export function createJournalEntities(deps: JournalEntityDeps): JournalEntities 
         if (value !== 'static' && value !== 'smart') {
           throw new JournalFieldError('A kind is "static" or "smart".')
         }
-        await deps.playlists.setKind(id, value)
+        deps.playlists.setKind(id, value)
         return
       }
       if (field === 'brief' || field === 'agentNotes') {
@@ -239,9 +268,8 @@ export function createJournalEntities(deps: JournalEntityDeps): JournalEntities 
           if (value === null) return
           throw new JournalConflictError('The playlist is gone.')
         }
-        await (field === 'brief'
-          ? deps.playlists.setBrief(id, value)
-          : deps.playlists.setAgentNotes(id, value))
+        if (field === 'brief') deps.playlists.setBrief(id, value)
+        else deps.playlists.setAgentNotes(id, value)
         return
       }
       if (field === 'exclusions') {
@@ -254,13 +282,15 @@ export function createJournalEntities(deps: JournalEntityDeps): JournalEntities 
         const current = new Set(exclusionIds(id))
         const letIn = [...current].filter((trackId) => !target.has(trackId))
         const keepOut = [...target].filter((trackId) => !current.has(trackId))
-        if (letIn.length > 0)
-          await deps.playlists.clearExclusions({ playlistId: id, trackIds: letIn })
-        if (keepOut.length > 0) await deps.playlists.addExclusions(id, keepOut, 'agent')
+        if (keepOut.some((trackId) => !trackExists(trackId))) {
+          throw new JournalConflictError('A track in the recorded exclusions is no longer present.')
+        }
+        if (letIn.length > 0) deps.playlists.clearExclusions({ playlistId: id, trackIds: letIn })
+        if (keepOut.length > 0) deps.playlists.addExclusions(id, keepOut, 'agent')
         return
       }
       throw new JournalFieldError(`"${field}" is not a journaled playlist field.`)
-    }
+    })
   }
 
   const playlistEntries: JournalEntity = {
@@ -270,7 +300,7 @@ export function createJournalEntities(deps: JournalEntityDeps): JournalEntities 
       if (field !== 'entries') throw new JournalFieldError(`"${field}" is not an entries field.`)
       return entryRows(id).map((row) => row.trackId)
     },
-    async write(id, field, value) {
+    restore: immediate((id, field, value) => {
       if (field !== 'entries') throw new JournalFieldError(`"${field}" is not an entries field.`)
       if (!Array.isArray(value)) throw new JournalFieldError('Entries are recorded as a list.')
       const target = value as number[]
@@ -293,43 +323,52 @@ export function createJournalEntities(deps: JournalEntityDeps): JournalEntities 
       const drop = current.slice(keep).map((row) => row.id)
       const restore = { actor: 'restore' } as const
       if (drop.length > 0) {
-        await deps.playlists.removeEntries({ playlistId: id, entryIds: drop }, restore)
+        deps.playlists.removeEntries({ playlistId: id, entryIds: drop }, restore)
       }
       const add = target.slice(keep)
+      if (add.some((trackId) => !trackExists(trackId))) {
+        throw new JournalConflictError(
+          'A track in the recorded playlist entries is no longer present.'
+        )
+      }
       if (add.length > 0) {
-        await deps.playlists.addTracks(
+        deps.playlists.addTracks(
           { playlistId: id, trackIds: add, insertion: { at: 'end' } },
           restore
         )
       }
-    }
+    })
   }
+
+  const trackExists = (trackId: number): boolean => statements.track.get(trackId) !== undefined
 
   const override: JournalEntity = {
     kind: 'override',
+    exists: trackExists,
     capability: 'stage',
     read(trackId, field) {
       const row = overrideReads.get(overrideField(field))!.get(trackId) as
         { value: string | number | null } | undefined
       return row?.value ?? null
     },
-    async write(trackId, field, value) {
+    async restore(trackId, field, value) {
       const key = overrideField(field)
       if (value === null) {
-        await deps.library.clearOverrides({ trackIds: [trackId], fields: [key] })
-        return
+        const files = await deps.overrides.readFiles([trackId])
+        return () => deps.overrides.clearOverrides({ files, fields: [key] })
       }
       const numeric = NUMERIC_OVERRIDES.has(key)
       if (numeric ? typeof value !== 'number' : typeof value !== 'string') {
         throw new JournalFieldError(`${key} takes a ${numeric ? 'number' : 'string'}.`)
       }
       const patch = { [key]: value } as OverridePatch
-      await deps.library.setOverrides({ trackIds: [trackId], patch })
+      return () => deps.overrides.setOverrides({ trackIds: [trackId], patch })
     }
   }
 
   const tagOverride: JournalEntity = {
     kind: 'tagOverride',
+    exists: trackExists,
     capability: 'stage',
     read(trackId, field) {
       const row = statements.tagOverride.get(trackId, tagOverrideKey(field)) as
@@ -344,28 +383,29 @@ export function createJournalEntities(deps: JournalEntityDeps): JournalEntities 
       }
       return { value }
     },
-    async write(trackId, field, value) {
+    restore: immediate((trackId, field, value) => {
       const key = tagOverrideKey(field)
       if (value === null) {
-        await deps.library.revertTagOverrides({ trackIds: [trackId], fields: [key] })
+        deps.overrides.revertTagOverrides({ trackIds: [trackId], fields: [key] })
         return
       }
       if (typeof value !== 'object' || Array.isArray(value) || !('value' in value)) {
         throw new JournalFieldError('A tag override is recorded as { value }.')
       }
       const patch = { [key]: value.value as TagFieldValue | null } as TagFieldPatch
-      await deps.library.setTagOverrides({ trackIds: [trackId], patch })
-    }
+      deps.overrides.setTagOverrides({ trackIds: [trackId], patch })
+    })
   }
 
   const tags: JournalEntity = {
     kind: 'tags',
+    exists: trackExists,
     capability: 'organize',
     read(trackId, field) {
       if (field !== 'labels') throw new JournalFieldError(`"${field}" is not a tags field.`)
       return tagRows(trackId).map((row) => ({ key: row.key, label: row.label, source: row.source }))
     },
-    async write(trackId, field, value) {
+    restore: immediate((trackId, field, value) => {
       if (field !== 'labels') throw new JournalFieldError(`"${field}" is not a tags field.`)
       if (!Array.isArray(value)) throw new JournalFieldError('Tags are recorded as a list.')
       const target = new Map(
@@ -388,7 +428,7 @@ export function createJournalEntities(deps: JournalEntityDeps): JournalEntities 
           deps.tags.addTag([trackId], tag.label, tag.source)
         }
       }
-    }
+    })
   }
 
   return { playlist, playlistEntries, override, tagOverride, tags }

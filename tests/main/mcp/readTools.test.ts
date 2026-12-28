@@ -214,7 +214,7 @@ describe('W24-4 structured read tools', () => {
 
     const store = new LibraryStore(db)
     const reads = new AgentReadStore(db)
-    const noWrites = async (): Promise<never> => {
+    const noWrites = (): never => {
       throw new Error('no correction writes in the read-tool suite')
     }
     journal = createAgentJournal({
@@ -222,9 +222,10 @@ describe('W24-4 structured read tools', () => {
       changes: NO_LIBRARY_CHANGES,
       entities: createJournalEntities({
         db,
-        playlists,
+        playlists: playlists.edits,
         tags: new TagStore(db),
-        library: {
+        overrides: {
+          readFiles: noWrites,
           setOverrides: noWrites,
           clearOverrides: noWrites,
           setTagOverrides: noWrites,
@@ -247,16 +248,22 @@ describe('W24-4 structured read tools', () => {
       history: new SqlitePlayHistoryService({ db }),
       query: queryHost,
       journal,
-      organize: { playlists, tags: new TagStore(db), reads: createOrganizeReads(db) },
+      organize: {
+        playlists,
+        edits: playlists.edits,
+        tags: new TagStore(db),
+        reads: createOrganizeReads(db)
+      },
       // Stage (W24-8) runs as dry runs here, and list_staged diffs against a
       // stand-in file read, so no fixture file needs to exist on disk.
       stage: {
-        library: {
+        library: { pendingWritebackTrackIds: async () => store.pendingWritebackTrackIds() },
+        edits: {
+          readFiles: noWrites,
           setOverrides: noWrites,
           clearOverrides: noWrites,
           setTagOverrides: noWrites,
-          revertTagOverrides: noWrites,
-          pendingWritebackTrackIds: async () => store.pendingWritebackTrackIds()
+          revertTagOverrides: noWrites
         },
         writeback: new TagWritebackService({
           differ: new TagWritebackDiffer(

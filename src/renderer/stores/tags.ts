@@ -10,7 +10,7 @@ import type {
 } from '@shared/tags'
 import type { LibraryChangeIds } from '@shared/libraryChanges'
 import { tags } from '@renderer/ipc'
-import { refreshTrackTagCache } from '@renderer/stores/libraryChangePlan'
+import { inTagBatches, refreshTrackTagCache } from '@renderer/stores/libraryChangePlan'
 
 /**
  * User tags in the renderer — **W15**.
@@ -154,26 +154,37 @@ export const useTagsStore = defineStore('tags', () => {
    * decoration with the power to break it. A failed add costs the edit and
    * nothing else, and answers `null` — the same answer main gives for a label
    * that normalised away, which the validate layer already refuses.
+   *
+   * Any number of tracks: a set past main's limit goes over in several calls. Main
+   * refuses a longer one outright, which from here looked like nothing happening.
    */
   async function add(trackIds: readonly number[], label: string): Promise<Tag | null> {
-    try {
-      const tag = await tags.add(trackIds, label)
-      if (tag) applyAdded(trackIds, tag)
-      return tag
-    } catch {
-      return null
-    }
+    return (
+      (await inTagBatches(trackIds, async (batch) => {
+        const tag = await tags.add(batch, label)
+        if (tag) applyAdded(batch, tag)
+        return tag
+      })) ?? null
+    )
   }
 
-  /** Removes one tag from a batch and reflects the removal. Never rejects. */
-  async function remove(trackIds: readonly number[], tagId: number): Promise<RemoveTagResult> {
-    try {
-      const result = await tags.remove(trackIds, tagId)
-      applyRemoved(trackIds, tagId)
+  /**
+   * Removes one tag from a batch and reflects the removal. Never rejects: `null`
+   * says that not all of it went through.
+   */
+  async function remove(
+    trackIds: readonly number[],
+    tagId: number
+  ): Promise<RemoveTagResult | null> {
+    if (trackIds.length === 0) return { removed: 0, pruned: false }
+    let removed = 0
+    const last = await inTagBatches(trackIds, async (batch) => {
+      const result = await tags.remove(batch, tagId)
+      applyRemoved(batch, tagId)
+      removed += result.removed
       return result
-    } catch {
-      return { removed: 0, pruned: false }
-    }
+    })
+    return last ? { removed, pruned: last.pruned } : null
   }
 
   /**
@@ -255,12 +266,15 @@ export const useTagsStore = defineStore('tags', () => {
   function applyRenamed(tagId: number, tag: Tag): void {
     // A rename can touch any cached track that carries the old id, not a known
     // batch — so every view is rewritten: the old id becomes the survivor's,
-    // relabelled, and a track that already held the survivor keeps one copy.
+    // relabelled, and a track that already held the survivor keeps one copy, the
+    // operator's own if either was.
     for (const [trackId, view] of trackTags.value) {
-      if (!view.user.some((t) => t.id === tagId)) continue
+      const merged = view.user.filter((t) => t.id === tagId || t.id === tag.id)
+      if (!merged.some((t) => t.id === tagId)) continue
+      const source = merged.some((t) => t.source === 'user') ? 'user' : merged[0]!.source
       const seen = new Set<number>()
       const user = view.user
-        .map((t) => (t.id === tagId ? { id: tag.id, label: tag.label, source: t.source } : t))
+        .map((t) => (merged.includes(t) ? { id: tag.id, label: tag.label, source } : t))
         .filter((t) => {
           if (seen.has(t.id)) return false
           seen.add(t.id)

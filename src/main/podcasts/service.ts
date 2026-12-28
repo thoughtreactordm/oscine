@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { mkdir, rm, stat, unlink } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { mkdir, readdir, rm, stat, unlink } from 'node:fs/promises'
+import { dirname, join, posix } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Readable } from 'node:stream'
 import type Database from 'better-sqlite3'
@@ -15,6 +15,7 @@ import type {
   ImportOpmlResult,
   ListEpisodesQuery,
   ListEpisodesResult,
+  GetEpisodesQuery,
   ListRecentEpisodesQuery,
   ListRecentEpisodesResult,
   Podcast,
@@ -70,6 +71,13 @@ const MAX_ARTWORK_BYTES = 12 * 1024 * 1024
 /** A ceiling no real episode reaches, so a runaway body cannot fill the disk. */
 const MAX_EPISODE_BYTES = 2 * 1024 * 1024 * 1024
 
+const SHOW_GONE = 'That podcast is not in your subscriptions.'
+
+interface AutoFill {
+  stopped: boolean
+  done: Promise<void>
+}
+
 export interface PodcastService {
   listPodcasts(): Promise<Podcast[]>
   getPodcast(podcastId: number): Promise<Podcast | null>
@@ -79,6 +87,8 @@ export interface PodcastService {
   refreshAll(): Promise<Podcast[]>
   listEpisodes(query: ListEpisodesQuery): Promise<ListEpisodesResult>
   listRecent(query: ListRecentEpisodesQuery): Promise<ListRecentEpisodesResult>
+  /** Episodes by id, in the order asked for, leaving out any that are gone. */
+  getEpisodes(query: GetEpisodesQuery): Promise<Episode[]>
   downloadEpisode(episodeId: number): Promise<Episode>
   /** Aborts a download in progress; the episode returns to remote (idle). */
   cancelDownload(episodeId: number): Promise<Episode>
@@ -132,8 +142,14 @@ export class SqlitePodcastService implements PodcastService {
   private readonly now: () => number
   private readonly downloading = new Set<number>()
   private readonly downloadJobs = new Map<number, Promise<Episode>>()
+  /** In-flight downloads nobody asked for by hand; only these are recorded as auto. */
+  private readonly autoDownloads = new Set<number>()
   /** User-driven cancels for in-flight downloads, keyed by episode id. */
   private readonly downloadAborts = new Map<number, () => void>()
+  /** Cancels asked for before the job had anything to abort. */
+  private readonly cancelRequested = new Set<number>()
+  /** Auto-download fills in progress, by show. */
+  private readonly fills = new Map<number, Set<AutoFill>>()
   private recommendCache: { at: number; result: PodcastRecommendResult } | null = null
   private readonly categoryCache = new Map<string, { at: number; hits: PodcastCatalogHit[] }>()
 
@@ -164,12 +180,11 @@ export class SqlitePodcastService implements PodcastService {
 
   async subscribe(feedUrl: string): Promise<Podcast> {
     const url = normalizeFeedUrl(feedUrl)
-    const existing = this.store.findByFeedUrl(url)
-    if (existing) {
-      throw new OscineError('conflict', 'Already subscribed to that feed.')
-    }
+    this.refuseDuplicate(url)
 
     const feed = await this.fetchFeed(url)
+    // Asked again because the fetch took a while and a second click did not.
+    this.refuseDuplicate(url)
     const subscribedAt = this.now()
     const podcastId = this.store.insertPodcast({
       feedUrl: url,
@@ -190,30 +205,89 @@ export class SqlitePodcastService implements PodcastService {
     return podcast
   }
 
+  /**
+   * Compared by the catalogue's key, so a trailing slash or a fragment is the
+   * same feed. The stored address stays as the user gave it, because some hosts
+   * answer only one of the two spellings.
+   */
+  private isSubscribed(feedUrl: string): boolean {
+    return this.subscribedFeedKeys().has(normalizeCatalogFeedUrl(feedUrl))
+  }
+
+  private refuseDuplicate(feedUrl: string): void {
+    if (this.isSubscribed(feedUrl)) {
+      throw new OscineError('conflict', 'Already subscribed to that feed.')
+    }
+  }
+
   async unsubscribe(podcastId: number): Promise<void> {
     const podcast = this.store.getPodcast(podcastId)
-    if (!podcast) throw new OscineError('not-found', 'That podcast is not in your subscriptions.')
+    if (!podcast) throw new OscineError('not-found', SHOW_GONE)
 
-    // Always the show directory named from id+title — not only when rows still
-    // carry rel_paths — so unsub never leaves orphan audio behind.
-    const showDir = join(this.podcastsRoot, podcastDirName(podcastId, podcast.title))
+    // SQLite hands a deleted show's ids to the next one, episodes included, so
+    // anything still running for this show would finish onto another's rows.
+    await this.settleDownloads(podcastId)
+    if (!this.isSameShow(podcast)) return
+    const relPaths = this.store.listEpisodeRelPaths(podcastId)
     this.store.deletePodcast(podcastId)
     this.invalidateDiscoverCaches()
-    await rm(showDir, { recursive: true, force: true }).catch(() => undefined)
+    await this.removeShowFiles(podcast, relPaths)
+  }
+
+  /** Stop a show's fill and downloads, and wait until none can write again. */
+  private async settleDownloads(podcastId: number): Promise<void> {
+    for (;;) {
+      const fills = [...(this.fills.get(podcastId) ?? [])]
+      for (const fill of fills) fill.stopped = true
+      const running = [...this.downloadJobs.keys()].filter(
+        (episodeId) => this.store.getEnclosureUrl(episodeId)?.podcastId === podcastId
+      )
+      if (running.length === 0 && fills.length === 0) break
+      await Promise.all([
+        ...running.map((episodeId) => this.abortDownload(episodeId)),
+        ...fills.map((fill) => fill.done)
+      ])
+    }
+  }
+
+  /**
+   * Delete a show's audio: every recorded file, then any folders under
+   * `podcastsRoot` belonging to this show id (including folders from before a
+   * title rename, even if they hold only partial/orphaned files).
+   */
+  private async removeShowFiles(podcast: Podcast, relPaths: readonly string[]): Promise<void> {
+    const prefix = `${podcast.id}-`
+    const showDirs = new Set([podcastDirName(podcast.id, podcast.title)])
+    for (const relPath of relPaths) {
+      await unlink(resolveEpisodeAbsPath(this.podcastsRoot, relPath)).catch(() => undefined)
+      const dir = posix.dirname(relPath)
+      if (dir.startsWith(prefix) && !dir.includes('/')) showDirs.add(dir)
+    }
+    const entries = await readdir(this.podcastsRoot, { withFileTypes: true }).catch(() => [])
+    for (const entry of entries) {
+      if (entry.isDirectory() && entry.name.startsWith(prefix)) showDirs.add(entry.name)
+    }
+    for (const dir of showDirs) {
+      await rm(join(this.podcastsRoot, dir), { recursive: true, force: true }).catch(
+        () => undefined
+      )
+    }
   }
 
   async refresh(podcastId: number): Promise<Podcast> {
     const podcast = this.store.getPodcast(podcastId)
-    if (!podcast) throw new OscineError('not-found', 'That podcast is not in your subscriptions.')
+    if (!podcast) throw new OscineError('not-found', SHOW_GONE)
 
     try {
       const feed = await this.fetchFeed(podcast.feedUrl)
+      if (!this.isSameShow(podcast)) throw new OscineError('not-found', SHOW_GONE)
       const fetchedAt = this.now()
       this.store.upsertEpisodes(podcastId, feed.episodes)
       this.store.updatePodcastFromFeed(podcastId, feed, fetchedAt, null)
       await this.cacheArtwork(podcastId, feed.artworkUrl, podcast.feedUrl)
     } catch (error) {
       const message = errorMessage(error)
+      if (!this.isSameShow(podcast)) throw new OscineError('not-found', SHOW_GONE)
       this.store.setPodcastError(podcastId, message)
       throw error instanceof OscineError ? error : new OscineError('io-error', message)
     }
@@ -221,11 +295,16 @@ export class SqlitePodcastService implements PodcastService {
     // A refresh may have pulled in newer episodes; keep the newest `keepLast`
     // on disk. Runs after the feed write, in the background, so a slow download
     // never holds up the refresh the caller is awaiting.
-    if (podcast.autoDownload) void this.fillAutoDownloads(podcastId).catch(() => undefined)
+    if (podcast.autoDownload && this.isSameShow(podcast)) this.startFill(podcastId)
 
     const updated = this.store.getPodcast(podcastId)
-    if (!updated) throw new OscineError('not-found', 'That podcast is not in your subscriptions.')
+    if (!updated) throw new OscineError('not-found', SHOW_GONE)
     return updated
+  }
+
+  /** Whether the id still names this subscription, rather than a later one reusing it. */
+  private isSameShow(podcast: Podcast): boolean {
+    return this.store.getPodcast(podcast.id)?.feedUrl === podcast.feedUrl
   }
 
   async refreshAll(): Promise<Podcast[]> {
@@ -242,7 +321,7 @@ export class SqlitePodcastService implements PodcastService {
 
   async listEpisodes(query: ListEpisodesQuery): Promise<ListEpisodesResult> {
     if (!this.store.getPodcast(query.podcastId)) {
-      throw new OscineError('not-found', 'That podcast is not in your subscriptions.')
+      throw new OscineError('not-found', SHOW_GONE)
     }
     return this.store.listEpisodes(
       {
@@ -252,6 +331,12 @@ export class SqlitePodcastService implements PodcastService {
       },
       this.downloading
     )
+  }
+
+  async getEpisodes(query: GetEpisodesQuery): Promise<Episode[]> {
+    return query.episodeIds
+      .map((id) => this.store.getEpisode(id, this.downloading))
+      .filter((episode) => episode !== null)
   }
 
   async listRecent(query: ListRecentEpisodesQuery): Promise<ListRecentEpisodesResult> {
@@ -265,6 +350,9 @@ export class SqlitePodcastService implements PodcastService {
   }
 
   async downloadEpisode(episodeId: number): Promise<Episode> {
+    // Said before the transfer ends, since the click may have landed on an
+    // auto-download already under way and that one is about to be recorded.
+    this.autoDownloads.delete(episodeId)
     const episode = await this.enqueueDownload(episodeId)
     // A hand-pulled download is manually kept: clear any auto flag so prune,
     // which only ever touches auto-downloaded rows, can never remove it.
@@ -281,6 +369,8 @@ export class SqlitePodcastService implements PodcastService {
       this.downloadJobs.delete(episodeId)
       this.downloading.delete(episodeId)
       this.downloadAborts.delete(episodeId)
+      this.autoDownloads.delete(episodeId)
+      this.cancelRequested.delete(episodeId)
     })
     this.downloadJobs.set(episodeId, job)
     return job
@@ -293,19 +383,27 @@ export class SqlitePodcastService implements PodcastService {
    * returns to Download. A no-op with the current row when nothing is in flight.
    */
   async cancelDownload(episodeId: number): Promise<Episode> {
-    const cancel = this.downloadAborts.get(episodeId)
-    if (cancel) {
-      cancel()
-      // Let the running job settle so the store and `downloading` set are
-      // consistent before we read the episode back.
-      await this.downloadJobs.get(episodeId)?.catch(() => undefined)
-    }
+    await this.abortDownload(episodeId)
     const episode = this.store.getEpisode(episodeId, this.downloading)
     if (!episode) throw new OscineError('not-found', 'That episode is gone.')
     return episode
   }
 
+  /**
+   * Aborts a running download and lets the job settle, so the store and the
+   * `downloading` set are consistent afterwards. A job too young to have
+   * registered its abort finds the request when it does.
+   */
+  private async abortDownload(episodeId: number): Promise<void> {
+    const job = this.downloadJobs.get(episodeId)
+    if (!job) return
+    this.cancelRequested.add(episodeId)
+    this.downloadAborts.get(episodeId)?.()
+    await job.catch(() => undefined)
+  }
+
   async deleteDownload(episodeId: number): Promise<Episode> {
+    await this.abortDownload(episodeId)
     const pathRow = this.store.getEpisodePath(episodeId)
     if (!pathRow) throw new OscineError('not-found', 'That episode is gone.')
 
@@ -314,8 +412,6 @@ export class SqlitePodcastService implements PodcastService {
       await unlink(abs).catch(() => undefined)
     }
     this.store.clearDownload(episodeId)
-    this.downloading.delete(episodeId)
-    this.downloadJobs.delete(episodeId)
 
     const episode = this.store.getEpisode(episodeId, this.downloading)
     if (!episode) throw new OscineError('not-found', 'That episode is gone.')
@@ -332,14 +428,15 @@ export class SqlitePodcastService implements PodcastService {
 
   async clearDownloads(podcastId: number): Promise<Podcast> {
     const podcast = this.store.getPodcast(podcastId)
-    if (!podcast) throw new OscineError('not-found', 'That podcast is not in your subscriptions.')
+    if (!podcast) throw new OscineError('not-found', SHOW_GONE)
 
-    const showDir = join(this.podcastsRoot, podcastDirName(podcastId, podcast.title))
-    await rm(showDir, { recursive: true, force: true }).catch(() => undefined)
+    await this.settleDownloads(podcastId)
+    if (!this.isSameShow(podcast)) throw new OscineError('not-found', SHOW_GONE)
+    await this.removeShowFiles(podcast, this.store.listEpisodeRelPaths(podcastId))
     this.store.clearDownloadsForPodcast(podcastId)
 
     const updated = this.store.getPodcast(podcastId)
-    if (!updated) throw new OscineError('not-found', 'That podcast is not in your subscriptions.')
+    if (!updated) throw new OscineError('not-found', SHOW_GONE)
     return updated
   }
 
@@ -355,22 +452,22 @@ export class SqlitePodcastService implements PodcastService {
 
   async setAutoDownload(podcastId: number, enabled: boolean): Promise<Podcast> {
     const podcast = this.store.getPodcast(podcastId)
-    if (!podcast) throw new OscineError('not-found', 'That podcast is not in your subscriptions.')
+    if (!podcast) throw new OscineError('not-found', SHOW_GONE)
     this.store.setAutoDownload(podcastId, enabled)
     // Enabling seeds the window immediately; disabling leaves existing files be
     // (removal is the user's call, via the trash affordances). Downloads run in
     // the background so the toggle returns at once and the row reports progress.
-    if (enabled) void this.fillAutoDownloads(podcastId).catch(() => undefined)
+    if (enabled) this.startFill(podcastId)
     return this.requirePodcast(podcastId)
   }
 
   async setKeepLast(podcastId: number, keepLast: number): Promise<Podcast> {
     const podcast = this.store.getPodcast(podcastId)
-    if (!podcast) throw new OscineError('not-found', 'That podcast is not in your subscriptions.')
+    if (!podcast) throw new OscineError('not-found', SHOW_GONE)
     this.store.setKeepLast(podcastId, clampKeepLast(keepLast))
     // A larger N fills, a smaller N prunes; `fillAutoDownloads` does both. With
     // auto-download off, only trim what auto already retained — never fetch.
-    if (podcast.autoDownload) void this.fillAutoDownloads(podcastId).catch(() => undefined)
+    if (podcast.autoDownload) this.startFill(podcastId)
     else await this.pruneAutoDownloads(podcastId)
     return this.requirePodcast(podcastId)
   }
@@ -384,7 +481,7 @@ export class SqlitePodcastService implements PodcastService {
     const failed: ImportOpmlResult['failed'] = []
     for (const outline of outlines) {
       try {
-        if (this.store.findByFeedUrl(normalizeFeedUrl(outline.feedUrl))) continue
+        if (this.isSubscribed(normalizeFeedUrl(outline.feedUrl))) continue
         subscribed.push(await this.subscribe(outline.feedUrl))
       } catch (error) {
         failed.push({ feedUrl: outline.feedUrl, message: errorMessage(error) })
@@ -613,8 +710,21 @@ export class SqlitePodcastService implements PodcastService {
 
   private requirePodcast(podcastId: number): Podcast {
     const podcast = this.store.getPodcast(podcastId)
-    if (!podcast) throw new OscineError('not-found', 'That podcast is not in your subscriptions.')
+    if (!podcast) throw new OscineError('not-found', SHOW_GONE)
     return podcast
+  }
+
+  /** Runs a fill in the background, where `settleDownloads` can find it. */
+  private startFill(podcastId: number): void {
+    const fill: AutoFill = { stopped: false, done: Promise.resolve() }
+    const running = this.fills.get(podcastId) ?? new Set()
+    this.fills.set(podcastId, running.add(fill))
+    fill.done = this.fillAutoDownloads(podcastId, fill)
+      .catch(() => undefined)
+      .finally(() => {
+        running.delete(fill)
+        if (running.size === 0) this.fills.delete(podcastId)
+      })
   }
 
   /**
@@ -625,20 +735,27 @@ export class SqlitePodcastService implements PodcastService {
    * re-fetched or reclassified. Prune afterwards drops auto-downloads that the
    * window has moved past. Downloads run one at a time to spare the network.
    */
-  private async fillAutoDownloads(podcastId: number): Promise<void> {
+  private async fillAutoDownloads(podcastId: number, fill: AutoFill): Promise<void> {
     const keepLast = this.store.getKeepLast(podcastId)
     for (const episodeId of this.store.latestEpisodeIds(podcastId, keepLast)) {
+      if (fill.stopped) return
       if (this.store.getEpisodePath(episodeId)?.rel_path) continue
       await this.autoDownload(episodeId)
     }
+    if (fill.stopped) return
     await this.pruneAutoDownloads(podcastId)
   }
 
-  /** Download one episode and, if it lands, mark it auto-retained. */
+  /**
+   * Download one episode for the retention window.
+   *
+   * One already on its way was asked for by hand, or by a fill that has claimed
+   * it, so it is waited for and not claimed again.
+   */
   private async autoDownload(episodeId: number): Promise<void> {
+    if (!this.downloadJobs.has(episodeId)) this.autoDownloads.add(episodeId)
     try {
-      const episode = await this.enqueueDownload(episodeId)
-      if (episode.downloadStatus === 'ready') this.store.setAutoDownloaded(episodeId, true)
+      await this.enqueueDownload(episodeId)
     } catch {
       // One failed auto-download must not abort the rest of the window.
     }
@@ -722,7 +839,9 @@ export class SqlitePodcastService implements PodcastService {
       guard.abort()
       activeBody?.destroy(new OscineError('cancelled', 'Download canceled.'))
     })
+    if (this.cancelRequested.has(episodeId)) this.downloadAborts.get(episodeId)?.()
     try {
+      guard.signal.throwIfAborted()
       await mkdir(dirname(absPath), { recursive: true })
       const response = await this.fetchImpl(enclosure.enclosureUrl, {
         signal: guard.signal,
@@ -772,6 +891,7 @@ export class SqlitePodcastService implements PodcastService {
       guard.release()
       const size = (await stat(absPath)).size
       this.store.markDownloaded(episodeId, relPath, size, this.now())
+      if (this.autoDownloads.has(episodeId)) this.store.setAutoDownloaded(episodeId, true)
       this.downloading.delete(episodeId)
       this.onDownloadProgress({
         episodeId,
@@ -855,7 +975,7 @@ export class SqlitePodcastService implements PodcastService {
   private async cacheArtwork(
     podcastId: number,
     artworkUrl: string | null,
-    feedUrl?: string
+    feedUrl: string
   ): Promise<void> {
     const absolute = absolutizeUrl(artworkUrl, feedUrl)
     if (!absolute) return
@@ -874,7 +994,8 @@ export class SqlitePodcastService implements PodcastService {
       // `generate` returns whether it *wrote*, not whether the hash is usable —
       // existing thumbnails for the same bytes correctly return false.
       await this.artwork.generate(this.artworkCacheDir, hash, buffer)
-      if (await this.artwork.validate(this.artworkCacheDir, hash)) {
+      const usable = await this.artwork.validate(this.artworkCacheDir, hash)
+      if (usable && this.store.getPodcast(podcastId)?.feedUrl === feedUrl) {
         this.store.setArtworkHash(podcastId, hash)
       }
     } catch (error) {

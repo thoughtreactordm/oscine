@@ -51,6 +51,24 @@ export interface FieldDiff<T> {
   readonly proposed: T | null
   /** Whether `proposed` differs from `current`. Precomputed by the merge. */
   readonly changed: boolean
+  /**
+   * Everything the file holds in this field, set on a changed field when `current`
+   * is only part of it: every artist of a track that has several, a full release
+   * date behind a year. The review shows this one, so that nothing is replaced
+   * without having been on screen.
+   */
+  readonly currentFull?: string
+}
+
+/**
+ * An artist's or album artist's before/after.
+ *
+ * The library knows one name per field, so a correction corrects the first.
+ * `proposedNames` is set when the file keeps others apart from it, and is what the
+ * write puts there: the corrected name, then the ones that were not corrected.
+ */
+export interface NameDiff extends FieldDiff<string> {
+  readonly proposedNames?: readonly string[]
 }
 
 /**
@@ -71,8 +89,9 @@ export interface GenreValue {
 /**
  * The genre field's before/after — multi-valued, unlike every other field.
  *
- * `current` is the file's present genre frame, split the same way the scanner
- * derives `track_genres`. `proposed` is the merged set: the base genres (the
+ * `current` is the file's present genre frame — every value of it, not only the
+ * first one the library indexes — split the same way the scanner derives
+ * `track_genres`. `proposed` is the merged set: the base genres (the
  * operator's `genre` override, or the file's own when there is none) with the
  * user/suggested tag layer unioned on and canonicalization applied. `changed` is
  * true when the two lists differ in identity *or* spelling *or* order — any of
@@ -128,8 +147,8 @@ export type TagFieldDiffs = Readonly<Partial<Record<TagFieldKey, FieldDiff<TagFi
 export interface PendingWrite {
   readonly trackId: number
   readonly title: FieldDiff<string>
-  readonly artist: FieldDiff<string>
-  readonly albumArtist: FieldDiff<string>
+  readonly artist: NameDiff
+  readonly albumArtist: NameDiff
   readonly album: FieldDiff<string>
   readonly trackNo: FieldDiff<number>
   readonly discNo: FieldDiff<number>
@@ -207,7 +226,7 @@ export type GroupedWritebackField =
  * joined from the registry rather than listed here, so a field added there is a
  * selectable key without an edit to this file. A selection is a subset of these
  * per track; the flush writes a field's `proposed` value only when its key is
- * selected, and keeps the file's current value for the rest.
+ * selected, and does not touch the file's own value for the rest.
  */
 export type WritebackField = GroupedWritebackField | TagFieldKey
 
@@ -239,6 +258,41 @@ export function isWritebackField(key: string): key is WritebackField {
   return isGroupedWritebackField(key) || isTagFieldKey(key)
 }
 
+/** One field's diff, whichever tier it is in. `undefined` for a generic field with no correction. */
+export function writebackFieldDiff(
+  pending: PendingWrite,
+  field: WritebackField
+): FieldDiff<string | number> | GenreDiff | ArtworkDiff | FieldDiff<TagFieldValue> | undefined {
+  return isGroupedWritebackField(field) ? pending[field] : pending.fields[field]
+}
+
+/**
+ * A short stand-in for what the review showed for one field: both sides of its
+ * diff, hashed.
+ *
+ * The renderer sends it back with the approval and main compares it with the diff
+ * it re-derives, so a correction or a file that changed after the review was drawn
+ * is refused rather than written unseen. It guards against that accident and not
+ * against forgery, which is why a small hash that both processes can run will do:
+ * main never writes a value it was sent.
+ */
+export function reviewedDiff(pending: PendingWrite, field: WritebackField): string {
+  const text = JSON.stringify(writebackFieldDiff(pending, field) ?? null)
+  let a = 0xdeadbeef
+  let b = 0x41c6ce57
+  for (let i = 0; i < text.length; i += 1) {
+    const unit = text.charCodeAt(i)
+    a = Math.imul(a ^ unit, 2654435761)
+    b = Math.imul(b ^ unit, 1597334677)
+  }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909)
+  b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909)
+  return (a >>> 0).toString(16).padStart(8, '0') + (b >>> 0).toString(16).padStart(8, '0')
+}
+
+/** The length of a {@link reviewedDiff}. */
+export const REVIEWED_DIFF_LENGTH = 16
+
 /**
  * The most tracks one preview or flush request may carry.
  *
@@ -264,10 +318,14 @@ export type WritebackCodec = (typeof WRITEBACK_CODECS)[number]
  * A field absent from `fields` keeps the file's current value even where its
  * diff changed. A track the operator deselected entirely is not sent at all —
  * the batch carries only the writes that were asked for.
+ *
+ * `reviewed` holds the {@link reviewedDiff} of each selected field. The renderer
+ * always sends it, and the IPC boundary insists on it.
  */
 export interface WritebackSelection {
   readonly trackId: number
   readonly fields: readonly WritebackField[]
+  readonly reviewed?: Readonly<Partial<Record<WritebackField, string>>>
 }
 
 /**
@@ -279,8 +337,14 @@ export interface WritebackSelection {
  * that names the file, and an absolute path never reaches the renderer by
  * standing invariant. Only the typed code survives — the part the report
  * branches on — and the detail is logged in main.
+ *
+ * `changed` is a refusal, not a fault: the correction or the file is no longer what
+ * the review showed, so nothing was written and the row is worth another look.
+ * `not-restored` is the one the operator has to act on: the write did not check
+ * out and the original could not be put back over it.
  */
-export type WritebackFailureCode = 'unsupported-format' | 'write-failed' | 'verify-failed'
+export type WritebackFailureCode =
+  'unsupported-format' | 'changed' | 'write-failed' | 'verify-failed' | 'not-restored'
 
 /**
  * One file's result, keyed by track for the renderer.
@@ -289,11 +353,18 @@ export type WritebackFailureCode = 'unsupported-format' | 'write-failed' | 'veri
  * fields needed no change against a fresh read (the file already matched, or a
  * diff that changed at review time no longer does); `failed` carries only the
  * typed {@link WritebackFailureCode}. No path, no raw reason — see that type.
+ * `keptAs` comes with `not-restored`: the name, without its folder, of the hidden
+ * file beside the song that still holds the untouched original.
  */
 export type WritebackOutcome =
   | { readonly trackId: number; readonly status: 'written' }
   | { readonly trackId: number; readonly status: 'skipped' }
-  | { readonly trackId: number; readonly status: 'failed'; readonly code: WritebackFailureCode }
+  | {
+      readonly trackId: number
+      readonly status: 'failed'
+      readonly code: WritebackFailureCode
+      readonly keptAs?: string
+    }
 
 /**
  * Cumulative progress of a flush, pushed as it runs — the live half of the

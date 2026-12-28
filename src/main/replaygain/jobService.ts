@@ -66,6 +66,12 @@ export class ReplayGainJobService {
   constructor(private readonly deps: ReplayGainJobDeps) {
     this.store = new ReplayGainJobStore(deps.db)
     this.store.recoverInterrupted()
+    try {
+      this.store.finalizeMissedAlbums()
+    } catch (error) {
+      // A repair, and never a reason for the library not to open.
+      console.warn('[replaygain] could not finish album gains:', error)
+    }
     this.createAnalyzer = deps.createAnalyzer ?? (() => new WorkerReplayGainAnalyzer())
     this.progressIntervalMs = deps.progressIntervalMs ?? PROGRESS_INTERVAL_MS
     this.now = deps.now ?? Date.now
@@ -73,7 +79,13 @@ export class ReplayGainJobService {
 
   async start(request: ReplayGainStartRequest = {}): Promise<ReplayGainJobProgress> {
     this.assertComputeAllowed()
+    await this.assertIdle()
+    const replaced = this.store.latestProgress()
     const progress = this.store.createJob(request)
+    // A paused job that this one retires will never reach its own end.
+    if (replaced?.state === 'paused') {
+      this.notifyCleared(this.store.finalizeAlbums(replaced.jobId))
+    }
     if (progress.total === 0) {
       this.store.setState(progress.jobId, 'completed')
       return this.emit(progress.jobId)
@@ -94,6 +106,7 @@ export class ReplayGainJobService {
     const state = this.store.state(jobId)
     if (state === 'completed' || state === 'cancelled') return this.store.progress(jobId)
     if (state === 'paused') {
+      this.notifyCleared(this.store.finalizeAlbums(jobId))
       this.store.setState(jobId, 'cancelled')
       return this.emit(jobId)
     }
@@ -106,6 +119,7 @@ export class ReplayGainJobService {
 
   async resume(jobId: number): Promise<ReplayGainJobProgress> {
     this.assertComputeAllowed()
+    await this.assertIdle()
     const state = this.store.state(jobId)
     if (state !== 'paused' && state !== 'cancelled') {
       throw new OscineError('conflict', 'Only a paused or canceled ReplayGain job can resume.')
@@ -143,10 +157,21 @@ export class ReplayGainJobService {
     }
   }
 
-  private launch(jobId: number): void {
-    if (this.running) {
+  /**
+   * Asked before a job is written down, so a refusal cannot leave one behind
+   * that says it is running and never will.
+   *
+   * A finished job's row is closed a moment before its analyzers are, and a
+   * start in that moment is a fair one. It waits for them.
+   */
+  private async assertIdle(): Promise<void> {
+    if (this.running && !this.store.hasActiveJob()) await this.running.catch(() => undefined)
+    if (this.running || this.closing) {
       throw new OscineError('conflict', 'A ReplayGain job is already running.')
     }
+  }
+
+  private launch(jobId: number): void {
     const abort = new AbortController()
     this.abort = abort
     const run = this.run(jobId, abort.signal).finally(() => {
@@ -170,12 +195,12 @@ export class ReplayGainJobService {
       await Promise.all(analyzers.map((analyzer) => this.workerLoop(jobId, analyzer, signal)))
 
       if (this.closing) return
-      if (signal.aborted || this.store.state(jobId) === 'cancelling') {
-        this.store.setState(jobId, 'cancelled')
-      } else {
-        this.notifyCleared(this.store.finalizeAlbums(jobId))
-        this.store.setState(jobId, 'completed')
-      }
+      // On a cancel too. The job may never be resumed, and an album whose tracks
+      // are all measured by then would be left without its gain: a later job
+      // finds nothing in it to measure and so never looks at it.
+      this.notifyCleared(this.store.finalizeAlbums(jobId))
+      const cancelled = signal.aborted || this.store.state(jobId) === 'cancelling'
+      this.store.setState(jobId, cancelled ? 'cancelled' : 'completed')
       this.currentTitle = null
       this.emit(jobId)
     } finally {

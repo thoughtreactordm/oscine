@@ -1,11 +1,19 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmdirSync,
+  rmSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ScanProgress } from '../../../src/shared/library'
 import { openDatabase } from '../../../src/main/db'
 import type { MetadataReader, TrackTags } from '../../../src/main/library/metadata'
-import { scanRoot } from '../../../src/main/library/scanner'
+import { reconcilePaths, scanRoot } from '../../../src/main/library/scanner'
 import { LibraryStore } from '../../../src/main/library/store'
 
 /**
@@ -568,5 +576,115 @@ describe('scanRoot progress reporting', () => {
     await expect(scan(readerFor({}), (progress) => events.push(progress))).rejects.toThrow()
 
     expect(events[events.length - 1]).toMatchObject({ done: true })
+  })
+})
+
+/**
+ * A drive that is away must not cost the operator anything.
+ *
+ * Deleting a track row cascades to its favorite, playlist entries and play
+ * history, and a rescan restores only the row. An unmounted drive raises no
+ * error — its mount point is an ordinary empty folder — so these empty the
+ * folder rather than remove it.
+ */
+describe('a library folder whose drive is away', () => {
+  const relPaths = ['Artist/a.flac', 'Artist/b.flac', 'c.flac']
+
+  /** Stands in for the unmount: the folder stays, everything in it goes. */
+  function unmount(dir = musicDir): string {
+    const elsewhere = join(workDir, `away-${readdirSync(workDir).length}`)
+    renameSync(dir, elsewhere)
+    mkdirSync(dir)
+    return elsewhere
+  }
+
+  function mount(elsewhere: string, dir = musicDir): void {
+    rmdirSync(dir)
+    renameSync(elsewhere, dir)
+  }
+
+  function paths(): string[] {
+    return trackRows().map((row) => String(row.relPath))
+  }
+
+  function reconcile(absPaths: string[], reader = readerFor({})) {
+    return reconcilePaths(store, { id: rootId, path: musicDir }, absPaths, {
+      readMetadata: reader
+    })
+  }
+
+  /** One of each thing the track cascade would take, on the first track. */
+  function recordUse(): void {
+    const { id } = db.prepare('SELECT id FROM tracks ORDER BY rel_path').get() as { id: number }
+    db.prepare('INSERT INTO track_favorites (track_id, favorited_at) VALUES (?, 1)').run(id)
+    db.prepare('INSERT INTO play_history (track_id, played_at) VALUES (?, 1)').run(id)
+  }
+
+  beforeEach(async () => {
+    for (const relPath of relPaths) touch(relPath)
+    await scan(readerFor({}))
+    recordUse()
+  })
+
+  function expectNothingLost(): void {
+    expect(paths()).toEqual(relPaths)
+    expect(count('track_favorites')).toBe(1)
+    expect(count('play_history')).toBe(1)
+  }
+
+  it.each([true, false])('keeps everything on a scan (incremental: %s)', async (incremental) => {
+    const elsewhere = unmount()
+    const root = { id: rootId, path: musicDir }
+
+    const summary = await scanRoot(store, root, { readMetadata: readerFor({}), incremental })
+
+    expectNothingLost()
+    // Zero seen and something skipped is what `libraryRoots.rescan` reads as
+    // "it may be disconnected" rather than "no audio files found".
+    expect(summary).toMatchObject({ filesSeen: 0, filesSkipped: 1 })
+
+    mount(elsewhere)
+    await scanRoot(store, root, { readMetadata: readerFor({}), incremental })
+    expectNothingLost()
+  })
+
+  it('keeps everything when the watcher names files on it', async () => {
+    unmount()
+
+    await reconcile(relPaths.map((relPath) => join(musicDir, relPath)))
+
+    expectNothingLost()
+  })
+
+  it.each(['empty', 'missing', 'a file'])(
+    'keeps everything when the watcher names the root and it is %s',
+    async (state) => {
+      unmount()
+      if (state !== 'empty') rmdirSync(musicDir)
+      if (state === 'a file') writeFileSync(musicDir, 'x')
+
+      await reconcile([musicDir])
+
+      expectNothingLost()
+    }
+  )
+
+  it('still deletes tracks that are really gone from a folder that is there', async () => {
+    rmSync(join(musicDir, 'Artist'), { recursive: true })
+    await scan(readerFor({}))
+    expect(paths()).toEqual(['c.flac'])
+    expect(count('track_favorites')).toBe(0)
+
+    touch('d.flac')
+    rmSync(join(musicDir, 'c.flac'))
+    await reconcile([join(musicDir, 'c.flac'), join(musicDir, 'd.flac')])
+    expect(paths()).toEqual(['d.flac'])
+  })
+
+  it('deletes tracks when an ordinary subfolder is emptied while the root still has files', async () => {
+    rmSync(join(musicDir, 'Artist', 'a.flac'))
+    rmSync(join(musicDir, 'Artist', 'b.flac'))
+    await scan(readerFor({}))
+    expect(paths()).toEqual(['c.flac'])
   })
 })

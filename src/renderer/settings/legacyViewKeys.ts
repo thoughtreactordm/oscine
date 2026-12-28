@@ -99,7 +99,8 @@ export const LEGACY_VIEW_KEYS: readonly LegacyViewKey[] = [
  * it clobbered by the older shape. And the legacy keys are removed only after
  * the absorbed values have been flushed to storage, so a crash in between
  * leaves the migration to be re-run rather than leaving nothing at either
- * address.
+ * address. One whose values did not reach storage is not removed at all, for the
+ * same reason.
  */
 export function absorbLegacyViewKeys(
   settings: ViewSettings,
@@ -108,12 +109,11 @@ export function absorbLegacyViewKeys(
 ): string[] {
   if (!storage) return []
 
-  const cleared: string[] = []
+  const absorbed: { storageKey: string; keys: string[] }[] = []
 
   for (const entry of legacy) {
     const raw = storage.read(entry.storageKey)
     if (raw === null) continue
-    cleared.push(entry.storageKey)
 
     let parsed: unknown = null
     try {
@@ -123,15 +123,26 @@ export function absorbLegacyViewKeys(
       // leaving it means retrying the same failure on every launch forever.
     }
 
-    for (const [key, value] of Object.entries(entry.absorb(parsed))) {
+    const values = Object.entries(entry.absorb(parsed))
+    absorbed.push({ storageKey: entry.storageKey, keys: values.map(([key]) => key) })
+    for (const [key, value] of values) {
       if (storage.read(VIEW_STORAGE_PREFIX + key) !== null) continue
       settings.set(key, value)
     }
   }
 
-  if (!cleared.length) return cleared
+  if (!absorbed.length) return []
 
   settings.flush()
-  for (const storageKey of cleared) storage.remove(storageKey)
+  const cleared: string[] = []
+  for (const { storageKey, keys } of absorbed) {
+    // A value equal to the default is never written, and is not `stored` either.
+    const lost = keys.some(
+      (key) => settings.stored(key) && storage.read(VIEW_STORAGE_PREFIX + key) === null
+    )
+    if (lost) continue
+    storage.remove(storageKey)
+    cleared.push(storageKey)
+  }
   return cleared
 }

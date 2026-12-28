@@ -179,6 +179,40 @@ describe('track overrides', () => {
     expect(overrideRow.n).toBe(0)
   })
 
+  it('falls back to the filename when a title is cleared or an untagged file is reverted', () => {
+    const track = insertTrack('disc/01 Untitled Jam.flac', { title: '01 Untitled Jam' })
+    const title = (): unknown =>
+      opened.db.prepare('SELECT title FROM tracks WHERE id = ?').pluck().get(track)
+
+    store.setOverrides([track], { title: 'Jam' }, NOW)
+    store.revertOverrides([{ trackId: track, file: fileTags({ title: null }) }], ['title'], NOW)
+    expect(title()).toBe('01 Untitled Jam')
+
+    store.setOverrides([track], { title: '' }, NOW)
+    expect(title()).toBe('01 Untitled Jam')
+    // The editor still shows the correction itself, which is an empty title.
+    expect(store.overrideEditState([track]).title).toMatchObject({ value: '', overridden: true })
+  })
+
+  it('forgets an artist it minted when the edit, or a transaction around it, rolls back', () => {
+    const track = insertTrack('a.flac', { title: 'Song' })
+
+    expect(() =>
+      opened.db.transaction(() => {
+        store.setOverrides([track], { artist: 'Outer', album: 'Outer Album' }, NOW)
+        throw new Error('rolled back around it')
+      })()
+    ).toThrow('rolled back around it')
+    store.setOverrides([track], { artist: 'Outer', album: 'Outer Album' }, NOW)
+    expect(trackById(track)).toMatchObject({ artist: 'Outer', album: 'Outer Album' })
+
+    // The last field cannot be bound, so the edit fails after the artist is minted.
+    const unbindable = { artist: 'Inner', genre: {} } as unknown as { artist: string }
+    expect(() => store.setOverrides([track], unbindable, NOW)).toThrow()
+    store.setOverrides([track], { artist: 'Inner' }, NOW)
+    expect(trackById(track).artist).toBe('Inner')
+  })
+
   it('marks a track modified and lists it pending until its write is retired', () => {
     const artist = insertArtist('A')
     const track = insertTrack('a.flac', { title: 'Old', artistId: artist })
@@ -207,6 +241,24 @@ describe('track overrides', () => {
     expect(store.pendingWritebackTrackIds()).toContain(track)
   })
 
+  it('keeps a correction made after the flush read the one it wrote', () => {
+    const track = insertTrack('a.flac', { title: 'Old' })
+    store.setOverrides([track], { title: 'Written' }, NOW)
+    store.setArtworkOverride(track, 'a'.repeat(64), 'image/png', NOW)
+    const readAt = NOW + 5
+    // The write takes a while, and both are changed again before it is done.
+    store.setOverrides([track], { title: 'Second thoughts' }, NOW + 10)
+    store.setArtworkOverride(track, 'b'.repeat(64), 'image/png', NOW + 10)
+
+    store.retireWrittenOverrides(track, ['title', 'artwork'], NOW + 20, readAt)
+
+    expect(store.overrideEditState([track]).title).toMatchObject({
+      value: 'Second thoughts',
+      overridden: true
+    })
+    expect(store.getArtworkOverride(track)?.imageHash).toBe('b'.repeat(64))
+  })
+
   it('records a genre override as the effective genre without a re-scan', () => {
     const track = insertTrack('a.flac', { title: 'Song', genre: 'Rock' })
 
@@ -227,6 +279,129 @@ describe('track overrides', () => {
    * real scan upsert (`writeTracks`) so the retire fires exactly where a live
    * re-scan would.
    */
+  describe('what is attached to a renamed artist or album', () => {
+    function attached(artistId: number) {
+      return opened.db
+        .prepare(
+          `SELECT (SELECT favorited_at FROM artist_favorites WHERE artist_id = a.id) AS star,
+                  a.mbid AS mbid, a.mbid_source AS source,
+                  (SELECT value FROM settings WHERE scope_kind = 'artist' AND scope_id = a.id) AS eq
+           FROM artists a WHERE a.id = ?`
+        )
+        .get(artistId)
+    }
+    function setting(kind: string, id: number, value: string): void {
+      opened.db
+        .prepare(
+          `INSERT INTO settings (key, scope_kind, scope_id, value, version, updated_at)
+           VALUES ('audio.eq.presetId', ?, ?, ?, 1, 1)`
+        )
+        .run(kind, id, value)
+    }
+    const star = (artistId: number, at: number): void => {
+      opened.db
+        .prepare('INSERT INTO artist_favorites (artist_id, favorited_at) VALUES (?, ?)')
+        .run(artistId, at)
+    }
+    const identify = (artistId: number, mbid: string | null, source: string): void => {
+      opened.db
+        .prepare('UPDATE artists SET mbid = ?, mbid_source = ? WHERE id = ?')
+        .run(mbid, source, artistId)
+    }
+    const artistId = (name: string): number =>
+      (opened.db.prepare('SELECT id FROM artists WHERE name = ?').get(name) as { id: number }).id
+
+    const NOTHING = { star: null, mbid: null, source: null, eq: null }
+    const EVERYTHING = { star: 5, mbid: 'an-mbid', source: 'manual', eq: '"warm"' }
+
+    /** "Bjork", with two one-track albums, and everything attached. */
+    function misspelled(): { id: number; tracks: number[]; albums: number[] } {
+      const id = insertArtist('Bjork')
+      const albums = [insertAlbum('Debut', id, 1993), insertAlbum('Post', id, 1995)]
+      const tracks = albums.map((albumId, index) =>
+        insertTrack(`${index}.flac`, { title: `T${index}`, artistId: id, albumId })
+      )
+      star(id, 5)
+      identify(id, 'an-mbid', 'manual')
+      setting('artist', id, '"warm"')
+      return { id, tracks, albums }
+    }
+
+    it('follows the artist to the corrected name, and back on a revert', () => {
+      const { id, tracks } = misspelled()
+
+      store.setOverrides(tracks, { artist: 'Björk', albumArtist: 'Björk' }, NOW)
+      expect(attached(artistId('Björk'))).toEqual(EVERYTHING)
+      expect(attached(id)).toEqual(NOTHING)
+
+      store.revertOverrides(
+        tracks.map((trackId, index) => ({
+          trackId,
+          file: fileTags({
+            artist: 'Bjork',
+            albumArtist: 'Bjork',
+            album: index === 0 ? 'Debut' : 'Post'
+          })
+        })),
+        ['artist', 'albumArtist'],
+        NOW
+      )
+      expect(attached(id)).toEqual(EVERYTHING)
+      expect(attached(artistId('Björk'))).toEqual(NOTHING)
+    })
+
+    it('waits until the old name has nothing left, however many edits that takes', () => {
+      const { id, tracks } = misspelled()
+
+      store.setOverrides([tracks[0]], { artist: 'Björk', albumArtist: 'Björk' }, NOW)
+      expect(attached(id)).toEqual(EVERYTHING)
+      store.setOverrides([tracks[1]], { artist: 'Björk' }, NOW)
+      // Still the album artist of the second album.
+      expect(attached(id)).toEqual(EVERYTHING)
+      store.setOverrides([tracks[1]], { albumArtist: 'Björk' }, NOW)
+      expect(attached(id)).toEqual(NOTHING)
+      expect(attached(artistId('Björk'))).toEqual(EVERYTHING)
+    })
+
+    it('gives way to what the new name already has', () => {
+      const { id, tracks } = misspelled()
+      const right = insertArtist('Björk')
+      insertTrack('own.flac', { title: 'Own', artistId: right })
+      star(right, 9)
+      identify(right, 'another-mbid', 'auto')
+      setting('artist', right, '"bright"')
+
+      store.setOverrides(tracks, { artist: 'Björk', albumArtist: 'Björk' }, NOW)
+
+      expect(attached(right)).toEqual({
+        star: 9,
+        mbid: 'another-mbid',
+        source: 'auto',
+        eq: '"bright"'
+      })
+      // Nothing was thrown away to get there.
+      expect(attached(id)).toEqual(EVERYTHING)
+    })
+
+    it('leaves a judgement that none of the matches fit with the name it was about', () => {
+      const { id, tracks } = misspelled()
+      identify(id, null, 'manual')
+      store.setOverrides(tracks, { artist: 'Björk', albumArtist: 'Björk' }, NOW)
+      expect(attached(artistId('Björk'))).toMatchObject({ star: 5, source: null })
+      expect(attached(id)).toMatchObject({ star: null, source: 'manual' })
+    })
+
+    it('takes an album’s equalizer preset along when its title is corrected', () => {
+      const { tracks, albums } = misspelled()
+      setting('album', albums[0], '"flat"')
+      store.setOverrides([tracks[0]], { album: 'Début' }, NOW)
+      expect(
+        opened.db.prepare("SELECT scope_id AS id FROM settings WHERE scope_kind = 'album'").all()
+      ).toEqual([{ id: store.trackFacets(tracks[0]).albumId }])
+      expect(store.trackFacets(tracks[0]).albumId).not.toBe(albums[0])
+    })
+  })
+
   describe('re-scan reconciliation', () => {
     function rescan(rel: string, over: Partial<TrackTags>): number {
       store.writeTracks(

@@ -6,6 +6,7 @@ import type {
   PendingWrite,
   WritebackField
 } from '../../../../src/shared/tagWriteback'
+import { REVIEWED_DIFF_LENGTH, reviewedDiff } from '../../../../src/shared/tagWriteback'
 import { ABSENT_ARTWORK } from '../../../../src/shared/artwork'
 import type { TagFieldDef } from '../../../../src/shared/tagFields'
 import {
@@ -19,6 +20,7 @@ import {
   formatArtwork,
   initialSelection,
   isMixedAlbumOverwrite,
+  notRestoredFiles,
   overallState,
   partialAlbumsAfterApply,
   splitAlbums,
@@ -122,8 +124,18 @@ describe('buildSelections', () => {
       [2, new Set<WritebackField>()]
     ])
     expect(buildSelections([p1, p2], selection)).toEqual([
-      { trackId: 1, fields: ['title', 'year'] }
+      {
+        trackId: 1,
+        fields: ['title', 'year'],
+        reviewed: { title: reviewedDiff(p1, 'title'), year: reviewedDiff(p1, 'year') }
+      }
     ])
+    // The mark follows what the row showed: either side moving moves it.
+    const edited = pending(1, { title: changed('a', 'c') })
+    const retagged = pending(1, { title: changed('z', 'b') })
+    const marks = [p1, edited, retagged].map((row) => reviewedDiff(row, 'title'))
+    expect(new Set(marks).size).toBe(3)
+    expect(marks[0]).toHaveLength(REVIEWED_DIFF_LENGTH)
   })
 })
 
@@ -222,11 +234,11 @@ describe('generic fields (W16-18)', () => {
   it('selects generic fields by default and sends them in canonical order', () => {
     const p = withComposers()
     const selection = initialSelection([p])
-    expect(buildSelections([p], selection)).toEqual([
+    expect(buildSelections([p], selection)).toMatchObject([
       { trackId: 1, fields: ['title', 'composers', 'compilation'] }
     ])
     selection.get(1)?.delete('composers')
-    expect(buildSelections([p], selection)).toEqual([
+    expect(buildSelections([p], selection)).toMatchObject([
       { trackId: 1, fields: ['title', 'compilation'] }
     ])
     expect(rowState(p, selection)).toBe('some')
@@ -267,7 +279,7 @@ describe('generic fields (W16-18)', () => {
     expect(reviewColumns([p], registry)).toContain(column)
     expect(fieldLabel(column, registry)).toBe('Mood')
     expect(fieldText(p, column, registry)).toEqual({ current: 'calm', proposed: 'calm; bright' })
-    expect(buildSelections([p], initialSelection([p], registry), registry)).toEqual([
+    expect(buildSelections([p], initialSelection([p], registry), registry)).toMatchObject([
       { trackId: 3, fields: [column] }
     ])
   })
@@ -484,5 +496,34 @@ describe('ReplayGain review (W25-6)', () => {
     it('omits the album clause for singles only', () => {
       expect(stageNotice({ stagedTracks: 1, stagedAlbums: 0, skipped: [] })).toBe('Staged 1 track')
     })
+  })
+})
+
+describe('fieldText on a field that holds more than the app reads', () => {
+  it('shows all of what the file holds and all of what replaces it', () => {
+    const row = pending(1, {
+      artist: {
+        current: 'One',
+        proposed: 'Uno',
+        changed: true,
+        currentFull: 'One; Two',
+        proposedNames: ['Uno', 'Two']
+      },
+      year: { current: 2001, proposed: 2003, changed: true, currentFull: '2001-05-14' }
+    })
+    expect(fieldText(row, 'artist')).toEqual({ current: 'One; Two', proposed: 'Uno; Two' })
+    expect(fieldText(row, 'year')).toEqual({ current: '2001-05-14', proposed: '2003' })
+  })
+})
+
+describe('notRestoredFiles', () => {
+  it('names each hidden original a flush could not put back', () => {
+    expect(
+      notRestoredFiles([
+        { trackId: 1, status: 'written' },
+        { trackId: 2, status: 'failed', code: 'write-failed' },
+        { trackId: 3, status: 'failed', code: 'not-restored', keptAs: '.song.bak.flac' }
+      ])
+    ).toEqual(['.song.bak.flac'])
   })
 })

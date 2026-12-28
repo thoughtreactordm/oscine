@@ -527,6 +527,17 @@ export const INTERFACE_SETTINGS: readonly SettingDescriptor[] = [
     scope: 'durable',
     default: {},
     validate: visualizerParamsValue(),
+    // Knob by knob: the file wins where it says something, and an effect it has
+    // never been tuned for keeps the tuning it has here.
+    merge: (current, incoming) => ({
+      ...current,
+      ...Object.fromEntries(
+        Object.entries(incoming).map(([effect, knobs]) => [
+          effect,
+          { ...current[effect], ...knobs }
+        ])
+      )
+    }),
     internal: true,
     category: 'nowPlaying',
     label: 'Visualizer effect tuning',

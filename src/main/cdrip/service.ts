@@ -6,6 +6,7 @@ import { File as TagFile } from 'node-taglib-sharp'
 import type Database from 'better-sqlite3'
 import { OscineError } from '@shared/errors'
 import { computeDiscId } from '@shared/discId'
+import { trackSectorCount } from '@shared/cdrip'
 import { renderRipPath } from '@shared/ripPath'
 import type {
   CdDriveInfo,
@@ -32,7 +33,13 @@ import type { RipArtworkPicker, RipCover } from './artwork'
 import { CdDriveError, type CdDrive } from './drive'
 import type { DiscLookup } from './discLookup'
 import { EncoderError, type Encoder } from './encoder'
-import { commitRipPart, placeRipDest, removeQuietly, type RipDestResolver } from './ingest'
+import {
+  commitRipPart,
+  placeRipDest,
+  removeQuietly,
+  ripPathKey,
+  type RipDestResolver
+} from './ingest'
 import { hashToc, RipSessionStore } from './sessionStore'
 
 /**
@@ -127,7 +134,7 @@ export class RipService {
   private readonly sessions: RipSessionStore | undefined
 
   /** Set for the lifetime of one rip; its `aborted` flag is what cancel flips. */
-  private inFlight: { aborted: boolean } | null = null
+  private inFlight: RipToken | null = null
 
   constructor(deps: RipServiceDeps) {
     this.drive = deps.drive
@@ -192,25 +199,28 @@ export class RipService {
     if (this.inFlight !== null) {
       throw new OscineError('conflict', 'A CD rip is already running.')
     }
-    const token = { aborted: false }
+    let settle!: () => void
+    const settled = new Promise<void>((resolve) => {
+      settle = resolve
+    })
+    const token: RipToken = { aborted: false, shutdown: false, settled }
     this.inFlight = token
 
-    let toc: CdToc
     try {
-      toc = await this.drive.readToc(request.driveId)
-    } catch (error) {
-      this.inFlight = null
-      throw toOscineDriveError(error)
-    }
+      let toc: CdToc
+      try {
+        toc = await this.drive.readToc(request.driveId)
+      } catch (error) {
+        throw toOscineDriveError(error)
+      }
 
-    const ranges = trackRanges(toc)
-    const jobs = request.tracks.filter((track) => {
-      const range = ranges.get(track.number)
-      return range !== undefined && range.isAudio
-    })
+      const ranges = trackRanges(toc)
+      const jobs = request.tracks.filter((track) => {
+        const range = ranges.get(track.number)
+        return range !== undefined && range.isAudio
+      })
 
-    const tocHash = hashToc(toc)
-    try {
+      const tocHash = hashToc(toc)
       const cover = request.artworkHash ? this.artwork?.resolve(request.artworkHash) : null
       if (request.artworkHash && !cover)
         throw new OscineError('not-found', 'Choose the album art again before ripping.')
@@ -230,7 +240,7 @@ export class RipService {
         cover
       )
       const trackIds = await this.ingestRipped(request.rootId, rippedAbs)
-      this.closeSession(sessionId, token.aborted ? 'cancelled' : 'complete')
+      this.closeSession(sessionId, token, outcomes.length === jobs.length)
       return {
         total: jobs.length,
         written,
@@ -242,6 +252,7 @@ export class RipService {
       }
     } finally {
       this.inFlight = null
+      settle()
     }
   }
 
@@ -267,88 +278,94 @@ export class RipService {
       throw new OscineError('conflict', 'That rip session cannot be resumed.')
     }
 
-    const token = { aborted: false }
+    let settle!: () => void
+    const settled = new Promise<void>((resolve) => {
+      settle = resolve
+    })
+    const token: RipToken = { aborted: false, shutdown: false, settled }
     this.inFlight = token
 
-    let toc: CdToc
     try {
-      toc = await this.drive.readToc(request.driveId)
-    } catch (error) {
-      this.inFlight = null
-      throw toOscineDriveError(error)
-    }
-
-    if (hashToc(toc) !== session.tocHash) {
-      this.inFlight = null
-      throw new OscineError('conflict', 'The disc in the drive is not the one this rip started on.')
-    }
-
-    const probe = this.resolvePath(session.rootId, session.tracks[0]?.relPath ?? session.relDir)
-    if (probe === null) {
-      this.sessions.setState(session.id, 'failed')
-      this.inFlight = null
-      throw new OscineError(
-        'not-found',
-        'The destination folder for this rip is no longer in the library.'
-      )
-    }
-
-    const ripRequest: RipRequest = {
-      driveId: request.driveId,
-      rootId: session.rootId,
-      relDir: session.relDir,
-      template: session.template,
-      tracks: session.tracks.map((track) => ({
-        number: track.trackNumber,
-        title: track.title,
-        artist: track.artist
-      })),
-      album: session.album,
-      albumArtist: session.albumArtist,
-      year: session.year,
-      verify: session.verify,
-      onCollision: request.onCollision,
-      releaseMbid: session.releaseMbid
-    }
-
-    const ranges = trackRanges(toc)
-    const retryable = new Set(['pending', 'failed'])
-    const jobs = session.tracks
-      .filter((track) => retryable.has(track.status))
-      .map((track) => ({
-        number: track.trackNumber,
-        title: track.title,
-        artist: track.artist
-      }))
-      .filter((track) => {
-        const range = ranges.get(track.number)
-        return range !== undefined && range.isAudio
-      })
-
-    const indexByNumber = new Map(session.tracks.map((track, index) => [track.trackNumber, index]))
-    const priorOutcomes: RipOutcome[] = []
-    const rippedAbs: string[] = []
-    let written = 0
-    let skipped = 0
-    let failed = 0
-    for (const track of session.tracks) {
-      if (track.status === 'pending' || track.status === 'failed') continue
-      priorOutcomes.push({
-        trackNumber: track.trackNumber,
-        status: track.status,
-        relPath: track.relPath,
-        code: track.errorCode ?? undefined
-      })
-      if (track.status === 'written') written += 1
-      else if (track.status === 'skipped') skipped += 1
-      else failed += 1
-      if (track.status === 'written' || track.status === 'verify-failed') {
-        const abs = this.resolvePath(session.rootId, track.relPath)
-        if (abs !== null) rippedAbs.push(abs)
+      let toc: CdToc
+      try {
+        toc = await this.drive.readToc(request.driveId)
+      } catch (error) {
+        throw toOscineDriveError(error)
       }
-    }
 
-    try {
+      if (hashToc(toc) !== session.tocHash) {
+        throw new OscineError(
+          'conflict',
+          'The disc in the drive is not the one this rip started on.'
+        )
+      }
+
+      const probe = this.resolvePath(session.rootId, session.tracks[0]?.relPath ?? session.relDir)
+      if (probe === null) {
+        this.sessions.setState(session.id, 'failed')
+        throw new OscineError(
+          'not-found',
+          'The destination folder for this rip is no longer in the library.'
+        )
+      }
+
+      const ripRequest: RipRequest = {
+        driveId: request.driveId,
+        rootId: session.rootId,
+        relDir: session.relDir,
+        template: session.template,
+        tracks: session.tracks.map((track) => ({
+          number: track.trackNumber,
+          title: track.title,
+          artist: track.artist
+        })),
+        album: session.album,
+        albumArtist: session.albumArtist,
+        year: session.year,
+        verify: session.verify,
+        onCollision: request.onCollision,
+        releaseMbid: session.releaseMbid
+      }
+
+      const ranges = trackRanges(toc)
+      const retryable = new Set(['pending', 'failed'])
+      const jobs = session.tracks
+        .filter((track) => retryable.has(track.status))
+        .map((track) => ({
+          number: track.trackNumber,
+          title: track.title,
+          artist: track.artist
+        }))
+        .filter((track) => {
+          const range = ranges.get(track.number)
+          return range !== undefined && range.isAudio
+        })
+
+      const indexByNumber = new Map(
+        session.tracks.map((track, index) => [track.trackNumber, index])
+      )
+      const priorOutcomes: RipOutcome[] = []
+      const rippedAbs: string[] = []
+      let written = 0
+      let skipped = 0
+      let failed = 0
+      for (const track of session.tracks) {
+        if (track.status === 'pending' || track.status === 'failed') continue
+        priorOutcomes.push({
+          trackNumber: track.trackNumber,
+          status: track.status,
+          relPath: track.relPath,
+          code: track.errorCode ?? undefined
+        })
+        if (track.status === 'written') written += 1
+        else if (track.status === 'skipped') skipped += 1
+        else failed += 1
+        if (track.status === 'written' || track.status === 'verify-failed') {
+          const abs = this.resolvePath(session.rootId, track.relPath)
+          if (abs !== null) rippedAbs.push(abs)
+        }
+      }
+
       const next = await this.ripJobs(
         ripRequest,
         jobs,
@@ -358,11 +375,12 @@ export class RipService {
         token,
         onProgress,
         session.id,
-        session.artwork
+        session.artwork,
+        priorOutcomes.flatMap((outcome) => outcome.relPath ?? [])
       )
       rippedAbs.push(...next.rippedAbs)
       const trackIds = await this.ingestRipped(session.rootId, rippedAbs)
-      this.closeSession(session.id, token.aborted ? 'cancelled' : 'complete')
+      this.closeSession(session.id, token, next.outcomes.length === jobs.length)
       return {
         total: session.tracks.length,
         written: written + next.written,
@@ -374,6 +392,7 @@ export class RipService {
       }
     } finally {
       this.inFlight = null
+      settle()
     }
   }
 
@@ -388,6 +407,22 @@ export class RipService {
   /** Stops the running rip between chunks. A no-op when nothing is running. */
   cancel(): void {
     if (this.inFlight !== null) this.inFlight.aborted = true
+  }
+
+  /**
+   * Stops the running rip because the app is closing and waits for the active
+   * chunk and cleanup to settle before the database closes. Nobody decided
+   * against the rest of the disc, so the session stays resumable, as after a
+   * crash. A cancel the operator had already asked for keeps its meaning.
+   */
+  async suspend(): Promise<void> {
+    const running = this.inFlight
+    if (running === null) return
+    if (!running.aborted) {
+      running.aborted = true
+      running.shutdown = true
+    }
+    await running.settled
   }
 
   private openSession(
@@ -420,9 +455,10 @@ export class RipService {
     })
   }
 
-  private closeSession(sessionId: number | null, state: 'cancelled' | 'complete'): void {
+  private closeSession(sessionId: number | null, token: RipToken, allTracksDone: boolean): void {
     if (sessionId === null || !this.sessions) return
-    this.sessions.setState(sessionId, state)
+    if (token.shutdown && !allTracksDone) return
+    this.sessions.setState(sessionId, token.aborted && !token.shutdown ? 'cancelled' : 'complete')
   }
 
   private async ingestRipped(rootId: number, rippedAbs: readonly string[]): Promise<number[]> {
@@ -444,7 +480,9 @@ export class RipService {
     token: { aborted: boolean },
     onProgress: (progress: RipProgress) => void,
     sessionId: number | null,
-    artwork?: RipCover | null
+    artwork?: RipCover | null,
+    /** Names an earlier run of this session settled, when it is a resume. */
+    settled: readonly string[] = []
   ): Promise<{
     outcomes: RipOutcome[]
     rippedAbs: string[]
@@ -454,6 +492,7 @@ export class RipService {
   }> {
     const outcomes: RipOutcome[] = []
     const rippedAbs: string[] = []
+    const claimed = new Set(settled.map(ripPathKey))
     let written = 0
     let skipped = 0
     let failed = 0
@@ -472,7 +511,7 @@ export class RipService {
       const range = ranges.get(selection.number)!
       const trackIndex = trackIndexOf(index, selection)
       if (sessionId !== null && this.sessions) this.sessions.beginTrack(sessionId, selection.number)
-      const result = await this.ripOne(request, selection, range, token, artwork, (phase, done) => {
+      const onPhase = (phase: RipPhase, done: number): void =>
         emit(
           {
             trackNumber: selection.number,
@@ -484,7 +523,7 @@ export class RipService {
           },
           false
         )
-      })
+      const result = await this.ripOne(request, selection, range, token, artwork, claimed, onPhase)
       if (token.aborted && result === null) break
       if (result === null) continue
       const { sha256, ...outcome } = result
@@ -492,6 +531,9 @@ export class RipService {
         this.sessions.recordOutcome(sessionId, outcome, sha256)
       }
       outcomes.push(outcome)
+      if (outcome.status !== 'failed' && outcome.relPath !== undefined) {
+        claimed.add(ripPathKey(outcome.relPath))
+      }
       if (outcome.status === 'written') written += 1
       else if (outcome.status === 'skipped') skipped += 1
       else failed += 1
@@ -523,6 +565,7 @@ export class RipService {
     range: TrackRange,
     token: { aborted: boolean },
     artwork: RipCover | null | undefined,
+    claimed: ReadonlySet<string>,
     onPhase: (phase: RipPhase, sectorsDone: number) => void
   ): Promise<(RipOutcome & { sha256?: string }) | null> {
     const relPath = ripRelPath(request, selection, this.encoder.ext)
@@ -540,10 +583,11 @@ export class RipService {
         rootId: request.rootId,
         relPath,
         absPath: destAbs,
-        resolvePath: this.resolvePath
+        resolvePath: this.resolvePath,
+        claimed
       })
-      if (placed === 'skip') {
-        return { trackNumber: selection.number, status: 'skipped', relPath }
+      if (placed.skip) {
+        return { trackNumber: selection.number, status: 'skipped', relPath: placed.relPath }
       }
       finalRel = placed.relPath
       finalAbs = placed.absPath
@@ -649,7 +693,21 @@ export class RipService {
     }
 
     try {
-      await commitRipPart(partPath, finalAbs, request.onCollision === 'overwrite')
+      if (verifyFailed) {
+        // Two reads disagreed, so this file is suspect. It is kept for the
+        // operator to judge, but beside the one they already have, not over it.
+        const beside = await placeRipDest({
+          onCollision: 'suffix',
+          rootId: request.rootId,
+          relPath: finalRel,
+          absPath: finalAbs,
+          resolvePath: this.resolvePath,
+          claimed
+        })
+        finalRel = beside.relPath
+        finalAbs = beside.absPath
+      }
+      await commitRipPart(partPath, finalAbs, request.onCollision === 'overwrite' && !verifyFailed)
     } catch (error) {
       await removeQuietly(partPath)
       console.warn(`[cdrip] track ${selection.number} rename failed:`, error)
@@ -703,6 +761,13 @@ export class RipService {
   }
 }
 
+interface RipToken {
+  aborted: boolean
+  /** The abort came from the app closing, not from the operator. */
+  shutdown: boolean
+  settled: Promise<void>
+}
+
 interface TrackRange {
   start: number
   count: number
@@ -710,18 +775,16 @@ interface TrackRange {
 }
 
 /**
- * Consecutive TOC offsets, so a pregap belongs to the track before it.
- * `sectorCount` on the entry is ignored: using the next start (or lead-out)
- * is the whole convention, and there is no special case for the gap.
+ * What to read for each track, from consecutive TOC offsets. The entry's own
+ * `sectorCount` is ignored; {@link trackSectorCount} holds the convention.
  */
 export function trackRanges(toc: CdToc): Map<number, TrackRange> {
   const out = new Map<number, TrackRange>()
   for (let i = 0; i < toc.entries.length; i++) {
     const entry = toc.entries[i]!
-    const next = toc.entries[i + 1]?.startSector ?? toc.leadOutSector
     out.set(entry.number, {
       start: entry.startSector,
-      count: Math.max(0, next - entry.startSector),
+      count: trackSectorCount(toc, i),
       isAudio: entry.isAudio
     })
   }

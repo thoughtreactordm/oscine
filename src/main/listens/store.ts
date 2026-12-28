@@ -101,6 +101,11 @@ export class ListenStore {
       // as a predicate it is a listen that was not worth a row, which is what
       // the column means.
       //
+      // An override of `''` is the operator saying the file has no such tag, not
+      // a value: `NULLIF` drops it so the listen takes what the row shows, which
+      // is the filename for a title and nothing for an artist or an album. Taken
+      // as text it would be a listen with a blank name.
+      //
       // `album_artist_name` has no `COALESCE`: `track_overrides` (D7) carries
       // title, artist, album, track no and disc no, and no album artist. It
       // resolves from the album, which is where it lives.
@@ -113,16 +118,16 @@ export class ListenStore {
           @startedAt,
           @msListened,
           t.duration_ms,
-          COALESCE(o.title, t.title),
-          COALESCE(o.artist_name, ar.name),
-          COALESCE(o.album_title, al.title),
+          COALESCE(NULLIF(TRIM(o.title), ''), t.title),
+          COALESCE(NULLIF(TRIM(o.artist_name), ''), ar.name),
+          COALESCE(NULLIF(TRIM(o.album_title), ''), al.title),
           aa.name
         FROM tracks t
         LEFT JOIN track_overrides o ON o.track_id = t.id
         LEFT JOIN artists ar ON ar.id = t.artist_id
         LEFT JOIN albums  al ON al.id = t.album_id
         LEFT JOIN artists aa ON aa.id = al.album_artist_id
-        WHERE t.id = @trackId AND COALESCE(o.title, t.title) IS NOT NULL
+        WHERE t.id = @trackId AND COALESCE(NULLIF(TRIM(o.title), ''), t.title) IS NOT NULL
       `),
       // Verbatim, both columns. `genre_key` groups and `genre` displays, and
       // copying only the key would make every rollup pick a spelling it has no
@@ -179,7 +184,7 @@ export class ListenStore {
   }
 
   /**
-   * One `scrobble_queue` row per connected target, for the listen just written.
+   * One `scrobble_queue` row per signed-in target, for the listen just written.
    *
    * ## Where the two records are allowed to disagree
    *
@@ -201,7 +206,12 @@ export class ListenStore {
   private enqueueScrobbles(listenId: number, trackId: number): void {
     if (this.scrobble === null) return
 
-    const targets = this.scrobble.targets().filter((target) => target.connection().connected)
+    // Everyone signed in, and not only the connected: a session the service has
+    // refused is reconnected later, and these plays are what it will be sent.
+    const targets = this.scrobble.targets().flatMap((target) => {
+      const owner = target.owner()
+      return owner === null ? [] : [{ target, owner }]
+    })
     // The overwhelmingly common case: nobody has ever signed in. It costs one
     // predicate and no query.
     if (targets.length === 0) return
@@ -223,10 +233,11 @@ export class ListenStore {
       timestamp: Math.floor(row.started_at / 1000)
     }
 
-    for (const target of targets) {
+    for (const { target, owner } of targets) {
       const entry = {
         target: target.id,
         kind: 'scrobble',
+        account: owner.username,
         listenId,
         trackId,
         payload

@@ -192,6 +192,17 @@ describe('the listen commit', () => {
     expect(row.album_title).toBe('Music for 18 Musicians')
   })
 
+  it('treats a cleared override as no tag rather than as a blank name', async () => {
+    const trackId = seedTrack({
+      title: '01 Untitled Jam',
+      override: { title: '', artist: '', album: '  ' }
+    })
+    await service().record({ trackId, startedAt: 1_000, msListened: 180_000 })
+    expect(listens()).toMatchObject([
+      { title: '01 Untitled Jam', artist_name: null, album_title: null }
+    ])
+  })
+
   it('falls back to the tag for every field the override leaves null', async () => {
     const trackId = seedTrack({
       title: 'Tagged Title',
@@ -205,6 +216,12 @@ describe('the listen commit', () => {
     expect(row.title).toBe('Corrected Title')
     expect(row.artist_name).toBe('Tagged Artist')
     expect(row.album_title).toBe('Tagged Album')
+  })
+
+  it('records a cleared artist or album as none, not as a blank name', async () => {
+    const trackId = seedTrack({ override: { artist: '', album: '' } })
+    await service().record({ trackId, startedAt: 1_754_000_000_000, msListened: 200_000 })
+    expect(listens()[0]).toMatchObject({ artist_name: null, album_title: null })
   })
 
   it('copies the track genres verbatim, key and display spelling both', async () => {

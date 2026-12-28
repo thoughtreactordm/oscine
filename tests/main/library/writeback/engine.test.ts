@@ -1,5 +1,19 @@
 import { spawnSync } from 'node:child_process'
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  chmodSync,
+  chownSync,
+  linkSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
@@ -12,9 +26,35 @@ import {
   type TrackTags
 } from '../../../../src/main/library/metadata'
 import { writeTags, type WriteOutcome } from '../../../../src/main/library/writeback/engine'
-import { ARTWORK_UNCHANGED, type WritableTags } from '../../../../src/main/library/writeback/writer'
+import {
+  ARTWORK_UNCHANGED,
+  writableTagsFromSelection,
+  type WritableTags
+} from '../../../../src/main/library/writeback/writer'
 import { artworkHash } from '../../../../src/main/library/derivedArtwork'
-import { ByteVector, File as TagFile, Picture, PictureType } from 'node-taglib-sharp'
+import { parseFile } from 'music-metadata'
+import {
+  ByteVector,
+  CombinedTag,
+  File as TagFile,
+  Id3v2FrameIdentifiers,
+  Id3v2Tag,
+  Mpeg4AppleDataBoxFlagType,
+  Mpeg4AppleTag,
+  Mpeg4BoxType,
+  Picture,
+  PictureType,
+  StringType,
+  TagTypes,
+  XiphComment
+} from 'node-taglib-sharp'
+import type { WritebackField } from '@shared/tagWriteback'
+import {
+  computePendingWrite,
+  NO_OVERRIDE,
+  type TrackOverrideRow,
+  type WritebackUserTag
+} from '../../../../src/main/library/writeback/diff'
 import {
   buildWritebackCorpus,
   CORRECTED,
@@ -93,6 +133,140 @@ describe('writeTags — atomic mechanics (injected seams)', () => {
 
     expect(outcome).toEqual({ ok: true, codec: 'flac', path })
     expect(readFileSync(path, 'utf8')).toBe('WRITTEN')
+    expect(readdirSync(dir)).toEqual(['song.flac'])
+  })
+
+  it('never leaves the song’s path empty, with or without hard links', async () => {
+    for (const links of [true, false]) {
+      const path = join(dir, 'song.flac')
+      writeFileSync(path, 'ORIGINAL')
+      const seen: string[] = []
+
+      const outcome = await writeTags(path, A_TAGS, {
+        applyTags: stamp('WRITTEN'),
+        read: async () => matchingRead({ title: 'Something Else' }),
+        link: async (existing, name) => {
+          if (!links) throw Object.assign(new Error('no links here'), { code: 'EPERM' })
+          linkSync(existing, name)
+        },
+        rename: async (from, to) => {
+          // Both the swap and the rollback replace a file that is still there.
+          seen.push(readFileSync(path, 'utf8'))
+          renameSync(from, to)
+        }
+      })
+
+      expect(outcome).toMatchObject({ ok: false, code: 'verify-failed' })
+      expect(seen).toEqual(['ORIGINAL', 'WRITTEN'])
+      expect(readFileSync(path, 'utf8')).toBe('ORIGINAL')
+      expect(readdirSync(dir)).toEqual(['song.flac'])
+    }
+  })
+
+  it('keeps the original in place, and nothing else, when the swap fails', async () => {
+    const path = join(dir, 'song.flac')
+    writeFileSync(path, 'ORIGINAL')
+    const outcome = await writeTags(path, A_TAGS, {
+      applyTags: stamp('WRITTEN'),
+      read: async () => matchingRead(),
+      rename: async () => {
+        throw new Error('file is open elsewhere')
+      }
+    })
+    expect(outcome).toMatchObject({ ok: false, code: 'write-failed' })
+    expect(readFileSync(path, 'utf8')).toBe('ORIGINAL')
+    expect(readdirSync(dir)).toEqual(['song.flac'])
+  })
+
+  it('says so, and names the original, when a rollback fails', async () => {
+    const path = join(dir, 'song.flac')
+    writeFileSync(path, 'ORIGINAL')
+    let moves = 0
+    const outcome = await writeTags(path, A_TAGS, {
+      applyTags: stamp('BAD'),
+      read: async () => matchingRead({ title: 'Something Else' }),
+      rename: async (from, to) => {
+        moves += 1
+        if (moves > 1) throw new Error('disk went read-only')
+        renameSync(from, to)
+      }
+    })
+    expect(outcome).toMatchObject({ ok: false, code: 'not-restored' })
+    const { backup, reason } = outcome as { backup: string; reason: string }
+    expect(reason).toContain('disk went read-only')
+    expect(reason).toContain(backup)
+    expect(readFileSync(backup, 'utf8')).toBe('ORIGINAL')
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'writes through a symlink, keeping the link and the permissions of the real file',
+    async () => {
+      const store = join(dir, 'store')
+      mkdirSync(store)
+      // Named without an extension, as content-addressed stores do.
+      const real = join(store, 'a1b2c3')
+      writeFileSync(real, 'ORIGINAL')
+      chmodSync(real, 0o664)
+      const path = join(dir, 'song.flac')
+      symlinkSync(real, path)
+
+      let edited = ''
+      const outcome = await writeTags(path, A_TAGS, {
+        applyTags: (temp) => {
+          edited = temp
+          writeFileSync(temp, 'WRITTEN')
+        },
+        read: async () => matchingRead()
+      })
+
+      expect(outcome).toEqual({ ok: true, codec: 'flac', path })
+      expect(edited.endsWith('.flac')).toBe(true)
+      expect(lstatSync(path).isSymbolicLink()).toBe(true)
+      expect(readFileSync(real, 'utf8')).toBe('WRITTEN')
+      expect(statSync(real).mode & 0o777).toBe(0o664)
+      expect(readdirSync(store)).toEqual(['a1b2c3'])
+      expect(readdirSync(dir).sort()).toEqual(['song.flac', 'store'])
+    }
+  )
+
+  it.skipIf(process.getuid?.() !== 0)(
+    'keeps the owner and group it is allowed to set',
+    async () => {
+      const path = join(dir, 'song.flac')
+      writeFileSync(path, 'ORIGINAL')
+      chownSync(path, 1234, 2345)
+      chmodSync(path, 0o660)
+      const outcome = await writeTags(path, A_TAGS, {
+        applyTags: stamp('WRITTEN'),
+        read: async () => matchingRead()
+      })
+      expect(outcome).toMatchObject({ ok: true })
+      expect(statSync(path)).toMatchObject({ uid: 1234, gid: 2345 })
+      expect(statSync(path).mode & 0o777).toBe(0o660)
+    }
+  )
+
+  it('leaves another hard link to the file as it was', async () => {
+    const path = join(dir, 'song.flac')
+    writeFileSync(path, 'ORIGINAL')
+    linkSync(path, join(dir, 'seeding.flac'))
+    await writeTags(path, A_TAGS, { applyTags: stamp('WRITTEN'), read: async () => matchingRead() })
+    expect(readFileSync(path, 'utf8')).toBe('WRITTEN')
+    expect(readFileSync(join(dir, 'seeding.flac'), 'utf8')).toBe('ORIGINAL')
+  })
+
+  it('leaves a file another program saved during the write alone', async () => {
+    const path = join(dir, 'song.flac')
+    writeFileSync(path, 'ORIGINAL')
+    const outcome = await writeTags(path, A_TAGS, {
+      applyTags: (temp) => {
+        writeFileSync(temp, 'WRITTEN')
+        writeFileSync(path, 'SAVED BY ANOTHER TAGGER')
+      },
+      read: async () => matchingRead()
+    })
+    expect(outcome).toMatchObject({ ok: false, code: 'write-failed' })
+    expect(readFileSync(path, 'utf8')).toBe('SAVED BY ANOTHER TAGGER')
     expect(readdirSync(dir)).toEqual(['song.flac'])
   })
 
@@ -398,6 +572,148 @@ roundTrip('writeTags — five-codec round-trip on the corpus (needs ffmpeg)', ()
     )
   }, 120_000)
 
+  /**
+   * Corrections go through the same read, merge and selection the review does,
+   * because that is where the loss was: the app's reader keeps one artist, one
+   * genre value and a year, and the flush used to write those back over the
+   * fields nobody had touched.
+   */
+  describe('on a file with several artists, several genres and a full date', () => {
+    const HELD = {
+      artists: ['Osk', 'Wren Hale'],
+      albumArtists: ['Osk', 'Various Artists'],
+      genres: ['Jazz', 'Dub'],
+      date: '2015-06-01'
+    }
+
+    function seed(path: string): void {
+      const file = TagFile.createFromPath(path)
+      try {
+        file.tag.title = 'Old Title'
+        file.tag.performers = HELD.artists
+        file.tag.albumArtists = HELD.albumArtists
+        file.tag.genres = HELD.genres
+        const leaves = file.tag instanceof CombinedTag ? file.tag.tags : [file.tag]
+        for (const tag of leaves) {
+          if (tag instanceof XiphComment) tag.setFieldAsStrings('DATE', HELD.date)
+          if (tag instanceof Id3v2Tag) {
+            // 2.4, where a frame can hold several values and one whole date.
+            tag.version = 4
+            tag.setTextFrame(Id3v2FrameIdentifiers.TDRC, HELD.date)
+          }
+          if (tag instanceof Mpeg4AppleTag) {
+            // taglib's own setters join several values into one string; other
+            // taggers write one data atom each, which is the form at risk.
+            const several = (box: ByteVector, values: string[]): void =>
+              tag.setQuickTimeData(
+                box,
+                values.map((value) => ByteVector.fromString(value, StringType.UTF8)),
+                Mpeg4AppleDataBoxFlagType.ContainsText
+              )
+            several(Mpeg4BoxType.ART, HELD.artists)
+            several(Mpeg4BoxType.AART, HELD.albumArtists)
+            several(Mpeg4BoxType.GEN, HELD.genres)
+            tag.setQuickTimeString(Mpeg4BoxType.DAY, HELD.date)
+          }
+        }
+        file.save()
+      } finally {
+        file.dispose()
+      }
+    }
+
+    async function held(path: string) {
+      const { common } = await parseFile(path, { skipCovers: true })
+      return {
+        artists: common.artists,
+        albumArtists: common.albumartists,
+        genres: common.genre,
+        date: common.date
+      }
+    }
+
+    async function flush(
+      path: string,
+      fields: readonly WritebackField[],
+      corrections: { override?: Partial<TrackOverrideRow>; userTags?: WritebackUserTag[] }
+    ): Promise<WriteOutcome> {
+      const pending = computePendingWrite({
+        trackId: 1,
+        file: await readTrackTags(path),
+        override: { ...NO_OVERRIDE, ...corrections.override },
+        userTags: corrections.userTags ?? []
+      })
+      return writeTags(path, writableTagsFromSelection(pending, new Set(fields)))
+    }
+
+    it('changes only the title when only the title was corrected', async () => {
+      for (const track of manifest.tracks) {
+        seed(track.path)
+        expect(await held(track.path), track.id).toEqual(HELD)
+
+        const outcome = await flush(track.path, ['title'], { override: { title: 'New Title' } })
+
+        expect(outcome, track.id).toMatchObject({ ok: true })
+        expect((await readTrackTags(track.path)).title, track.id).toBe('New Title')
+        expect(await held(track.path), track.id).toEqual(HELD)
+      }
+    }, 120_000)
+
+    it('corrects the first artist and keeps the others', async () => {
+      for (const track of manifest.tracks) {
+        seed(track.path)
+
+        const outcome = await flush(track.path, ['artist', 'albumArtist'], {
+          override: { artist_name: 'Corrected', album_artist_name: 'Corrected Too' }
+        })
+
+        expect(outcome, track.id).toMatchObject({ ok: true })
+        expect(await held(track.path), track.id).toEqual({
+          ...HELD,
+          artists: ['Corrected', ...HELD.artists.slice(1)],
+          albumArtists: ['Corrected Too', ...HELD.albumArtists.slice(1)]
+        })
+      }
+    }, 120_000)
+
+    it('replaces the whole field on ID3v2.3, where a slash may be part of the name', async () => {
+      const track = manifest.tracks.find((entry) => entry.id === 'mp3')!
+      const file = TagFile.createFromPath(track.path)
+      try {
+        const tag = file.getTag(TagTypes.Id3v2, true) as Id3v2Tag
+        tag.version = 3
+        tag.performers = ['AC/DC']
+        file.save()
+      } finally {
+        file.dispose()
+      }
+      expect((await readTrackTags(track.path)).artists).toEqual({ shown: 'AC/DC' })
+
+      const outcome = await flush(track.path, ['artist'], { override: { artist_name: 'ACDC' } })
+
+      expect(outcome).toMatchObject({ ok: true })
+      const after = await readTrackTags(track.path)
+      expect(after.artist).toBe('ACDC')
+      expect(after.artists).toBeUndefined()
+    }, 120_000)
+
+    it('adds a tag to the genres the file already has', async () => {
+      for (const track of manifest.tracks) {
+        seed(track.path)
+
+        const outcome = await flush(track.path, ['genres'], {
+          userTags: [{ label: 'Ambient', source: 'user' }]
+        })
+
+        expect(outcome, track.id).toMatchObject({ ok: true })
+        expect(await held(track.path), track.id).toEqual({
+          ...HELD,
+          genres: ['Jazz; Dub; Ambient']
+        })
+      }
+    }, 120_000)
+  })
+
   // W16-14: the compilation fix has to land on every codec, and a flush that
   // does not carry it must leave the frame exactly as it was.
   it('sets, preserves and clears ALBUMARTIST on every codec', async () => {
@@ -428,9 +744,8 @@ roundTrip('writeTags — five-codec round-trip on the corpus (needs ffmpeg)', ()
   }, 120_000)
 
   it('replaces the front cover by hash on every codec and leaves a back cover byte-identical', async () => {
-    // Apple `covr` has no picture-type field, so AAC cannot preserve a typed
-    // back cover across a write — Decision B applies to the four codecs whose
-    // containers actually distinguish front from the rest.
+    // Apple `covr` has no picture-type field, so AAC has no back cover to find by
+    // type — the four codecs whose containers do distinguish front from the rest.
     const typed = manifest.tracks.filter((track) => track.id !== 'aac')
     const newCover = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z8AAAAMBAQDJ/pLvAAAAAElFTkSuQmCC',
@@ -461,6 +776,26 @@ roundTrip('writeTags — five-codec round-trip on the corpus (needs ffmpeg)', ()
       expect(back, track.id).toBeDefined()
       expect(Buffer.from(back!.bytes).equals(backCover), track.id).toBe(true)
     }
+  }, 120_000)
+
+  it('replaces the first cover of an m4a and keeps the pictures after it', async () => {
+    const track = manifest.tracks.find((entry) => entry.id === 'aac')!
+    const bytes = (payload: string): Uint8Array =>
+      Buffer.concat([Buffer.from(manifest.cover.bytes), Buffer.from(payload)])
+    embedPictures(track.path, [
+      { type: PictureType.FrontCover, bytes: bytes('old cover') },
+      { type: PictureType.FrontCover, bytes: bytes('booklet') }
+    ])
+
+    const outcome = await writeTags(track.path, {
+      artwork: { kind: 'set', bytes: bytes('new cover'), mime: 'image/png' }
+    })
+    expect(outcome).toMatchObject({ ok: true })
+    const pictures = await readEmbeddedArtwork(track.path)
+    expect(pictures.map((picture) => artworkHash(picture.bytes))).toEqual([
+      artworkHash(bytes('new cover')),
+      artworkHash(bytes('booklet'))
+    ])
   }, 120_000)
 
   it('clears only the front cover and leaves the back cover on every typed codec', async () => {
@@ -495,6 +830,10 @@ roundTrip('writeTags — five-codec round-trip on the corpus (needs ffmpeg)', ()
     )
 
     for (const track of manifest.tracks) {
+      // Apple's `covr` cannot say which picture is the front, so make it the only one.
+      if (track.id === 'aac') {
+        embedPictures(track.path, [{ type: PictureType.FrontCover, bytes: manifest.cover.bytes }])
+      }
       const setOutcome = await writeTags(track.path, {
         ...A_TAGS,
         artwork: { kind: 'set', bytes: newCover, mime: 'image/png' }

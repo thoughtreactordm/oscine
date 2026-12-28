@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { nextTick, ref, shallowRef } from 'vue'
+import { ref, shallowRef } from 'vue'
 import {
   AUDIO_EQ_ACTIVE,
   AUDIO_EQ_ENABLED,
@@ -53,7 +53,7 @@ function libraryByTrack(
 }
 
 async function settle(): Promise<void> {
-  for (let i = 0; i < 6; i += 1) await nextTick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
 describe('EQ override boot regression', () => {

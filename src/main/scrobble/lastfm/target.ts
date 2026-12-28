@@ -51,6 +51,7 @@ import type {
   LovePayload,
   NowPlayingPayload,
   ScrobbleConnection,
+  ScrobbleOwner,
   ScrobbleSubmission,
   ScrobbleSubmissionResult,
   ScrobbleTarget,
@@ -61,6 +62,7 @@ import {
   type ScrobbleCredential,
   type ScrobbleCredentialStore
 } from '../credentials'
+import { submitSplitting } from '../splitBatch'
 import { missingAppKeyMessage, resolveLastfmAppKey, type AppKeySettingsSource } from './appKey'
 import {
   loveParams,
@@ -145,6 +147,28 @@ const defaultSleep = (ms: number): Promise<void> =>
     ;(timer as { unref?: () => void }).unref?.()
   })
 
+/** The refusals that are about the song that was sent, not about who sent it. */
+const SONG_REFUSED: ReadonlySet<number | null> = new Set([
+  LASTFM_ERROR.invalidParameters,
+  LASTFM_ERROR.invalidResource
+])
+
+/**
+ * A love's outcome in the contract's terms, where `rejected` deletes the row.
+ *
+ * Last.fm refuses a call for a bad API key, a wrong shared secret or a suspended
+ * application just as flatly as for a song it does not know, and a proxy that
+ * wants a password answers 407 before Last.fm is reached at all. None of those
+ * is the love's fault and all of them can be put right, so unless the refusal is
+ * about the song it is reported as passing and the row waits.
+ */
+function loveOutcome(result: LastfmCallResult<unknown>): NetResult<void> {
+  if (result.ok) return netOk(undefined)
+  const { failure } = result
+  if (failure.kind !== 'rejected' || SONG_REFUSED.has(result.code)) return netFailed(failure)
+  return netFailed({ ...failure, kind: 'unavailable' })
+}
+
 /** `auth.getToken`'s answer. */
 interface TokenBody {
   token?: unknown
@@ -172,14 +196,26 @@ export function createLastfmTarget({
    *
    * `connection()` is called in the drain worker's per-batch guard, and the read
    * behind it decrypts a file. `undefined` means "not looked at yet";
-   * `null` means "looked, and there is none". Both `authorize` and `disconnect`
+   * `null` means "looked, and there is none that works". Both `authorize` and `disconnect`
    * write through, so the cache cannot outlive the truth.
    */
   let cached: ScrobbleCredential | null | undefined
 
   const current = (): ScrobbleCredential | null => {
-    if (cached === undefined) cached = credentials.read('lastfm')
+    if (cached === undefined) {
+      const credential = credentials.read('lastfm')
+      // Not remembered while the keyring itself is locked (`username === null`),
+      // because unlocking it later makes the stored sign-in readable again. A
+      // refused credential has a known username and is safe to cache as null.
+      if (credential === null && credentials.owner('lastfm')?.username === null) return null
+      cached = credential
+    }
     return cached
+  }
+
+  const owner = (): ScrobbleOwner | null => {
+    const credential = current()
+    return credential === null ? credentials.owner('lastfm') : { username: credential.username }
   }
 
   const connection = (): ScrobbleConnection => {
@@ -244,8 +280,10 @@ export function createLastfmTarget({
       sk: credential.secret
     })
 
-    if (!result.ok && result.code === LASTFM_ERROR.invalidSessionKey) {
-      credentials.clear('lastfm')
+    // Only the credential that was sent. The operator may have signed out or in
+    // as somebody else while the request was away.
+    if (!result.ok && result.code === LASTFM_ERROR.invalidSessionKey && current() === credential) {
+      credentials.refuse('lastfm')
       cached = null
     }
     return result
@@ -255,6 +293,7 @@ export function createLastfmTarget({
     id: 'lastfm',
     capabilities: CAPABILITIES,
     connection,
+    owner,
 
     cancelAuthorize: (): void => {
       if (pending !== null) pending.cancelled = true
@@ -325,7 +364,12 @@ export function createLastfmTarget({
           if (session.ok) {
             const name = session.value.session?.name
             const key = session.value.session?.key
-            if (typeof name !== 'string' || typeof key !== 'string' || key === '') {
+            if (
+              typeof name !== 'string' ||
+              name.trim() === '' ||
+              typeof key !== 'string' ||
+              key === ''
+            ) {
               return netFailed({
                 kind: 'malformed',
                 message: 'Last.fm sent an unreadable sign-in reply.'
@@ -409,31 +453,38 @@ export function createLastfmTarget({
       // Last.fm to parse an empty `track.scrobble` and get error 6 back.
       if (batch.length === 0) return netOk([])
 
-      const result = await write<ScrobbleResponseBody>('track.scrobble', scrobbleBatchParams(batch))
-
-      if (!result.ok) {
-        // Error 6 says Last.fm will not parse this request, and it says it about
-        // the whole call — there is no per-parameter detail to find the offender
-        // with. Retrying is the one thing that certainly does not work, so every
-        // row in the batch is rejected and the queue drains.
-        //
-        // That over-reaches: a single unacceptable listen takes its batch-mates
-        // with it, and they were sendable. It is the lesser failure, because the
-        // alternative is an outbox permanently wedged behind one row, which
-        // stops *every* future scrobble rather than at most forty-nine past
-        // ones. What keeps it rare is upstream — `scrobbleEnqueueRejection`
-        // refuses a row with no artist or title at enqueue, which is what error
-        // 6 is nearly always about.
-        if (result.code === LASTFM_ERROR.invalidParameters) {
-          return netOk(
-            batch.map(({ id }) => ({ id, accepted: false, reason: result.failure.message }))
-          )
+      const credential = current()
+      return submitSplitting(batch, async (part) => {
+        // Signing out or switching accounts between two halves ends the call,
+        // or the second half would go to the new account.
+        if (current() !== credential) {
+          return {
+            ok: false,
+            failure: { kind: 'cancelled', message: 'The Last.fm account was disconnected.' },
+            unreadable: false
+          }
         }
-        return netFailed(result.failure)
-      }
 
-      const reading = readScrobbleResponse(result.value, batch)
-      return reading.ok ? netOk(reading.results) : netFailed(reading.failure)
+        const result = await write<ScrobbleResponseBody>(
+          'track.scrobble',
+          scrobbleBatchParams(part)
+        )
+        // Error 6 says Last.fm will not parse this request, and says it about the
+        // whole call with no detail of which listen it means. Retrying the same
+        // batch cannot work and dropping it would take up to forty-nine good
+        // listens along, so it is split until one is refused alone.
+        if (!result.ok) {
+          return {
+            ok: false,
+            failure: result.failure,
+            unreadable: result.code === LASTFM_ERROR.invalidParameters
+          }
+        }
+        const reading = readScrobbleResponse(result.value, part)
+        return reading.ok
+          ? { ok: true, results: reading.results }
+          : { ok: false, failure: reading.failure, unreadable: false }
+      })
     },
 
     /**
@@ -447,13 +498,12 @@ export function createLastfmTarget({
      * A failure comes back rather than being swallowed, unlike `nowPlaying`,
      * because a love *is* queued and there is a reader for the outcome: the
      * drain worker backs the row off and tries again. The one case that must not
-     * be retried — a 4xx Last.fm will keep refusing — arrives as `rejected`, and
+     * be retried — a song Last.fm will keep refusing — arrives as `rejected`, and
      * dropping that row is the drain worker's job because the rule is the same
      * for every target (see `drainLoves`).
      */
     async love(payload: LovePayload): Promise<NetResult<void>> {
-      const result = await write<unknown>('track.love', loveParams(payload))
-      return result.ok ? netOk(undefined) : netFailed(result.failure)
+      return loveOutcome(await write<unknown>('track.love', loveParams(payload)))
     },
 
     /**
@@ -468,8 +518,7 @@ export function createLastfmTarget({
      * state.
      */
     async unlove(payload: LovePayload): Promise<NetResult<void>> {
-      const result = await write<unknown>('track.unlove', loveParams(payload))
-      return result.ok ? netOk(undefined) : netFailed(result.failure)
+      return loveOutcome(await write<unknown>('track.unlove', loveParams(payload)))
     }
   }
 }

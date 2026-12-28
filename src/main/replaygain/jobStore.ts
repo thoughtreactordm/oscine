@@ -41,6 +41,27 @@ interface ProgressRow extends JobRow {
 /** `IN (...)` over the four ReplayGain override keys, as literal SQL. */
 const RG_KEYS_SQL = REPLAYGAIN_TAG_KEYS.map((key) => `'${key}'`).join(', ')
 
+/**
+ * That item `i` is a failure no later job has answered.
+ *
+ * Any job can be about a few tracks only, so the latest one says nothing about
+ * the rest. A later attempt that is queued in a job still to be worked through
+ * counts as an answer, because the track is being retried; one left pending by
+ * a job that has ended does not.
+ *
+ * `CROSS JOIN` here and where this is used, because SQLite takes it as the order
+ * to join in: jobs first, then one seek per job. Left to choose, it reads every
+ * item of every later job for each failure, which is seconds on a large library.
+ */
+export const STANDING_FAILURE_SQL = `
+  i.status = 'failed' AND NOT EXISTS (
+    SELECT 1 FROM replaygain_job_items again
+    JOIN replaygain_jobs later ON later.id = again.job_id
+    WHERE again.track_id = i.track_id
+      AND again.job_id > i.job_id
+      AND (again.status <> 'pending' OR later.state NOT IN ('cancelled', 'completed')))
+`
+
 const PROGRESS_SQL = `
   SELECT j.id AS id, j.state AS state, j.created_at AS createdAt,
          j.updated_at AS updatedAt,
@@ -136,6 +157,14 @@ export class ReplayGainJobStore {
     return this.progress(id)
   }
 
+  hasActiveJob(): boolean {
+    return (
+      this.db
+        .prepare("SELECT 1 FROM replaygain_jobs WHERE state IN ('running', 'cancelling') LIMIT 1")
+        .get() !== undefined
+    )
+  }
+
   latestProgress(): ReplayGainJobProgress | null {
     const row = this.db
       .prepare(`${PROGRESS_SQL} GROUP BY j.id ORDER BY j.id DESC LIMIT 1`)
@@ -146,9 +175,8 @@ export class ReplayGainJobStore {
   /**
    * Library-wide counts for the Measure control.
    *
-   * One pass over `tracks` for the three buckets, and the failure count is
-   * read against the latest job only — `createJob` re-queues every untagged
-   * track, so an older job's failure has already been retried or superseded.
+   * One pass over `tracks` for the three buckets, and a failure counts until a
+   * later job has tried the track again (`STANDING_FAILURE_SQL`).
    * The `rg_source IS NULL` join drops a failure a rescan has since resolved
    * with a real tag.
    */
@@ -164,11 +192,10 @@ export class ReplayGainJobStore {
     const failed = this.db
       .prepare(
         `SELECT count(*) AS n
-         FROM replaygain_job_items i
-         JOIN tracks t ON t.id = i.track_id
-         WHERE i.job_id = (SELECT max(id) FROM replaygain_jobs)
-           AND i.status = 'failed'
-           AND t.rg_source IS NULL`
+         FROM replaygain_jobs j
+         CROSS JOIN replaygain_job_items i ON i.job_id = j.id
+         CROSS JOIN tracks t ON t.id = i.track_id
+         WHERE ${STANDING_FAILURE_SQL} AND t.rg_source IS NULL`
       )
       .get() as { n: number }
     return { ...buckets, failed: failed.n }
@@ -306,6 +333,32 @@ export class ReplayGainJobStore {
     this.touch(item.jobId)
   }
 
+  /**
+   * Finishes albums that are measured throughout and still have no album gain.
+   *
+   * Earlier versions finalized only when a job ran to its end, so albums
+   * measured by one that was canceled and then replaced were left like this,
+   * and no later job had a reason to visit them. The histograms are still here.
+   *
+   * An album with gains staged for writing is left as it is. Finishing it would
+   * unstage them, which at a launch nobody is there to be told about.
+   */
+  finalizeMissedAlbums(): void {
+    const albums = this.db
+      .prepare(
+        `SELECT DISTINCT t.album_id AS albumId
+         FROM tracks t
+         WHERE t.rg_source = 'computed' AND t.rg_album_gain IS NULL AND t.album_id IS NOT NULL
+           AND NOT EXISTS (
+             SELECT 1 FROM tracks m WHERE m.album_id = t.album_id AND m.rg_source IS NULL)
+           AND NOT EXISTS (
+             SELECT 1 FROM tracks m JOIN track_tag_overrides o ON o.track_id = m.id
+             WHERE m.album_id = t.album_id AND o.field IN (${RG_KEYS_SQL}))`
+      )
+      .all() as Array<{ albumId: number }>
+    for (const { albumId } of albums) this.finalizeAlbum(albumId)
+  }
+
   /** Returns the tracks whose staged ReplayGain rows a re-finalized album dropped. */
   finalizeAlbums(jobId: number): number[] {
     const albumIds = this.db
@@ -355,16 +408,24 @@ export class ReplayGainJobStore {
       return []
     }
 
-    const histograms: LoudnessHistogram[] = rows.map((row) => {
-      if (row.histogram) return JSON.parse(row.histogram) as LoudnessHistogram
+    const histograms: LoudnessHistogram[] = []
+    for (const row of rows) {
+      if (row.source === 'computed' && row.histogram) {
+        try {
+          histograms.push(JSON.parse(row.histogram) as LoudnessHistogram)
+          continue
+        } catch {
+          return []
+        }
+      }
       // Tagged tracks were intentionally not decoded. Their gain still gives
       // their integrated loudness, represented as one weighted histogram bin.
       const durationBlocks =
         row.durationMs === null
           ? 1
           : Math.max(1, Math.floor((Math.max(400, row.durationMs) - 400) / 100) + 1)
-      return [[Math.round((-18 - row.trackGain!) * 10), durationBlocks]]
-    })
+      histograms.push([[Math.round((-18 - row.trackGain!) * 10), durationBlocks]])
+    }
     const albumGain = gainFromHistogram(mergeHistograms(histograms))
     if (albumGain === null) return []
     const albumPeak = Math.max(...rows.map((row) => row.trackPeak ?? 0))

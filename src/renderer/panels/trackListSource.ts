@@ -117,6 +117,9 @@ export interface TrackListDrag {
  *
  * Built per right-click rather than held as a list, because the verbs depend on
  * what is selected — "Add 4,312 tracks to…" is a different item from "Add to…".
+ *
+ * The offset is good for as long as this call. The list may be refreshed before an
+ * item is chosen, so an item has to act on the ids it stood for; see `heldMenu.ts`.
  */
 export type TrackListMenu = (index: number) => ContextMenuItem[]
 
@@ -131,5 +134,8 @@ export type TrackListMenu = (index: number) => ContextMenuItem[]
  * Deliberately independent of the selection. "Add this album to a playlist" is
  * about the album under the pointer whatever else is ticked, and a menu that
  * silently reselected would destroy work the operator had done to get there.
+ *
+ * Called as the menu opens, once, which is when to start resolving the run: its
+ * offsets are as short-lived as a row's.
  */
 export type TrackListGroupMenu = (run: GroupedRun) => ContextMenuItem[]

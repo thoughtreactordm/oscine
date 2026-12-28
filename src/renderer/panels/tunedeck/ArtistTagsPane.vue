@@ -2,10 +2,10 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { MAX_TRACK_ID_PAGE } from '@shared/library'
-import type { TrackFacets } from '@shared/library'
-import { MAX_TAG_TRACK_IDS } from '@shared/tags'
 import type { ArtistTagsView, TagCoverage } from '@shared/tags'
 import { collectPagedIds } from '@renderer/panels/pagedIds'
+import { libraryTrackId } from '@renderer/panels/tunedeck/libraryTrack'
+import { createTagWriteQueue, removalPrompt } from '@renderer/panels/tunedeck/userTags'
 import { library } from '@renderer/ipc'
 import { usePlaybackStore } from '@renderer/stores/playback'
 import { useTagsStore } from '@renderer/stores/tags'
@@ -30,14 +30,13 @@ import { useTunedeckStore } from '@renderer/stores/tunedeck'
  * album/artist batch from, so this readout and the "everything by this artist"
  * apply name one set. D14's third rule; see `useTagsStore.forArtist`.
  *
- * ## Writes reach the whole artist, and are chunked to the batch cap
+ * ## Writes reach the whole artist
  *
  * Apply and remove here act on the artist's entire track set, resolved to the end
  * with `collectPagedIds` — a single page would silently stop at ten thousand and
  * call a prolific artist done, the quiet-wrong-selection this id layer exists to
- * refuse. That set can exceed `MAX_TAG_TRACK_IDS`, so a write is split into
- * cap-sized batches: the first coins or reuses the vocabulary row, the rest ride
- * it. Every edit re-reads coverage off the store's `changed` pulse, so a chip's
+ * refuse. That set can be longer than main takes in one call; the tags store
+ * splits it. Every edit re-reads coverage off the store's `changed` pulse, so a chip's
  * count moves the instant its write lands.
  */
 
@@ -45,12 +44,20 @@ const playback = usePlaybackStore()
 const tags = useTagsStore()
 const tunedeck = useTunedeckStore()
 
-const facets = ref<TrackFacets | null>(null)
+/** The playing track's browse-dimension artist; its id is null for a track with none. */
+interface TagSubject {
+  readonly artistId: number | null
+  readonly artistName: string | null
+}
+
+const subject = ref<TagSubject | null>(null)
 const coverage = ref<ArtistTagsView | null>(null)
-const busy = ref(false)
 
 /** Loaded once, lazily — the vocabulary the add input autocompletes against is library-wide. */
 let vocabularyRequested = false
+
+/** What is playing, where it is a track the library can answer for. */
+const playingId = computed(() => libraryTrackId(playback.nowPlaying))
 
 const artistName = computed(() => {
   const track = playback.nowPlaying
@@ -58,11 +65,18 @@ const artistName = computed(() => {
 })
 
 /** The browse-dimension artist the coverage is over, or null for a track with none. */
-const artistId = computed(() => facets.value?.artistId ?? null)
+const artistId = computed(() => subject.value?.artistId ?? null)
 
-const state = computed<'standby' | 'loading' | 'ready'>(() => {
+const writeQueue = createTagWriteQueue()
+const { busy } = writeQueue
+
+/** The write that did not go through, until the next gesture or track change. */
+const problem = ref<string | null>(null)
+
+const state = computed<'standby' | 'episode' | 'loading' | 'ready'>(() => {
   if (!playback.nowPlaying) return 'standby'
-  return facets.value === null || coverage.value === null ? 'loading' : 'ready'
+  if (playingId.value === null) return 'episode'
+  return subject.value === null || coverage.value === null ? 'loading' : 'ready'
 })
 
 /** The coverage rows, most-covered first as the store ordered them. */
@@ -74,12 +88,13 @@ const total = computed(() => coverage.value?.total ?? 0)
 const vocabularyItems = computed(() => tags.vocabulary.map((tag) => tag.label))
 
 watch(
-  [() => tunedeck.showing, () => playback.nowPlaying?.id ?? null],
+  [() => tunedeck.showing, playingId],
   ([showing, trackId]) => {
     // A new subject starts blank so a slow lookup can never paint the last
     // artist's coverage over this one's.
-    facets.value = null
+    subject.value = null
     coverage.value = null
+    problem.value = null
     if (!showing || trackId === null) return
     if (!vocabularyRequested) {
       vocabularyRequested = true
@@ -104,23 +119,23 @@ watch(
 async function loadSubject(trackId: number): Promise<void> {
   const resolved = await library.trackFacets(trackId)
   // The subject can change across the await; only the current track's answer belongs.
-  if ((playback.nowPlaying?.id ?? null) !== trackId) return
-  facets.value = resolved
+  if (playingId.value !== trackId) return
+  subject.value = { artistId: resolved.artistId, artistName: artistName.value }
   if (resolved.artistId === null) {
     coverage.value = { total: 0, tags: [] }
     return
   }
   const view = await tags.forArtist(resolved.artistId)
-  if ((playback.nowPlaying?.id ?? null) === trackId) coverage.value = view
+  if (playingId.value === trackId) coverage.value = view
 }
 
 async function reloadCoverage(): Promise<void> {
   const id = artistId.value
-  const trackId = playback.nowPlaying?.id ?? null
+  const trackId = playingId.value
   if (id === null || trackId === null) return
   const view = await tags.forArtist(id)
   // Only land it if neither the track nor its artist moved across the await.
-  if ((playback.nowPlaying?.id ?? null) === trackId && artistId.value === id) coverage.value = view
+  if (playingId.value === trackId && artistId.value === id) coverage.value = view
 }
 
 /** Every track by the browse-dimension artist, paged to the end. */
@@ -136,41 +151,63 @@ async function resolveArtistTrackIds(id: number): Promise<number[]> {
   )
 }
 
-/** Split an id set into cap-sized batches so no single write exceeds `MAX_TAG_TRACK_IDS`. */
-function inBatches(ids: readonly number[]): number[][] {
-  const batches: number[][] = []
-  for (let i = 0; i < ids.length; i += MAX_TAG_TRACK_IDS) {
-    batches.push(ids.slice(i, i + MAX_TAG_TRACK_IDS))
-  }
-  return batches
+/** Applies one label to the artist's every track. False when it did not all go through. */
+async function applyLabel(id: number, label: string): Promise<boolean> {
+  const ids = await resolveArtistTrackIds(id)
+  if (ids.length === 0) return false
+  return (await tags.add(ids, label)) !== null
 }
 
 async function applyToAll(label: string): Promise<void> {
   const id = artistId.value
-  if (id === null || busy.value) return
-  busy.value = true
-  try {
-    const ids = await resolveArtistTrackIds(id)
-    for (const batch of inBatches(ids)) {
-      if (batch.length > 0) await tags.add(batch, label)
-    }
-  } finally {
-    busy.value = false
-  }
+  if (id === null) return
+  problem.value = null
+  await writeQueue.run(async () => {
+    const applied = await applyLabel(id, label).catch(() => false)
+    if (!applied) problem.value = `Couldn’t add “${label}” to every track. Try again.`
+  })
 }
 
-async function removeFromAll(tagId: number): Promise<void> {
-  const id = artistId.value
-  if (id === null || busy.value) return
-  busy.value = true
-  try {
-    const ids = await resolveArtistTrackIds(id)
-    for (const batch of inBatches(ids)) {
-      if (batch.length > 0) await tags.remove(batch, tagId)
+/**
+ * A removal waiting for a yes, with the artist it was asked about.
+ *
+ * It clears the tag from a whole catalogue, tracks tagged one at a time included,
+ * and there is no undo, so it is asked about with the count. The artist is held
+ * for the reason a half-typed tag's is: the track can change while the question
+ * is on screen.
+ */
+const removal = ref<{
+  readonly artistId: number
+  readonly artistName: string | null
+  readonly tag: TagCoverage
+} | null>(null)
+const removalOpen = ref(false)
+
+const removalText = computed(() =>
+  removal.value ? removalPrompt(removal.value.tag, removal.value.artistName) : null
+)
+
+function askToRemove(tag: TagCoverage): void {
+  const about = subject.value
+  if (about === null || about.artistId === null) return
+  removal.value = { artistId: about.artistId, artistName: about.artistName, tag }
+  removalOpen.value = true
+}
+
+function confirmRemoval(): void {
+  removalOpen.value = false
+  const asked = removal.value
+  if (asked) void removeFromAll(asked.artistId, asked.tag)
+}
+
+async function removeFromAll(id: number, tag: TagCoverage): Promise<void> {
+  problem.value = null
+  await writeQueue.run(async () => {
+    const ids = await resolveArtistTrackIds(id).catch(() => null)
+    if (ids === null || (await tags.remove(ids, tag.id)) === null) {
+      problem.value = `Couldn’t remove “${tag.label}” from every track. Try again.`
     }
-  } finally {
-    busy.value = false
-  }
+  })
 }
 
 /**
@@ -204,10 +241,10 @@ function chipItems(tag: TagCoverage): DropdownMenuItem[][] {
         onSelect: () => void applyToAll(tag.label)
       },
       {
-        label: 'Remove from everything by this artist',
+        label: 'Remove from everything by this artist…',
         icon: 'i-tabler-x',
         disabled: busy.value,
-        onSelect: () => void removeFromAll(tag.id)
+        onSelect: () => askToRemove(tag)
       }
     ]
   ]
@@ -243,18 +280,17 @@ function chipItems(tag: TagCoverage): DropdownMenuItem[][] {
           <template v-else>No tags of your own across this artist’s catalog yet.</template>
         </p>
       </section>
-
       <!--
         Add reaches the whole artist: this pane's one write scope is the catalogue,
         so unlike the Track pane there is no scope select — the input is the add,
         and it lands on every track by this artist.
       -->
-      <div v-if="artistId !== null" class="mt-auto pt-1">
+      <div v-if="artistId !== null" class="mt-auto flex flex-col gap-1 pt-1">
+        <p v-if="problem" role="alert" class="text-xs text-error">{{ problem }}</p>
         <UInputMenu
           :model-value="undefined"
           :items="vocabularyItems"
           :create-item="true"
-          :disabled="busy"
           size="xs"
           icon="i-tabler-tag"
           :placeholder="
@@ -272,6 +308,22 @@ function chipItems(tag: TagCoverage): DropdownMenuItem[][] {
       Nothing playing. This follows the current track.
     </p>
 
+    <p v-else-if="state === 'episode'" class="px-1 py-4 text-center text-xs text-muted">
+      Podcast episodes are not part of the library, so they have no tags.
+    </p>
+
     <p v-else class="px-1 py-4 text-center text-xs text-dimmed">Looking…</p>
+
+    <UModal
+      v-model:open="removalOpen"
+      :title="removalText?.title ?? ''"
+      :description="removalText?.message ?? ''"
+      :ui="{ footer: 'justify-end' }"
+    >
+      <template #footer>
+        <UButton color="neutral" variant="ghost" @click="removalOpen = false">Keep</UButton>
+        <UButton color="error" icon="i-tabler-trash" @click="confirmRemoval">Remove</UButton>
+      </template>
+    </UModal>
   </div>
 </template>

@@ -247,8 +247,8 @@ export class FavoriteStore {
       loveSnapshot: db.prepare(`
         SELECT
           t.id AS trackId,
-          COALESCE(o.title, t.title) AS title,
-          COALESCE(o.artist_name, ar.name) AS artistName
+          COALESCE(NULLIF(TRIM(o.title), ''), t.title) AS title,
+          COALESCE(NULLIF(TRIM(o.artist_name), ''), ar.name) AS artistName
         FROM tracks t
         LEFT JOIN track_overrides o ON o.track_id = t.id
         LEFT JOIN artists ar ON ar.id = t.artist_id
@@ -262,8 +262,8 @@ export class FavoriteStore {
       loveSnapshots: db.prepare(`
         SELECT
           t.id AS trackId,
-          COALESCE(o.title, t.title) AS title,
-          COALESCE(o.artist_name, ar.name) AS artistName
+          COALESCE(NULLIF(TRIM(o.title), ''), t.title) AS title,
+          COALESCE(NULLIF(TRIM(o.artist_name), ''), ar.name) AS artistName
         FROM json_each(@ids) requested
         JOIN track_favorites f ON f.track_id = requested.value
         JOIN tracks t ON t.id = f.track_id
@@ -320,6 +320,10 @@ export class FavoriteStore {
       // that have none, which is the field's documented empty value rather than a
       // failure. The subquery is correlated and bounded — one probe per listed
       // artist, and the list itself is capped short.
+      //
+      // Only artists with something to play. A star outlives its artist's last
+      // track, so that it is still there when the folder comes back, but listing
+      // it meanwhile would be a row that opens on nothing.
       listArtists: db.prepare(`
         SELECT
           a.id AS id,
@@ -333,6 +337,9 @@ export class FavoriteStore {
           ) AS artworkHash
         FROM artist_favorites f
         JOIN artists a ON a.id = f.artist_id
+        WHERE EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = a.id)
+           OR EXISTS (SELECT 1 FROM albums al JOIN tracks t ON t.album_id = al.id
+                      WHERE al.album_artist_id = a.id)
         ORDER BY f.favorited_at DESC, f.artist_id DESC
         LIMIT @limit
       `)
@@ -422,7 +429,7 @@ export class FavoriteStore {
    *
    * ## Three ways this enqueues nothing, and all of them are ordinary
    *
-   * The setting is off; no account is connected; or the connected target has no
+   * The setting is off; no account is signed in; or the signed-in target has no
    * loves to record (`supportsLove`, which is what ListenBrainz will answer in
    * W11-8). The last one matters more than it looks: a love row queued for a
    * target that can never send it is a row that can never drain, so the check
@@ -452,7 +459,7 @@ export class FavoriteStore {
 
     const targets = this.scrobble
       .targets()
-      .filter((target) => target.connection().connected && target.capabilities.supportsLove)
+      .filter((target) => target.owner() !== null && target.capabilities.supportsLove)
     if (targets.length === 0) return
 
     // Seconds, like every other `timestamp` in the queue. Never transmitted —
@@ -476,6 +483,7 @@ export class FavoriteStore {
         const entry = {
           target: target.id,
           kind,
+          account: target.owner()?.username ?? null,
           listenId: null,
           trackId: snapshot.trackId,
           payload

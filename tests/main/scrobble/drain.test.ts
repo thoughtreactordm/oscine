@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type Database from 'better-sqlite3'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { openDatabase } from '../../../src/main/db'
 import {
   SCROBBLE_BACKOFF_BASE_MS,
@@ -336,6 +336,29 @@ describe('the drain worker, failure classes', () => {
     expect(rows()[0].attempts).toBe(0)
   })
 
+  it('leaves a trace of what it dropped and of what went wrong', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const target = createStubScrobbleTarget()
+    enqueue()
+    target.queueSubmit((batch) =>
+      netOk(batch.map((item) => ({ id: item.id, accepted: false as const, reason: 'Too old.' })))
+    )
+    await worker([target]).wake()
+    expect(warn).toHaveBeenCalledWith(
+      '[scrobble] lastfm: dropped a scrobble of "Talk Talk - I Believe In You": Too old.'
+    )
+
+    enqueue()
+    const broken = new Error('disk I/O error')
+    target.queueSubmit(() => {
+      throw broken
+    })
+    await worker([target]).wake()
+    expect(error).toHaveBeenCalledWith('[scrobble] lastfm: the drain failed:', broken)
+    vi.restoreAllMocks()
+  })
+
   it('reports a thrown error against the target that threw and carries on', async () => {
     const broken: ScrobbleTarget = {
       ...createStubScrobbleTarget({ id: 'lastfm' }),
@@ -357,6 +380,54 @@ describe('the drain worker, failure classes', () => {
 })
 
 describe('the drain worker, loves', () => {
+  describe('with more than one account', () => {
+    it('sends only the connected account’s rows and keeps the other’s', async () => {
+      const target = createStubScrobbleTarget({ username: 'bob' })
+      const alice = [
+        enqueue({ account: 'alice' }),
+        enqueue({ account: 'alice', kind: 'love', payload: payload({ title: 'Eden' }) })
+      ]
+      enqueue({ account: 'Bob' })
+
+      await worker([target]).wake()
+      expect(target.calls.submitted.flat()).toHaveLength(1)
+      expect(target.calls.loved).toEqual([])
+      expect(rows().map((row) => row.id)).toEqual(alice)
+
+      target.setUsername('alice')
+      await worker([target]).wake()
+      expect(target.calls.submitted.flat()).toHaveLength(2)
+      expect(target.calls.loved).toHaveLength(1)
+      expect(outbox.depth()).toBe(0)
+    })
+
+    it('gives rows without a name to the account connected first', async () => {
+      const target = createStubScrobbleTarget({ username: 'alice' })
+      enqueue()
+      target.queueSubmit(() => netFailed({ kind: 'offline', message: 'No route to host.' }))
+      await worker([target]).wake()
+
+      target.setUsername('bob')
+      clock += SCROBBLE_BACKOFF_MAX_MS
+      await worker([target]).wake()
+      expect(target.calls.submitted).toHaveLength(1)
+      expect(rows()[0].account).toBe('alice')
+    })
+
+    it('stops at the next batch when the account changes during one', async () => {
+      const target = createStubScrobbleTarget({ username: 'alice' })
+      for (let i = 0; i < 6; i++) enqueue({ account: 'alice' })
+      target.queueSubmit((batch) => {
+        target.setUsername('bob')
+        return netOk(batch.map((item) => ({ id: item.id, accepted: true as const })))
+      })
+
+      await worker([target]).wake()
+      expect(target.calls.submitted).toHaveLength(1)
+      expect(outbox.depth('lastfm')).toBe(3)
+    })
+  })
+
   it('sends loves one at a time and in the order they were made', async () => {
     const target = createStubScrobbleTarget()
 
@@ -390,6 +461,31 @@ describe('the drain worker, loves', () => {
     // The later love is untouched. Sending it now would put the un-heart last.
     expect(rows().map((row) => row.id)).toEqual([ids[1], ids[2]])
     expect(rows()[1].attempts).toBe(0)
+  })
+
+  it('holds an un-heart back while the heart before it is backing off', async () => {
+    const target = createStubScrobbleTarget()
+    enqueue({ kind: 'love' })
+    target.queueLove(() => netFailed({ kind: 'offline', message: 'No route to host.' }))
+    await worker([target]).wake()
+
+    // Made later, so due at once. The clock was also set back a minute.
+    enqueue({
+      kind: 'unlove',
+      payload: payload({ artistName: 'TALK TALK', timestamp: 1_699_999_940 })
+    })
+    enqueue({ kind: 'love', payload: payload({ title: 'Eden' }) })
+    clock += 1_000
+    await worker([target]).wake()
+    expect(target.calls.unloved).toEqual([])
+    // Another song is not held up by it.
+    expect(target.calls.loved.map((love) => love.title)).toEqual(['I Believe In You', 'Eden'])
+
+    clock += SCROBBLE_BACKOFF_BASE_MS
+    await worker([target]).wake()
+    expect(target.calls.loved).toHaveLength(3)
+    expect(target.calls.unloved).toHaveLength(1)
+    expect(outbox.depth()).toBe(0)
   })
 
   it('drops a love the service refuses, and keeps sending the ones behind it', async () => {
@@ -489,6 +585,17 @@ describe('the drain worker, waking', () => {
     // Two passes, not two queued drains per wake, and nothing left behind.
     expect(target.calls.submitted).toHaveLength(2)
     expect(outbox.depth()).toBe(0)
+  })
+
+  it('sends nothing once it is stopped, whoever wakes it', async () => {
+    const target = createStubScrobbleTarget()
+    enqueue()
+    const drain = worker([target])
+    drain.stop()
+
+    await expect(drain.wake()).resolves.toEqual({ targets: [] })
+    expect(target.calls.submitted).toEqual([])
+    expect(outbox.depth()).toBe(1)
   })
 
   it('starts and stops its timer without keeping anything alive', () => {

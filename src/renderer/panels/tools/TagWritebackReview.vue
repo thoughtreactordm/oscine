@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type {
   GroupedWritebackField,
   PendingWrite,
+  WritebackFailureCode,
   WritebackField,
   WritebackOutcome
 } from '@shared/tagWriteback'
@@ -15,12 +16,14 @@ import { visibleRange } from '@renderer/panels/listViewport'
 import TriCheck from '@renderer/panels/tools/TriCheck.vue'
 import {
   agentBadgeTitle,
+  changedSinceReview,
   fieldChanged,
   fieldLabel,
   fieldText,
   formatArtwork,
   isAgentRow,
   isMixedAlbumOverwrite,
+  notRestoredFiles,
   reviewColumns,
   rowLabel,
   rowState,
@@ -169,14 +172,18 @@ function artworkCaption(ref: ArtworkRef, role: 'current' | 'proposed', other: Ar
   return formatArtwork(ref, role, other)
 }
 
-function failLabel(code: 'unsupported-format' | 'write-failed' | 'verify-failed'): string {
+function failLabel(code: WritebackFailureCode): string {
   switch (code) {
     case 'unsupported-format':
       return 'Unsupported'
+    case 'changed':
+      return 'Changed since'
     case 'write-failed':
       return 'Write failed'
     case 'verify-failed':
       return 'Verify failed'
+    case 'not-restored':
+      return 'Not restored'
   }
 }
 function statusMeta(outcome: WritebackOutcome): { icon: string; text: string; cls: string } {
@@ -239,6 +246,14 @@ const reportSummary = computed(() => {
   if (!r) return ''
   return `Wrote ${r.written} · skipped ${r.skipped} · failed ${r.failed} of ${r.total}`
 })
+
+/**
+ * Files whose bad write could not be undone. In a banner rather than only in the
+ * row, because a file left like this may not be readable, and then has no row.
+ */
+const notRestored = computed(() => notRestoredFiles(store.report?.outcomes ?? []))
+
+const refused = computed(() => changedSinceReview(store.report?.outcomes ?? []))
 
 function apply(): void {
   void store.apply()
@@ -377,6 +392,37 @@ function discard(): void {
       <span class="text-muted">{{ reportSummary }}</span>
       <span v-if="store.report.cancelled" class="text-warning">· stopped early</span>
     </div>
+
+    <UAlert
+      v-if="store.notice !== null"
+      class="shrink-0 rounded-none"
+      color="error"
+      variant="subtle"
+      icon="i-tabler-alert-triangle"
+      :title="store.notice"
+      :close="true"
+      @update:open="store.notice = null"
+    />
+
+    <UAlert
+      v-if="store.status === 'done' && notRestored.length > 0"
+      class="shrink-0 rounded-none"
+      color="error"
+      variant="subtle"
+      icon="i-tabler-alert-triangle"
+      title="A failed write could not be undone"
+      :description="`The untouched original is kept as a hidden file in the song’s own folder: ${notRestored.join(', ')}. Rename it back to the song’s name to restore it.`"
+    />
+
+    <UAlert
+      v-if="store.status === 'done' && refused > 0"
+      class="shrink-0 rounded-none"
+      color="warning"
+      variant="subtle"
+      icon="i-tabler-refresh-alert"
+      :title="`${plural(refused, 'track')} changed after the review and ${refused === 1 ? 'was' : 'were'} not written`"
+      description="The list below shows the values as they are now. Check them and write again."
+    />
 
     <UAlert
       v-if="store.status === 'done' && store.partialAlbums.length > 0"

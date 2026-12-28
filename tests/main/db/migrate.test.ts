@@ -129,6 +129,8 @@ describe('migrate', () => {
       db.pragma('user_version = 7')
 
       expect(() => migrate(db, [one, two])).toThrow(SchemaTooNewError)
+      // Shown to the operator as it is, so it has to name the app they have.
+      expect(() => migrate(db, [one, two])).toThrow('a newer version of Oscine')
       // Unchanged: a rollback to an older build must not quietly rewrite the
       // schema version of a library it cannot read.
       expect(db.pragma('user_version', { simple: true })).toBe(7)

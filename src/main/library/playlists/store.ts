@@ -240,19 +240,27 @@ function prepareStatements(db: Database.Database) {
      * the row above the drop point may itself be part of the selection and is
      * about to leave. Computing the gap against rows that are staying puts the
      * moved block where the user dropped it rather than where it used to be.
+     *
+     * Entries that share the anchor's position are ordered by id, as every read
+     * orders them, so a tie is a neighbour at distance zero. Skipping past it
+     * would drop the block on the far side of a row the user saw in between;
+     * a zero-width gap instead sends `allocate` to the rebalance that ends the
+     * tie.
      */
     previousPosition: db.prepare(`
       SELECT max(position) AS position
       FROM playlist_entries
       WHERE playlist_id = @playlistId
-        AND position < @position
+        AND position <= @position
+        AND (position < @position OR id < @anchorId)
         AND id NOT IN (SELECT value FROM json_each(@excluded))
     `),
     nextPosition: db.prepare(`
       SELECT min(position) AS position
       FROM playlist_entries
       WHERE playlist_id = @playlistId
-        AND position > @position
+        AND position >= @position
+        AND (position > @position OR id > @anchorId)
         AND id NOT IN (SELECT value FROM json_each(@excluded))
     `),
     boundaryPosition: db.prepare(`
@@ -305,19 +313,22 @@ function prepareStatements(db: Database.Database) {
      * single statement — reading the ids out and updating them one at a time
      * would be a round trip per entry on the one operation that already
      * touches every entry.
+     *
+     * The ranks come from `UPDATE … FROM`, which computes them all before the
+     * first row is written. As a correlated subquery in the `SET` the ranking
+     * was evaluated again per row, over positions this same statement had
+     * already changed, and the playlist came back shuffled.
      */
     rebalance: db.prepare(`
       UPDATE playlist_entries
-      SET position = (
-        SELECT ranked.rank
-        FROM (
-          SELECT id, row_number() OVER (ORDER BY position ASC, id ASC) AS rank
-          FROM playlist_entries
-          WHERE playlist_id = @playlistId
-        ) ranked
-        WHERE ranked.id = playlist_entries.id
-      )
-      WHERE playlist_id = @playlistId
+      SET position = ranked.rank
+      FROM (
+        SELECT id, row_number() OVER (ORDER BY position ASC, id ASC) AS rank
+        FROM playlist_entries
+        WHERE playlist_id = @playlistId
+      ) ranked
+      WHERE ranked.id = playlist_entries.id
+        AND playlist_entries.playlist_id = @playlistId
     `),
     setKind: db.prepare('UPDATE playlists SET kind = ?, updated_at = ? WHERE id = ?'),
     setBrief: db.prepare('UPDATE playlists SET brief = ?, updated_at = ? WHERE id = ?'),
@@ -327,8 +338,8 @@ function prepareStatements(db: Database.Database) {
     stampRefreshed: db.prepare('UPDATE playlists SET refreshed_at = ? WHERE id = ?'),
     listExclusions: db.prepare(`
       SELECT x.track_id   AS trackId,
-             COALESCE(o.title, t.title)            AS title,
-             COALESCE(o.artist_name, ar.name)      AS artist,
+             COALESCE(NULLIF(TRIM(o.title), ''), t.title)            AS title,
+             COALESCE(NULLIF(TRIM(o.artist_name), ''), ar.name)      AS artist,
              x.source     AS source,
              x.created_at AS createdAt
       FROM playlist_exclusions x
@@ -833,6 +844,7 @@ export class PlaylistStore {
       const { position } = this.statements.previousPosition.get({
         playlistId,
         position: anchor.position,
+        anchorId: insertion.entryId,
         excluded: ids
       }) as { position: number | null }
       return { after: position, before: anchor.position }
@@ -841,6 +853,7 @@ export class PlaylistStore {
     const { position } = this.statements.nextPosition.get({
       playlistId,
       position: anchor.position,
+      anchorId: insertion.entryId,
       excluded: ids
     }) as { position: number | null }
     return { after: anchor.position, before: position }

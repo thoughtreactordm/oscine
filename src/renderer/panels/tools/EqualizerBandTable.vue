@@ -5,6 +5,7 @@ import { EQUALIZER_BAND_TYPES } from '@shared/audio/equalizer'
 import { useEqualizerStore } from '@renderer/stores/equalizer'
 import {
   FILTER_TYPE_LABELS,
+  parseBandNumber,
   removeBand,
   typeUsesGain,
   updateBand
@@ -21,8 +22,9 @@ import {
  *
  * A number field carries a draft while it is being edited so the clamp never
  * rewrites the box mid-keystroke; the value is committed on change / Enter / blur,
- * once. A parse that is not finite is dropped, never written — a `NaN` reaching
- * the settings validator would take the whole curve down to flat.
+ * once. Text with no number in it is dropped, never written, and the field goes back
+ * to the stored value — a `NaN` reaching the settings validator would take the whole
+ * curve down to flat.
  */
 const eq = useEqualizerStore()
 
@@ -53,8 +55,8 @@ function commit(band: EqualizerBand, field: NumericField): void {
   const draft = editing.value
   editing.value = null
   if (!draft || draft.id !== band.id || draft.field !== field) return
-  const parsed = Number(draft.value)
-  if (!Number.isFinite(parsed)) return
+  const parsed = parseBandNumber(draft.value)
+  if (parsed === null) return
   eq.active = updateBand(eq.active, band.id, { [field]: parsed })
 }
 

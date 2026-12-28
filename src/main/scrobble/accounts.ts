@@ -61,11 +61,17 @@ export interface ScrobbleAccountsOptions {
    * poll. Carries connections and nothing else — see the note above.
    */
   onChanged?: (connections: ScrobbleConnection[]) => void
+  /**
+   * Told which account is about to be replaced or forgotten, so that queued rows
+   * nobody has named yet can be given to it first.
+   */
+  onLeaving?: (target: ScrobbleTargetId, username: string) => void
 }
 
 export function createScrobbleAccounts({
   targets,
-  onChanged
+  onChanged,
+  onLeaving
 }: ScrobbleAccountsOptions): ScrobbleAccountsService {
   const byId = new Map<ScrobbleTargetId, ConnectableTarget>(
     targets.map((target) => [target.id, target])
@@ -75,6 +81,11 @@ export function createScrobbleAccounts({
     [...byId.values()].map((target) => target.connection())
 
   const announce = (): void => onChanged?.(connections())
+
+  const leave = (target: ConnectableTarget): void => {
+    const username = target.owner()?.username ?? null
+    if (username !== null) onLeaving?.(target.id, username)
+  }
 
   return {
     connections,
@@ -89,6 +100,7 @@ export function createScrobbleAccounts({
           failure: { kind: 'rejected', message: `This build cannot connect to ${id}.` }
         }
       }
+      leave(target)
       const result = await target.authorize(input)
       // Announced on failure as well as on success: an authorize that failed
       // because the stored session key was refused has left the target
@@ -102,7 +114,9 @@ export function createScrobbleAccounts({
     },
 
     async disconnect(id): Promise<void> {
-      await byId.get(id)?.disconnect()
+      const target = byId.get(id)
+      if (target !== undefined) leave(target)
+      await target?.disconnect()
       announce()
     }
   }

@@ -24,6 +24,44 @@ const PODCAST_TABS = 'view.podcastTabs'
 
 const LAST_SESSION: TabSession = { openIds: [4, 7, 9], viewedId: 7 }
 
+describe('a stored queue session', () => {
+  const stored = (value: unknown): QueueSession =>
+    viewSettingsFixture({ [QUEUE_SESSION_KEY]: value }).settings.get<QueueSession>(
+      QUEUE_SESSION_KEY
+    )
+
+  it('keeps a queue of podcast episodes, whose ids are negative', () => {
+    const podcasts: QueueSession = {
+      intent: { kind: 'tracks', trackIds: [-7, -8, -9] },
+      baseIndex: 1,
+      trackId: -8,
+      elapsedMs: 60_000
+    }
+    expect(stored(podcasts)).toEqual(podcasts)
+  })
+
+  it('keeps a library queue that was interrupted by an episode', () => {
+    const interrupted: QueueSession = {
+      intent: { kind: 'favorites' },
+      baseIndex: 4,
+      trackId: -8,
+      elapsedMs: 0
+    }
+    expect(stored(interrupted)).toEqual(interrupted)
+  })
+
+  it('drops an unreadable id rather than the queue that holds it', () => {
+    expect(
+      stored({
+        intent: { kind: 'tracks', trackIds: [3, 'x', 0, 1.5, 5] },
+        baseIndex: 0,
+        trackId: 5,
+        elapsedMs: 0
+      }).intent
+    ).toEqual({ kind: 'tracks', trackIds: [3, 5] })
+  })
+})
+
 describe('restoredTabSession', () => {
   it('brings the tabs back by default', () => {
     const { settings } = viewSettingsFixture({ [PLAYLIST_TABS]: LAST_SESSION })

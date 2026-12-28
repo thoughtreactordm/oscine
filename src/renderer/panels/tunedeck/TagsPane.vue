@@ -7,6 +7,8 @@ import { MAX_TRACK_ID_PAGE } from '@shared/library'
 import type { TrackFacets } from '@shared/library'
 import type { TagSuggestion, TrackTagAssignment } from '@shared/tags'
 import { collectPagedIds } from '@renderer/panels/pagedIds'
+import { libraryTrackId } from '@renderer/panels/tunedeck/libraryTrack'
+import { createTagWriteQueue } from '@renderer/panels/tunedeck/userTags'
 import { library } from '@renderer/ipc'
 import { useArtistIdentityStore } from '@renderer/stores/artistIdentity'
 import { useBrowseStore } from '@renderer/stores/browse'
@@ -18,9 +20,10 @@ import { useTunedeckStore } from '@renderer/stores/tunedeck'
  * The operator's own record of a track — **W15-3**.
  *
  * Two vocabularies kept apart, the same way the store keeps them. The file's
- * genres are shown for reference and are read-only: v1 never writes a tag back
- * to disk (**D7**), so what is in the file stays the file's. The user tags are
- * the editable half — the reason this pane exists — and everything in it works
+ * genres are shown for reference and are read-only: nothing here touches the file
+ * (**D7**). The one way a tag reaches it is the tag write-back (**D28**), which
+ * unions the user tags onto the genre of a file the operator reviewed and
+ * approved. The user tags are the editable half — the reason this pane exists — and everything in it works
  * with the network unplugged, because a label the operator typed is not a claim
  * about the world that a lookup could settle.
  *
@@ -82,7 +85,6 @@ type Scope = 'track' | 'album' | 'artist'
 
 const scope = ref<Scope>('track')
 const facets = ref<TrackFacets | null>(null)
-const busy = ref(false)
 
 /**
  * The D14 suggestions for the current subject — **W15-4**.
@@ -97,13 +99,14 @@ const suggestions = ref<TagSuggestion[]>([])
 /** Loaded once, lazily, the first time the deck shows this — the vocabulary is library-wide. */
 let vocabularyRequested = false
 
-const view = computed(() => {
-  const id = playback.nowPlaying?.id
-  return id === undefined ? undefined : tags.forTrack(id)
-})
+/** What is playing, where it is a track the library can answer for. */
+const playingId = computed(() => libraryTrackId(playback.nowPlaying))
 
-const state = computed<'standby' | 'loading' | 'ready'>(() => {
+const view = computed(() => (playingId.value === null ? undefined : tags.forTrack(playingId.value)))
+
+const state = computed<'standby' | 'episode' | 'loading' | 'ready'>(() => {
   if (!playback.nowPlaying) return 'standby'
+  if (playingId.value === null) return 'episode'
   return view.value === undefined ? 'loading' : 'ready'
 })
 
@@ -154,6 +157,33 @@ const scopeNoun = computed(() => {
   return 'this track'
 })
 
+/** What an add acts on: a track, and how far around it the label reaches. */
+interface TagSubject {
+  readonly trackId: number
+  readonly title: string
+  readonly artistName: string | null
+  readonly scope: Scope
+  readonly facets: TrackFacets | null
+}
+
+const subject = computed<TagSubject | null>(() => {
+  const track = playback.nowPlaying
+  if (!track || playingId.value === null) return null
+  return {
+    trackId: playingId.value,
+    title: track.title,
+    artistName: artistName.value,
+    scope: scope.value,
+    facets: facets.value
+  }
+})
+
+const writeQueue = createTagWriteQueue()
+const { busy } = writeQueue
+
+/** The write that did not go through, until the next gesture or track change. */
+const problem = ref<string | null>(null)
+
 const scopeItems = computed(() => [
   { label: 'This track', value: 'track' as const },
   {
@@ -169,12 +199,16 @@ const scopeItems = computed(() => [
 ])
 
 watch(
-  [() => tunedeck.showing, () => playback.nowPlaying?.id ?? null],
-  ([showing, trackId]) => {
+  [() => tunedeck.showing, playingId],
+  ([showing, trackId], [, before]) => {
     // A new subject starts on its own track, never on the last one's album — a
-    // stale `Add to` is the one way this pane could tag a set nobody chose.
-    scope.value = 'track'
-    facets.value = null
+    // stale `Add to` is the one way this pane could tag a set nobody chose. The
+    // deck closing is not a new subject, and a tag half typed keeps its scope.
+    if (trackId !== before) {
+      scope.value = 'track'
+      facets.value = null
+      problem.value = null
+    }
     if (!showing || trackId === null) return
     // Defensive: `useDeckData` ensures this for the badge, but the pane must draw
     // even if it did not. Idempotent in the store.
@@ -204,11 +238,7 @@ watch(
  * a frame across a skip.
  */
 watch(
-  [
-    () => tunedeck.showing,
-    () => playback.nowPlaying?.id ?? null,
-    () => identity.resolution?.mbid ?? null
-  ],
+  [() => tunedeck.showing, playingId, () => identity.resolution?.mbid ?? null],
   ([showing, trackId, mbid]) => {
     suggestions.value = []
     if (!showing || trackId === null || mbid === null) return
@@ -221,20 +251,19 @@ async function loadSuggestions(trackId: number): Promise<void> {
   const resolved = await tags.suggest(trackId)
   // The subject can change across the await; only the current track's
   // suggestions belong on screen.
-  if ((playback.nowPlaying?.id ?? null) === trackId) suggestions.value = resolved
+  if (playingId.value === trackId) suggestions.value = resolved
 }
 
 async function loadFacets(trackId: number): Promise<void> {
   const resolved = await library.trackFacets(trackId)
   // The track can change across the await; only the current subject's facets
   // belong on screen.
-  if ((playback.nowPlaying?.id ?? null) === trackId) facets.value = resolved
+  if (playingId.value === trackId) facets.value = resolved
 }
 
-async function resolveScopeTrackIds(target: Scope, trackId: number): Promise<number[]> {
-  const current = facets.value
-  const albumId = current?.albumId
-  if (target === 'album' && albumId != null) {
+async function resolveScopeTrackIds(about: TagSubject): Promise<number[]> {
+  const albumId = about.facets?.albumId
+  if (about.scope === 'album' && albumId != null) {
     return collectPagedIds(MAX_TRACK_ID_PAGE, (offset, limit) =>
       library.listTrackIds({
         albumIds: [albumId],
@@ -245,8 +274,8 @@ async function resolveScopeTrackIds(target: Scope, trackId: number): Promise<num
       })
     )
   }
-  const artistId = current?.artistId
-  if (target === 'artist' && artistId != null) {
+  const artistId = about.facets?.artistId
+  if (about.scope === 'artist' && artistId != null) {
     return collectPagedIds(MAX_TRACK_ID_PAGE, (offset, limit) =>
       library.listTrackIds({
         artistIds: [artistId],
@@ -257,7 +286,14 @@ async function resolveScopeTrackIds(target: Scope, trackId: number): Promise<num
       })
     )
   }
-  return [trackId]
+  return [about.trackId]
+}
+
+/** Applies one label to a subject's set. False when it did not all go through. */
+async function applyLabel(about: TagSubject, label: string): Promise<boolean> {
+  const ids = await resolveScopeTrackIds(about)
+  if (ids.length === 0) return false
+  return (await tags.add(ids, label)) !== null
 }
 
 /**
@@ -274,30 +310,24 @@ function commit(raw: string): void {
   if (key === '' || committing.has(key)) return
   committing.add(key)
   void nextTick(() => committing.delete(key))
-  void addToScope(label)
-}
-
-async function addToScope(label: string): Promise<void> {
-  await applyLabelToScope(label, scope.value)
+  void applyLabelToScope(label, scope.value)
 }
 
 /**
- * Applies one label to a named set around the current track — the add input's
+ * Applies one label to a named set around the current track — a suggestion chip's
  * gesture at `scope.value`, and a chip's elevate menu at an explicit `album`/
  * `artist`. Elevating is an ordinary add: the tag is already the operator's, so
  * lifting it to the album or artist just widens the set it sits on, and a track
  * that already carries it is a harmless re-cover (`tags.add` upserts).
  */
 async function applyLabelToScope(label: string, target: Scope): Promise<void> {
-  const track = playback.nowPlaying
-  if (!track || busy.value) return
-  busy.value = true
-  try {
-    const ids = await resolveScopeTrackIds(target, track.id)
-    if (ids.length > 0) await tags.add(ids, label)
-  } finally {
-    busy.value = false
-  }
+  const about = subject.value
+  if (!about) return
+  problem.value = null
+  await writeQueue.run(async () => {
+    const applied = await applyLabel({ ...about, scope: target }, label).catch(() => false)
+    if (!applied) problem.value = `Couldn’t add “${label}”. Try again.`
+  })
 }
 
 /**
@@ -339,14 +369,14 @@ function onSelectExisting(value: string | undefined): void {
 }
 
 async function removeTag(tag: TrackTagAssignment): Promise<void> {
-  const track = playback.nowPlaying
-  if (!track || busy.value) return
-  busy.value = true
-  try {
-    await tags.remove([track.id], tag.id)
-  } finally {
-    busy.value = false
-  }
+  const about = subject.value
+  if (!about) return
+  problem.value = null
+  await writeQueue.run(async () => {
+    if ((await tags.remove([about.trackId], tag.id)) === null) {
+      problem.value = `Couldn’t remove “${tag.label}”. Try again.`
+    }
+  })
 }
 </script>
 
@@ -355,8 +385,8 @@ async function removeTag(tag: TrackTagAssignment): Promise<void> {
     <template v-if="state === 'ready'">
       <!--
         The file's own genres, and it says so. Muted, no ✕: they stay read-only
-        because v1 never writes a tag back to disk (D7), and a chip that looked
-        removable would be promising an edit the app has decided not to make.
+        because nothing here writes to the file (D7), and a chip that looked
+        removable would be promising an edit this pane does not make.
         They are, however, a button now: clicking one browses the library by that
         genre (W15-5), which reads it without writing it.
       -->
@@ -436,7 +466,7 @@ async function removeTag(tag: TrackTagAssignment): Promise<void> {
               :disabled="busy"
               :aria-label="`Add ${tag.label} to ${scopeNoun}`"
               :title="`Suggested by MusicBrainz (${tag.count} votes). Adds to ${scopeNoun}.`"
-              @click="addToScope(tag.label)"
+              @click="applyLabelToScope(tag.label, scope)"
             >
               <UIcon name="i-tabler-plus" class="size-3 shrink-0 text-dimmed" aria-hidden="true" />
               {{ tag.label }}
@@ -444,40 +474,45 @@ async function removeTag(tag: TrackTagAssignment): Promise<void> {
           </li>
         </ul>
       </section>
-
       <!--
         Add is the one action with a reach. `Add to` names the set; removing a
         chip above never touches anything but this track, which is why the scope
         sits with the add and not over the whole pane.
       -->
-      <div class="mt-auto flex items-center gap-1.5 pt-1">
-        <USelect
-          :model-value="scope"
-          value-key="value"
-          :items="scopeItems"
-          size="xs"
-          class="shrink-0"
-          aria-label="Add to"
-          @update:model-value="scope = $event"
-        />
-        <UInputMenu
-          :model-value="undefined"
-          :items="vocabularyItems"
-          :create-item="true"
-          :disabled="busy"
-          size="xs"
-          icon="i-tabler-tag"
-          placeholder="Add a tag…"
-          class="min-w-0 flex-1"
-          aria-label="Add a tag"
-          @update:model-value="onSelectExisting"
-          @create="commit"
-        />
+      <div class="mt-auto flex flex-col gap-1 pt-1">
+        <p v-if="problem" role="alert" class="text-xs text-error">{{ problem }}</p>
+        <div class="flex items-center gap-1.5">
+          <USelect
+            :model-value="scope"
+            value-key="value"
+            :items="scopeItems"
+            size="xs"
+            class="shrink-0"
+            aria-label="Add to"
+            @update:model-value="scope = $event"
+          />
+          <UInputMenu
+            :model-value="undefined"
+            :items="vocabularyItems"
+            :create-item="true"
+            size="xs"
+            icon="i-tabler-tag"
+            placeholder="Add a tag…"
+            class="min-w-0 flex-1"
+            aria-label="Add a tag"
+            @update:model-value="onSelectExisting"
+            @create="commit"
+          />
+        </div>
       </div>
     </template>
 
     <p v-else-if="state === 'standby'" class="px-1 py-4 text-center text-xs text-muted">
       Nothing playing. This follows the current track.
+    </p>
+
+    <p v-else-if="state === 'episode'" class="px-1 py-4 text-center text-xs text-muted">
+      Podcast episodes are not part of the library, so they have no tags.
     </p>
 
     <p v-else class="px-1 py-4 text-center text-xs text-dimmed">Looking…</p>

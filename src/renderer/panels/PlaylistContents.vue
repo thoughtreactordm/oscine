@@ -221,18 +221,24 @@ const icon = computed(() => (favoritesViewed.value ? 'i-tabler-heart' : 'i-table
  * resolution has to stay in entry ids, or removing one copy of a duplicate would
  * take both.
  */
-async function favoriteRemovalIds(index: number): Promise<readonly number[]> {
+function favoriteRemovalIds(index: number): () => Promise<readonly number[]> {
   if (!favorites.isSelectedAt(index)) {
     const track = favorites.rowAt(index)
-    return track ? [track.id] : []
+    return () => Promise.resolve(track ? [track.id] : [])
   }
-  return favorites.resolveSelection()
+  return () => favorites.resolveSelection()
 }
 
-/** Removes rows from whichever collection is on screen. */
-async function removeAt(index: number): Promise<void> {
-  if (!favoritesViewed.value) return model.remove(index)
-  await favorites.remove(await favoriteRemovalIds(index))
+/**
+ * Removes rows from whichever collection is on screen.
+ *
+ * Answers with the removal rather than performing it: which rows it is about is
+ * settled as the menu is built, and the list may have moved by the time it runs.
+ */
+function removalAt(index: number): () => Promise<void> {
+  if (!favoritesViewed.value) return model.prepareRemoval(index)
+  const trackIds = favoriteRemovalIds(index)
+  return async () => favorites.remove(await trackIds())
 }
 
 /**
@@ -248,6 +254,9 @@ const menu: TrackListMenu = (index): ContextMenuItem[] => {
   const list = source.value
   const many = list.isSelectedAt(index) && list.selectionCount > 1
   const count = many ? list.selectionCount : 1
+  const target = targetFor(index)
+  const trackIds = async (): Promise<readonly number[]> => idsOf(await target())
+  const performRemoval = removalAt(index)
 
   // Two verbs, two wordings, because they are two different things. Removing an
   // entry takes a row out of a playlist; removing a favorite un-hearts the
@@ -260,7 +269,7 @@ const menu: TrackListMenu = (index): ContextMenuItem[] => {
           : 'Remove from favorites',
         icon: 'i-tabler-heart-off',
         color: 'error',
-        onSelect: () => void removeAt(index)
+        onSelect: () => void performRemoval()
       }
     : {
         label: many
@@ -268,7 +277,7 @@ const menu: TrackListMenu = (index): ContextMenuItem[] => {
           : 'Remove from playlist',
         icon: 'i-tabler-trash',
         color: 'error',
-        onSelect: () => void removeAt(index)
+        onSelect: () => void performRemoval()
       }
 
   // The shared single-track set (**G8**), then this pane's own removal. A
@@ -279,12 +288,12 @@ const menu: TrackListMenu = (index): ContextMenuItem[] => {
   if (track) {
     return [
       ...trackMenuItems({
-        play: () => playAt(index),
-        playNext: () => void targetFor(index).then(queue.playNext),
-        addToQueue: () => void targetFor(index).then(queue.addToQueue),
+        play: () => play(track, index),
+        playNext: () => void target().then(queue.playNext),
+        addToQueue: () => void target().then(queue.addToQueue),
         // Copying the row out into another playlist by track id, never by entry
         // id: an entry belongs to the playlist it is in, and a copy of it does not.
-        addToPlaylist: addToPlaylist.menuItem({ count, trackIds: () => trackIdsFor(index) }),
+        addToPlaylist: addToPlaylist.menuItem({ count, trackIds }),
         viewArtist: trackActions.viewArtist(trackActions.artistOf(track)),
         viewAlbum: trackActions.viewAlbum(track.album),
         trackInfo: trackActions.showInfo(track),
@@ -304,17 +313,17 @@ const menu: TrackListMenu = (index): ContextMenuItem[] => {
     {
       label: queueCommandLabel('playNext', count),
       icon: 'i-tabler-corner-right-down',
-      onSelect: () => void targetFor(index).then(queue.playNext)
+      onSelect: () => void target().then(queue.playNext)
     },
     {
       label: queueCommandLabel('addToQueue', count),
       icon: 'i-tabler-list-numbers',
-      onSelect: () => void targetFor(index).then(queue.addToQueue)
+      onSelect: () => void target().then(queue.addToQueue)
     },
     { type: 'separator' },
-    addToPlaylist.menuItem({ count, trackIds: () => trackIdsFor(index) }),
+    addToPlaylist.menuItem({ count, trackIds }),
     { type: 'separator' },
-    editMetadataMenuItem(trackActions.editTracks(count, () => trackIdsFor(index))),
+    editMetadataMenuItem(trackActions.editTracks(count, trackIds)),
     { type: 'separator' },
     remove
   ]
@@ -346,6 +355,11 @@ const groupMenu: TrackListGroupMenu = (run): ContextMenuItem[] => {
   const album = run.group.title ?? 'Unknown album'
   const tracks = lazily(() => entries.tracksInRange(run.firstOffset, last))
   const trackIds = async (): Promise<readonly number[]> => (await tracks()).map((track) => track.id)
+  const entryIds = lazily(() => entries.idsInRange(run.firstOffset, last))
+  // Both now, while the run's offsets still describe the rows on screen. A failure
+  // is the verb's to report, if one is chosen.
+  void tracks().catch(() => {})
+  void entryIds().catch(() => {})
 
   return [
     {
@@ -372,8 +386,7 @@ const groupMenu: TrackListGroupMenu = (run): ContextMenuItem[] => {
       color: 'error',
       // Through the model, not through the store: this is a removal like any
       // other and `interface.confirmEntryRemoval` has to reach it.
-      onSelect: () =>
-        void entries.idsInRange(run.firstOffset, last).then((ids) => model.removeEntries(ids))
+      onSelect: () => void entryIds().then((ids) => model.removeEntries(ids))
     }
   ]
 }
@@ -408,20 +421,21 @@ const exportItems = computed<ContextMenuItem[]>(() =>
  * `'track'`, so the selection resolves straight to the ids the queue wants. The
  * two branches are the identity difference showing up where it actually costs
  * something, rather than being smoothed over upstream.
+ *
+ * The offset is read here and now, and only the selection is resolved later.
  */
-async function targetFor(index: number): Promise<QueueTarget> {
+function targetFor(index: number): () => Promise<QueueTarget> {
   const list = source.value
   if (!list.isSelectedAt(index)) {
     const track = list.rowAt(index)
-    return queueRows(track ? [track] : [])
+    return () => Promise.resolve(queueRows(track ? [track] : []))
   }
-  if (favoritesViewed.value) return queueIds(await favorites.resolveSelection())
-  return queueRows(await entries.resolveSelectedTracks())
+  if (favoritesViewed.value) return async () => queueIds(await favorites.resolveSelection())
+  return async () => queueRows(await entries.resolveSelectedTracks())
 }
 
 /** The same rows, as ids — what a playlist stores. */
-async function trackIdsFor(index: number): Promise<readonly number[]> {
-  const target = await targetFor(index)
+function idsOf(target: QueueTarget): readonly number[] {
   return target.kind === 'rows' ? target.tracks.map((track) => track.id) : target.trackIds
 }
 

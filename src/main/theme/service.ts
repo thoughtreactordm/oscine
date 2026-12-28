@@ -13,7 +13,7 @@
  */
 
 import { shell } from 'electron'
-import { access, copyFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
+import { access, mkdir, readdir, readFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { OscineError } from '@shared/errors'
 import { THEME_MODE_KEY, THEME_NAME_KEY, THEME_OVERRIDES_KEY } from '@shared/settings'
@@ -22,9 +22,11 @@ import {
   parseThemeFile,
   THEME_FILE_EXTENSION,
   type InstalledTheme,
+  type ThemeFile,
   type ThemeFileMode,
   type ThemeOverrides
 } from '@shared/theme'
+import { writeFileAtomic } from '../fileWrites'
 import type { SettingsService } from '../settings/service'
 
 export interface ThemeFileService {
@@ -102,8 +104,9 @@ export class FsThemeFileService implements ThemeFileService {
     this.now = now
   }
 
-  async exportTheme({ name }: { name: string }): Promise<{ fileName: string } | null> {
-    const themeFile = buildThemeFile({
+  /** The three theme keys in force, as a file under this name. */
+  private currentTheme(name: string): ThemeFile {
+    return buildThemeFile({
       name,
       base: this.settings.get<string>(THEME_NAME_KEY),
       mode: this.settings.get<ThemeFileMode>(THEME_MODE_KEY),
@@ -111,6 +114,10 @@ export class FsThemeFileService implements ThemeFileService {
       ...(this.appVersion === undefined ? {} : { app: this.appVersion }),
       exportedAt: new Date(this.now()).toISOString()
     })
+  }
+
+  async exportTheme({ name }: { name: string }): Promise<{ fileName: string } | null> {
+    const themeFile = this.currentTheme(name)
 
     const suggested = `${toFileStem(themeFile.name)}${THEME_FILE_EXTENSION}`
     const picked = await this.pickExportFile(suggested)
@@ -124,7 +131,7 @@ export class FsThemeFileService implements ThemeFileService {
       : `${picked}${THEME_FILE_EXTENSION}`
 
     try {
-      await writeFile(destination, `${JSON.stringify(themeFile, null, 2)}\n`, 'utf8')
+      await writeFileAtomic(destination, `${JSON.stringify(themeFile, null, 2)}\n`)
     } catch (error) {
       console.error(`[theme] export to ${destination} failed:`, error)
       throw new OscineError('io-error', 'That theme could not be written to disk.')
@@ -171,13 +178,28 @@ export class FsThemeFileService implements ThemeFileService {
     return themes
   }
 
+  /** A path in the themes folder, named for a theme, with nothing at it. */
+  private async freePath(name: string): Promise<string> {
+    await mkdir(this.themesDir, { recursive: true })
+    const stem = toFileStem(name)
+    let destination = join(this.themesDir, `${stem}${THEME_FILE_EXTENSION}`)
+    let n = 2
+    while (await pathExists(destination)) {
+      destination = join(this.themesDir, `${stem}-${n}${THEME_FILE_EXTENSION}`)
+      n += 1
+    }
+    return destination
+  }
+
   async importTheme(): Promise<{ id: string; name: string } | null> {
     const picked = await this.pickImportFile()
     if (picked === null) return null
 
     let raw: unknown
+    let bytes: Buffer
     try {
-      raw = JSON.parse(await readFile(picked, 'utf8')) as unknown
+      bytes = await readFile(picked)
+      raw = JSON.parse(bytes.toString('utf8')) as unknown
     } catch (error) {
       throw new OscineError(
         'invalid-request',
@@ -201,16 +223,11 @@ export class FsThemeFileService implements ThemeFileService {
       return { id: basename(picked, extname(picked)), name: parsed.themeFile.name }
     }
 
-    const stem = toFileStem(parsed.themeFile.name)
-    let destination = join(this.themesDir, `${stem}${THEME_FILE_EXTENSION}`)
-    let n = 2
-    while (await pathExists(destination)) {
-      destination = join(this.themesDir, `${stem}-${n}${THEME_FILE_EXTENSION}`)
-      n += 1
-    }
-
+    const destination = await this.freePath(parsed.themeFile.name)
     try {
-      await copyFile(picked, destination)
+      // The bytes that were just checked, landing whole: a copy cut short by a
+      // full disk would stay in the folder as a theme that never lists.
+      await writeFileAtomic(destination, bytes)
     } catch (error) {
       console.error(`[theme] import to ${destination} failed:`, error)
       throw new OscineError('io-error', 'That theme could not be copied into the themes folder.')

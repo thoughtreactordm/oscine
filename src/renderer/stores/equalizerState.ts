@@ -64,8 +64,12 @@ export interface EqualizerState {
    * a boost without redrawing the curve — see `suggestedPreampDb`.
    */
   setPreamp: (db: number) => void
-  /** Save the current curve as a new named preset; returns its generated id. */
-  savePreset: (name: string) => string
+  /**
+   * Save a curve as a new named preset; returns its generated id. The live curve
+   * unless `spec` says otherwise, which is how a prompt saves the one it was opened
+   * on however long the operator took to name it.
+   */
+  savePreset: (name: string, spec?: EqualizerSpec) => string
   /**
    * Overwrite an existing preset's spec with the live curve, keeping its id and
    * name. This is the preset bar's "Save" (against "Save as…"): it clears the
@@ -118,6 +122,11 @@ export interface EqualizerStateOptions {
    * can edit it in place. Omitted in a test that does not exercise override editing.
    */
   override?: Ref<EqualizerSpec | null>
+  /**
+   * The preset the override was assigned from. An override brought back with an
+   * unsaved edit matches no preset's curve, and this is what still names it.
+   */
+  overridePresetId?: () => string | null
 }
 
 function defaultNewId(): string {
@@ -151,7 +160,9 @@ export function createEqualizerState(
   const editingOverrideActive = computed(() => editingOverride.value && hasOverride.value)
 
   // Set by `active`'s setter so the recorder watch can tell this state's own edits
-  // from a context switch or an external override push. Consumed on every watch fire.
+  // from a context switch or an external override push. The watch is synchronous, so
+  // it holds for exactly the write it was set around — a write that changes nothing
+  // fires no watch, and must not leave the next one looking like an edit.
   let editorWrote = false
 
   // The editor's target. Everything downstream — the curve, band table, preamp,
@@ -162,8 +173,12 @@ export function createEqualizerState(
       editingOverrideActive.value ? (overrideSpec as Ref<EqualizerSpec>).value : global.value,
     set: (next) => {
       editorWrote = true
-      if (editingOverrideActive.value) (overrideSpec as Ref<EqualizerSpec>).value = next
-      else global.value = next
+      try {
+        if (editingOverrideActive.value) (overrideSpec as Ref<EqualizerSpec>).value = next
+        else global.value = next
+      } finally {
+        editorWrote = false
+      }
     }
   })
 
@@ -189,11 +204,12 @@ export function createEqualizerState(
     void settings.set(AUDIO_EQ_PRESETS.key, next)
   }
 
-  function savePreset(name: string): string {
-    const preset: EqualizerPreset = { id: newId(), name, spec: structuredClone(active.value) }
+  function savePreset(name: string, spec: EqualizerSpec = active.value): string {
+    const preset: EqualizerPreset = { id: newId(), name, spec: structuredClone(spec) }
     writePresets([...presets.value, preset])
-    // Saving selects the new preset, so the pane shows its name and not "(modified)".
-    selectedId.value = preset.id
+    // Saving selects the new preset, so the pane shows its name and not "(modified)" —
+    // as long as it is still the curve on screen.
+    if (sameSettingValue(preset.spec, active.value)) selectedId.value = preset.id
     return preset.id
   }
 
@@ -259,22 +275,25 @@ export function createEqualizerState(
   watch(
     () => active.value,
     (next) => {
-      const wasEditor = editorWrote
-      editorWrote = false
-      // A drag frame: `endInteractive` records the whole gesture as one step.
-      if (interactive) return
-      if (wasEditor) {
-        if (history.record(next)) syncFlags()
+      if (editorWrote) {
+        // A drag frame: `endInteractive` records the whole gesture as one step.
+        if (!interactive && history.record(next)) syncFlags()
         return
       }
       // Not this state's edit — the target moved out from under the editor: the mode
       // was toggled, or the assignment binding pushed a different override on a track
       // change (W19-11). Re-baseline history to the new curve so undo cannot step
       // across the switch, and re-derive the selection so the selector names the
-      // target's preset instead of reading "(modified)" against a stale one.
+      // target's preset instead of reading "(modified)" against a stale one. During
+      // a drag as much as at any other time, or releasing would record the switch.
       history.reset(next)
       syncFlags()
-      selectedId.value = presets.value.find((p) => sameSettingValue(p.spec, next))?.id ?? null
+      const assigned = editingOverrideActive.value ? options.overridePresetId?.() : null
+      selectedId.value =
+        (
+          presets.value.find((p) => p.id === assigned) ??
+          presets.value.find((p) => sameSettingValue(p.spec, next))
+        )?.id ?? null
     },
     { flush: 'sync' }
   )

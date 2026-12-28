@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import type { EqualizerPreset } from '@shared/audio/equalizer'
 import {
+  AUDIO_EQ_PRESETS,
   booleanValue,
   buildSettingsProfile,
   defineSetting,
@@ -14,6 +16,7 @@ import {
   SETTINGS_REGISTRY,
   stringValue,
   summarizeSettingsImport,
+  VISUALIZER_PARAMS_KEY,
   type SettingDescriptor,
   type SettingsImportMode,
   type SettingsImportPlan,
@@ -406,6 +409,86 @@ describe('planSettingsImport', () => {
 
       expect(plan.clear).not.toContain('test.device')
       expect(state.values['test.device']).toBe('Speakers')
+    })
+  })
+
+  describe('merging a collection', () => {
+    const preset = (id: string, name: string, preampDb: number): EqualizerPreset => ({
+      id,
+      name,
+      spec: { enabled: true, preampDb, bands: [] }
+    })
+    const KEY = AUDIO_EQ_PRESETS.key
+    const here = [preset('a', 'Mine', -1), preset('b', 'Car', -2)]
+    const file = (presets: EqualizerPreset[]): SettingsProfile =>
+      ({
+        format: SETTINGS_PROFILE_FORMAT,
+        formatVersion: 1,
+        settings: { [KEY]: { value: presets, version: 1 } }
+      }) as SettingsProfile
+    const REAL = SETTINGS_REGISTRY
+
+    it('adds the file’s presets to the ones here, and previews the joined list', () => {
+      const theirs = [preset('c', 'Theirs', -3)]
+      const { plan, state } = importInto(
+        REAL,
+        snapshot(REAL, { [KEY]: here }),
+        file(theirs),
+        'merge'
+      )
+
+      expect(state.values[KEY]).toEqual([...here, ...theirs])
+      expect(plan.entries.find((entry) => entry.key === KEY)).toMatchObject({
+        status: 'changed',
+        from: here,
+        to: [...here, ...theirs]
+      })
+    })
+
+    it('keeps both curves of a preset changed on two machines, once', () => {
+      const theirs = file([preset('b', 'Car', -9), preset('a', 'Mine', -1)])
+      const first = importInto(REAL, snapshot(REAL, { [KEY]: here }), theirs, 'merge')
+      const joined = first.state.values[KEY] as EqualizerPreset[]
+      expect(joined.slice(0, 2)).toEqual(here)
+      expect(joined.slice(2)).toEqual([
+        { ...preset('b', 'Car (imported)', -9), id: 'b-imported-1' }
+      ])
+
+      const second = importInto(REAL, first.state, theirs, 'merge')
+      expect(statusOf(second.plan, KEY)).toBe('unchanged')
+      expect(second.state.values[KEY]).toEqual(joined)
+    })
+
+    it('replace still takes the file’s list as it is', () => {
+      const theirs = [preset('c', 'Theirs', -3)]
+      const { state } = importInto(REAL, snapshot(REAL, { [KEY]: here }), file(theirs), 'replace')
+      expect(state.values[KEY]).toEqual(theirs)
+    })
+
+    it('joins visualizer tuning knob by knob', () => {
+      const profile = {
+        format: SETTINGS_PROFILE_FORMAT,
+        formatVersion: 1,
+        settings: {
+          [VISUALIZER_PARAMS_KEY]: {
+            value: { bars: { decay: 0.9 }, wash: { drift: 2 } },
+            version: 1
+          }
+        }
+      } as SettingsProfile
+      const { state } = importInto(
+        REAL,
+        snapshot(REAL, {
+          [VISUALIZER_PARAMS_KEY]: { bars: { decay: 0.1, gap: 3 }, trace: { glow: 1 } }
+        }),
+        profile,
+        'merge'
+      )
+      expect(state.values[VISUALIZER_PARAMS_KEY]).toEqual({
+        bars: { decay: 0.9, gap: 3 },
+        trace: { glow: 1 },
+        wash: { drift: 2 }
+      })
     })
   })
 

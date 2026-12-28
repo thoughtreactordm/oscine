@@ -59,6 +59,104 @@ describe('parsePodcastRss', () => {
   })
 })
 
+/** A one-item feed; `show` and `item` are spliced in as raw XML. */
+function feedOf(show: string, item: string): string {
+  return `<rss><channel>${show}<item>${item}</item></channel></rss>`
+}
+
+const ITEM = `<title>Ep</title><guid>g</guid><enclosure url="https://cdn.example/e.mp3"/>`
+
+describe('show fields', () => {
+  it('reads the show from the channel even when an item uses CDATA', () => {
+    const feed = parsePodcastRss(
+      feedOf(
+        '<title>My Show</title><description>About us</description>',
+        `<title><![CDATA[Episode One]]></title><description><![CDATA[Ep notes]]></description>
+         <enclosure url="https://cdn.example/e.mp3"/>`
+      )
+    )
+    expect(feed.title).toBe('My Show')
+    expect(feed.description).toBe('About us')
+    expect(feed.episodes[0]?.title).toBe('Episode One')
+  })
+
+  it('leaves a field the channel omits empty rather than borrowing an episode one', () => {
+    const feed = parsePodcastRss(
+      feedOf(
+        '<title>My Show</title>',
+        `${ITEM}<description>Ep notes</description><link>https://example.com/ep</link>
+         <itunes:author>Guest</itunes:author><itunes:image href="https://example.com/ep.jpg"/>`
+      )
+    )
+    expect(feed.author).toBeNull()
+    expect(feed.description).toBeNull()
+    expect(feed.artworkUrl).toBeNull()
+    expect(feed.siteUrl).toBeNull()
+  })
+
+  it('finds channel fields written after the items, and not the image block title', () => {
+    const feed = parsePodcastRss(
+      `<rss><channel><image><title>Logo</title><url>https://example.com/a.jpg</url></image>
+       <item>${ITEM}</item><title>My Show</title></channel></rss>`
+    )
+    expect(feed.title).toBe('My Show')
+    expect(feed.artworkUrl).toBe('https://example.com/a.jpg')
+  })
+})
+
+describe('markup in values', () => {
+  const show = '<title>S</title>'
+
+  it('keeps an apostrophe inside a double-quoted attribute', () => {
+    const [episode] = parsePodcastRss(
+      feedOf(show, `<title>Ep</title><enclosure url="https://cdn.example/it's-here.mp3?a>b" />`)
+    ).episodes
+    expect(episode?.enclosureUrl).toBe("https://cdn.example/it's-here.mp3?a>b")
+    expect(episode?.guid).toBe("https://cdn.example/it's-here.mp3?a>b")
+  })
+
+  it('decodes decimal, hex and named references once', () => {
+    const [episode] = parsePodcastRss(
+      feedOf(
+        show,
+        `<title>Rock &#8217;n&#x2019; Roll &amp;#8211; &hellip;</title>
+         <enclosure url="https://cdn.example/e.mp3?a=1&#038;b=2&amp;c=3" />`
+      )
+    ).episodes
+    expect(episode?.enclosureUrl).toBe('https://cdn.example/e.mp3?a=1&b=2&c=3')
+    expect(episode?.title).toBe('Rock \u2019n\u2019 Roll &#8211; \u2026')
+  })
+
+  it('leaves references that are not characters alone', () => {
+    const [episode] = parsePodcastRss(
+      feedOf(show, `<title>&#0; &#x110000; &#xD800; &nope;</title>${ITEM.slice(17)}`)
+    ).episodes
+    expect(episode?.title).toBe('&#0; &#x110000; &#xD800; &nope;')
+  })
+
+  it('reduces an entity-escaped HTML description to text, as it does a CDATA one', () => {
+    const escaped = parsePodcastRss(
+      feedOf(
+        `${show}<description>&lt;p&gt;Tom &amp;amp; Jerry&lt;/p&gt;</description>`,
+        `${ITEM}<description><![CDATA[<p>1 &lt; 2 &amp; I <3 it</p>]]></description>`
+      )
+    )
+    expect(escaped.description).toBe('Tom & Jerry')
+    expect(escaped.episodes[0]?.description).toBe('1 < 2 & I <3 it')
+  })
+
+  it('does not mistake markup quoted in CDATA for the feed\u2019s own', () => {
+    const feed = parsePodcastRss(
+      feedOf(
+        show,
+        `<description><![CDATA[<title>Not this</title></item>]]></description>
+         <title>Real</title><enclosure url="https://cdn.example/e.mp3"/>`
+      )
+    )
+    expect(feed.episodes.map((episode) => episode.title)).toEqual(['Real'])
+  })
+})
+
 describe('parseItunesDuration', () => {
   it('accepts seconds and clock forms', () => {
     expect(parseItunesDuration('125')).toBe(125_000)

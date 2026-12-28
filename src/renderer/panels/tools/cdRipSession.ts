@@ -78,6 +78,8 @@ export interface CdRipSessionDeps {
   }
 }
 
+type TypedFields = Map<string, string | number>
+
 export function createCdRipSession(deps: CdRipSessionDeps) {
   // Browser timers require the global receiver, not the clock adapter object.
   const clock = deps.interval ?? {
@@ -102,11 +104,22 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
   const proposingArtwork = ref(false)
   const artworkError = ref('')
   let artworkSeq = 0
+  /** The cover in the slot is the operator's own, not a release's proposal. */
+  let artworkPicked = false
 
   const album = ref('')
   const albumArtist = ref('')
   const year = ref<number | null>(null)
   const tracks = ref<RipDraftTrack[]>([])
+
+  /**
+   * What the operator typed, by disc and field. A lookup finishes whenever it
+   * finishes, a release can be confirmed after typing has begun, and a drive
+   * can lose its disc for one poll, so typed values are kept apart from the
+   * draft and win over anything that would fill it. Clearing a field gives it up
+   * for filling again.
+   */
+  const typedByDisc = new Map<string, TypedFields>()
 
   const destination = ref(deps.settings.getDestination())
   const template = ref(deps.settings.getTemplate())
@@ -122,6 +135,8 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
   let pollId: ReturnType<typeof setInterval> | null = null
   let pollInFlight = false
   let lookupSeq = 0
+  /** The disc in the drive has not had its lookup answered. */
+  let lookupOwed = false
   let destSeq = 0
   let started = false
 
@@ -183,7 +198,10 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
     artworkError.value = ''
     try {
       const picked = await deps.cdrip.pickArtwork()
-      if (seq === artworkSeq && !ripping.value && picked) artwork.value = picked
+      if (seq === artworkSeq && !ripping.value && picked) {
+        artwork.value = picked
+        artworkPicked = true
+      }
     } catch (error) {
       if (seq === artworkSeq)
         artworkError.value =
@@ -196,7 +214,8 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
   /**
    * Prime the draft slot with the matched release's front cover — **W7-16**. A
    * proposal, not an application: it fills an empty slot the operator can then
-   * replace or clear. Best-effort, so a failed or empty fetch leaves the slot as
+   * replace or clear. A cover they have already picked is not up for
+   * replacement, so nothing is fetched. Best-effort, so a failed or empty fetch leaves the slot as
    * it was and never surfaces an error the operator must act on — the file
    * picker stays the way in.
    *
@@ -206,7 +225,7 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
    * result through `artworkSeq`.
    */
   async function proposeArtwork(releaseMbid: string | null): Promise<void> {
-    if (releaseMbid === null || !deps.settings.lookupsAllowed()) return
+    if (releaseMbid === null || artworkPicked || !deps.settings.lookupsAllowed()) return
     if (ripping.value || pickingArtwork.value || proposingArtwork.value) return
     const seq = ++artworkSeq
     proposingArtwork.value = true
@@ -224,12 +243,14 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
   function removeArtwork(): void {
     if (ripping.value || pickingArtwork.value || proposingArtwork.value) return
     artwork.value = null
+    artworkPicked = false
     artworkError.value = ''
   }
 
   function resetDraft(): void {
     artworkSeq++
     artwork.value = null
+    artworkPicked = false
     // A disc change abandons an in-flight auto-fetch: the bumped seq drops its
     // result, and the flag is cleared here so the pane is never stuck loading.
     proposingArtwork.value = false
@@ -265,12 +286,37 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
     }))
   }
 
+  function noteTyped(field: string, value: string | number | null): void {
+    const id = discId.value
+    if (id === null) return
+    const typed = typedByDisc.get(id) ?? new Map<string, string | number>()
+    typedByDisc.set(id, typed)
+    if (value === null || value === '') typed.delete(field)
+    else typed.set(field, value)
+  }
+
+  /** Puts the operator's own values back over whatever has just been filled in. */
+  function restoreTyped(): void {
+    const typed = discId.value === null ? undefined : typedByDisc.get(discId.value)
+    if (!typed) return
+    const text = (field: string, filled: string): string => String(typed.get(field) ?? filled)
+    album.value = text('album', album.value)
+    albumArtist.value = text('albumArtist', albumArtist.value)
+    if (typed.has('year')) year.value = Number(typed.get('year'))
+    tracks.value = tracks.value.map((track) => ({
+      ...track,
+      title: text(`title:${track.number}`, track.title),
+      artist: text(`artist:${track.number}`, track.artist)
+    }))
+  }
+
   function applyCandidate(proposal: DiscMetadataProposal): void {
     album.value = proposal.album
     albumArtist.value = proposal.albumArtist
     year.value = proposal.year
     releaseMbid.value = proposal.releaseMbid ?? null
     tracks.value = applyProposal(tracks.value, proposal)
+    restoreTyped()
   }
 
   async function lookupDisc(id: string): Promise<void> {
@@ -279,6 +325,7 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
     try {
       const result = await deps.cdrip.lookup(id)
       if (seq !== lookupSeq) return
+      lookupOwed = false
       candidates.value = result.candidates
       if (needsReleasePick(result.candidates)) {
         selectedCandidate.value = null
@@ -293,6 +340,7 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
       }
     } catch (error) {
       if (seq !== lookupSeq) return
+      lookupOwed = false
       notice.value = error instanceof Error ? error.message : 'The disc lookup failed.'
       pickerSettled.value = true
     } finally {
@@ -312,10 +360,16 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
       return
     }
     const nextId = computeDiscId(next)
-    if (discId.value === nextId && previousDrive === id) return
+    if (discId.value === nextId && previousDrive === id) {
+      // Leaving the pane cancels the lookup, and coming back finds the same disc.
+      if (lookupOwed && !lookingUp.value && status.value !== 'ripping') void lookupDisc(id)
+      return
+    }
     discId.value = nextId
     resetDraft()
     seedTracks(next)
+    restoreTyped()
+    lookupOwed = true
     if (status.value !== 'ripping') void lookupDisc(id)
   }
 
@@ -436,23 +490,28 @@ export function createCdRipSession(deps: CdRipSessionDeps) {
   }
 
   function setAlbum(next: string): void {
+    noteTyped('album', next)
     album.value = next
   }
 
   function setAlbumArtist(next: string): void {
+    noteTyped('albumArtist', next)
     albumArtist.value = next
   }
 
   function setYear(next: number | null): void {
+    noteTyped('year', next)
     year.value = next
   }
 
   function setTrackTitle(number: number, title: string): void {
+    noteTyped(`title:${number}`, title)
     const row = tracks.value.find((track) => track.number === number)
     if (row) row.title = title
   }
 
   function setTrackArtist(number: number, artist: string): void {
+    noteTyped(`artist:${number}`, artist)
     const row = tracks.value.find((track) => track.number === number)
     if (row) row.artist = artist
   }

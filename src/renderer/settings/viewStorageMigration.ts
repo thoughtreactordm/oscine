@@ -21,8 +21,10 @@ import { LEGACY_VIEW_STORAGE_PREFIX, VIEW_STORAGE_PREFIX, type ViewStorageArea }
  * Idempotent by construction. A value already at the new address wins — a build
  * that has run since the rename knows more than a stale pre-rename blob — and
  * the old key is removed only after the copy, so a crash in between re-runs the
- * move rather than dropping the value at neither address. Returns the keys it
- * moved, for a test to assert on.
+ * move rather than dropping the value at neither address. After it has been *read
+ * back*, that is: a storage area swallows its own failures, and a write lost to a
+ * full quota looks exactly like one that landed. Returns the keys it moved, for a
+ * test to assert on.
  */
 export function migrateViewStoragePrefix(
   storage: ViewStorageArea | undefined,
@@ -38,6 +40,7 @@ export function migrateViewStoragePrefix(
 
     const currentKey = VIEW_STORAGE_PREFIX + descriptor.key
     if (storage.read(currentKey) === null) storage.write(currentKey, raw)
+    if (storage.read(currentKey) === null) continue
     storage.remove(legacyKey)
     migrated.push(descriptor.key)
   }

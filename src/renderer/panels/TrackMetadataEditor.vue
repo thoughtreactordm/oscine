@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive } from 'vue'
+import { computed, reactive, watch } from 'vue'
 import type { OverrideField } from '@shared/overrides'
 import {
   MAX_TAG_FIELD_PREFILL_TRACKS,
@@ -61,6 +61,23 @@ const FIELDS: readonly FieldSpec[] = [
 
 const store = useTrackEditStore()
 
+const toast = useToast()
+
+// Its own editor is gone, so there is no form to say this in.
+watch(
+  () => store.lateFailure,
+  (message) => {
+    if (message === null) return
+    toast.add({
+      title: 'A metadata edit failed',
+      description: message,
+      icon: 'i-tabler-alert-triangle',
+      color: 'error'
+    })
+    store.lateFailure = null
+  }
+)
+
 const heading = computed(() => (store.label ? `Edit ${store.label}` : 'Edit metadata'))
 
 /** `large`: the sleeve is the subject here, and the bleed is scaled past it. */
@@ -108,6 +125,23 @@ function onBool(key: string, value: boolean | 'indeterminate'): void {
 }
 
 const tooManyText = `Too many tracks to read at once — select at most ${MAX_TAG_FIELD_PREFILL_TRACKS.toLocaleString()} to edit these fields.`
+
+/** List inputs that currently hold uncommitted text, so Escape asks without mutating them into chips. */
+const pendingListDrafts = new Set<string>()
+function onListDraftChange(key: string, hasDraft: boolean): void {
+  if (hasDraft) pendingListDrafts.add(key)
+  else pendingListDrafts.delete(key)
+}
+
+/** Escape, Cancel, the ✕ or a click outside. */
+function onDismiss(): void {
+  store.requestClose(pendingListDrafts.size > 0)
+}
+
+function confirmDiscard(): void {
+  pendingListDrafts.clear()
+  store.close()
+}
 </script>
 
 <template>
@@ -124,7 +158,7 @@ const tooManyText = `Too many tracks to read at once — select at most ${MAX_TA
       body: 'sm:p-0',
       footer: 'justify-end border-t border-default'
     }"
-    @update:open="(value: boolean) => !value && store.close()"
+    @update:open="(value: boolean) => !value && onDismiss()"
   >
     <template #body>
       <div class="relative isolate overflow-hidden">
@@ -377,6 +411,7 @@ const tooManyText = `Too many tracks to read at once — select at most ${MAX_TA
                           "
                           :disabled="store.tagReverting[field.key]"
                           @update:model-value="(value) => store.setTagValue(field.key, value)"
+                          @draft-change="(has) => onListDraftChange(field.key, has)"
                         />
                         <UCheckbox
                           v-else-if="field.kind === 'bool'"
@@ -427,7 +462,13 @@ const tooManyText = `Too many tracks to read at once — select at most ${MAX_TA
 
     <template #footer>
       <div class="flex w-full items-center justify-end gap-2">
-        <UButton color="neutral" variant="ghost" label="Cancel" @click="store.close()" />
+        <UButton
+          color="neutral"
+          variant="ghost"
+          label="Cancel"
+          :disabled="store.saving"
+          @click="onDismiss()"
+        />
         <UButton
           color="primary"
           label="Save"
@@ -439,6 +480,21 @@ const tooManyText = `Too many tracks to read at once — select at most ${MAX_TA
     </template>
   </UModal>
   <NetworkCoverPicker />
+
+  <!-- The playlist delete's shape: the safe answer first, and Escape means it. -->
+  <UModal
+    v-model:open="store.confirmingDiscard"
+    title="Discard your changes?"
+    description="The edits you made here have not been saved."
+    :ui="{ footer: 'justify-end' }"
+  >
+    <template #footer>
+      <UButton color="neutral" variant="ghost" @click="store.confirmingDiscard = false">
+        Keep editing
+      </UButton>
+      <UButton color="error" icon="i-tabler-trash" @click="confirmDiscard()">Discard</UButton>
+    </template>
+  </UModal>
 </template>
 
 <style scoped>

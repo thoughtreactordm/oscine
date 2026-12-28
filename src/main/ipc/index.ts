@@ -42,6 +42,7 @@ import {
   assertWritebackPreviewRequest,
   assertStageComputedReplayGainRequest,
   assertStartReplayGainRequest,
+  assertDiscardOverridesRequest,
   assertOverrideEditStateRequest,
   assertSetOverridesRequest,
   assertSetTagOverridesRequest,
@@ -82,6 +83,7 @@ import {
   assertListPlaylistEntriesQuery,
   assertListPlaylistEntryGroupsQuery,
   assertListPlaylistEntryIdsQuery,
+  assertGetEpisodesQuery,
   assertListRecentEpisodesQuery,
   assertListTrackGroupsQuery,
   assertListTrackIdsQuery,
@@ -390,8 +392,9 @@ export function registerIpcHandlers(
     return null
   })
 
-  handle('overrides.discardAll', async () => {
-    await library.discardAllOverrides()
+  handle('overrides.discard', async (request) => {
+    const { trackIds } = assertDiscardOverridesRequest(request)
+    await library.discardOverrides(trackIds)
     return null
   })
 
@@ -731,6 +734,8 @@ export function registerIpcHandlers(
   handle('podcasts.listRecent', (request) =>
     podcasts.listRecent(assertListRecentEpisodesQuery(request))
   )
+
+  handle('podcasts.getEpisodes', (request) => podcasts.getEpisodes(assertGetEpisodesQuery(request)))
 
   handle('podcasts.downloadEpisode', (request) => {
     const { episodeId } = assertRecord(request, 'request')

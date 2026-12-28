@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { visibleRange } from '@renderer/panels/listViewport'
+import {
+  podcastRemovalPrompt,
+  type PodcastRemoval,
+  type PodcastRemovalPrompt
+} from '@renderer/panels/podcastRemoval'
 import { useDisplayFormatStore } from '@renderer/stores/displayFormat'
 import { usePodcastsStore } from '@renderer/stores/podcasts'
 import { hasArtwork } from '@shared/ipc'
-import { MAX_KEEP_LAST, MIN_KEEP_LAST, type Episode } from '@shared/podcasts'
+import { MAX_KEEP_LAST, MIN_KEEP_LAST, type Episode, type Podcast } from '@shared/podcasts'
 
 /**
  * Per-show body: artwork, metadata, virtualized episode list.
@@ -108,6 +113,39 @@ function statusLabel(episode: Episode): string {
   if (episode.downloadStatus === 'failed') return 'Failed'
   return 'Remote'
 }
+
+/**
+ * The prompt names one show, not whichever is on screen when it is answered,
+ * and keeps its words while the dialog animates out.
+ */
+const removal = ref<{ podcastId: number; kind: PodcastRemoval } | null>(null)
+const removalPrompt = ref<PodcastRemovalPrompt | null>(null)
+const removalOpen = computed({
+  get: () => removal.value !== null,
+  set: (open: boolean) => {
+    if (!open) removal.value = null
+  }
+})
+
+function requestRemoval(target: Podcast, kind: PodcastRemoval): void {
+  const prompt = podcastRemovalPrompt(target, kind)
+  if (prompt === null) {
+    void remove(target.id, kind)
+    return
+  }
+  removalPrompt.value = prompt
+  removal.value = { podcastId: target.id, kind }
+}
+
+function confirmRemoval(): void {
+  const pending = removal.value
+  removal.value = null
+  if (pending !== null) void remove(pending.podcastId, pending.kind)
+}
+
+function remove(podcastId: number, kind: PodcastRemoval): Promise<void> {
+  return kind === 'downloads' ? podcasts.clearDownloads(podcastId) : podcasts.unsubscribe(podcastId)
+}
 </script>
 
 <template>
@@ -149,7 +187,7 @@ function statusLabel(episode: Episode): string {
               variant="ghost"
               icon="i-tabler-trash"
               :disabled="podcast.episodeCount - podcast.undownloadedCount === 0"
-              @click="podcasts.clearDownloads(podcast.id)"
+              @click="requestRemoval(podcast, 'downloads')"
             >
               Remove downloads
             </UButton>
@@ -158,7 +196,7 @@ function statusLabel(episode: Episode): string {
               color="neutral"
               variant="ghost"
               icon="i-tabler-unlink"
-              @click="podcasts.unsubscribe(podcast.id)"
+              @click="requestRemoval(podcast, 'subscription')"
             >
               Unsubscribe
             </UButton>
@@ -197,7 +235,9 @@ function statusLabel(episode: Episode): string {
               size="xs"
               class="w-24"
               :aria-label="`Number of episodes to keep downloaded for ${podcast.title}`"
-              @update:model-value="podcasts.setKeepLast(podcast.id, Number($event))"
+              @update:model-value="
+                typeof $event === 'number' && podcasts.setKeepLast(podcast.id, $event)
+              "
             />
           </div>
         </div>
@@ -241,7 +281,9 @@ function statusLabel(episode: Episode): string {
               <span> · {{ statusLabel(episode) }}</span>
             </p>
           </div>
-          <div class="flex shrink-0 items-center gap-1">
+          <!-- The buttons' own double-clicks, or a quick second press on the
+               trash would play the episode and download it again. -->
+          <div class="flex shrink-0 items-center gap-1" @dblclick.stop>
             <UButton
               size="xs"
               color="neutral"
@@ -299,5 +341,19 @@ function statusLabel(episode: Episode): string {
         </div>
       </div>
     </div>
+
+    <UModal
+      v-model:open="removalOpen"
+      :title="removalPrompt?.title ?? ''"
+      :description="removalPrompt?.message ?? ''"
+      :ui="{ footer: 'justify-end' }"
+    >
+      <template #footer>
+        <UButton color="neutral" variant="ghost" @click="removal = null">Keep</UButton>
+        <UButton color="error" icon="i-tabler-trash" @click="confirmRemoval">
+          {{ removalPrompt?.confirmLabel }}
+        </UButton>
+      </template>
+    </UModal>
   </div>
 </template>

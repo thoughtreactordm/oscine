@@ -16,6 +16,7 @@ import {
   assertTagFieldValue,
   assertWritebackApplyRequest
 } from '../../../src/main/ipc/validate'
+import { REVIEWED_DIFF_LENGTH } from '@shared/tagWriteback'
 import { pinAdmission } from '../../support/pinAdmission'
 
 /**
@@ -188,23 +189,33 @@ describe('assertTagFieldEditStateRequest (W16-17)', () => {
 describe('write-back selections name generic keys (W16-17)', () => {
   pinAdmission({ musicBrainzArtistId: false })
 
+  const mark = 'f'.repeat(REVIEWED_DIFF_LENGTH)
+  const select = (fields: string[]) => ({
+    selections: [
+      { trackId: 1, fields, reviewed: Object.fromEntries(fields.map((field) => [field, mark])) }
+    ]
+  })
+
   it('accepts grouped and registry keys together', () => {
-    expect(
-      assertWritebackApplyRequest({
-        selections: [{ trackId: 1, fields: ['title', 'conductor', 'composers'] }]
-      })
-    ).toEqual({ selections: [{ trackId: 1, fields: ['title', 'conductor', 'composers'] }] })
+    const request = select(['title', 'conductor', 'composers'])
+    expect(assertWritebackApplyRequest(request)).toEqual(request)
   })
 
   it('accepts a held key at the boundary — the flush refuses it per file', () => {
-    expect(
-      assertWritebackApplyRequest({ selections: [{ trackId: 1, fields: ['musicBrainzArtistId'] }] })
-    ).toEqual({ selections: [{ trackId: 1, fields: ['musicBrainzArtistId'] }] })
+    const request = select(['musicBrainzArtistId'])
+    expect(assertWritebackApplyRequest(request)).toEqual(request)
+  })
+
+  it('refuses a selection that does not say what the review showed', () => {
+    const fields = ['title', 'year']
+    for (const reviewed of [undefined, {}, { title: mark }, { title: mark, year: 'short' }]) {
+      expect(() =>
+        assertWritebackApplyRequest({ selections: [{ trackId: 1, fields, reviewed }] })
+      ).toThrow(OscineError)
+    }
   })
 
   it('refuses a key that is neither', () => {
-    expect(() =>
-      assertWritebackApplyRequest({ selections: [{ trackId: 1, fields: ['notAField'] }] })
-    ).toThrow(OscineError)
+    expect(() => assertWritebackApplyRequest(select(['notAField']))).toThrow(OscineError)
   })
 })

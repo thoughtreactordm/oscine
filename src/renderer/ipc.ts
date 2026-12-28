@@ -55,6 +55,7 @@ import type {
   BrowsePodcastCategoryQuery,
   EpisodeDownloadProgress,
   ListEpisodesQuery,
+  GetEpisodesQuery,
   ListRecentEpisodesQuery,
   SearchPodcastCatalogQuery
 } from '@shared/podcasts'
@@ -148,7 +149,7 @@ export const overrides = {
   clear: (trackIds: readonly number[], fields: readonly OverrideField[]) =>
     unwrap(window.oscine.overrides.clear(trackIds, fields)),
   /** Discard every pending edit — revert the whole correction layer to the files. */
-  discardAll: () => unwrap(window.oscine.overrides.discardAll())
+  discard: (trackIds: readonly number[]) => unwrap(window.oscine.overrides.discard(trackIds))
 }
 
 /**
@@ -385,6 +386,7 @@ export const podcasts = {
   refreshAll: () => unwrap(window.oscine.podcasts.refreshAll()),
   listEpisodes: (query: ListEpisodesQuery) => unwrap(window.oscine.podcasts.listEpisodes(query)),
   listRecent: (query: ListRecentEpisodesQuery) => unwrap(window.oscine.podcasts.listRecent(query)),
+  getEpisodes: (query: GetEpisodesQuery) => unwrap(window.oscine.podcasts.getEpisodes(query)),
   downloadEpisode: (episodeId: number) => unwrap(window.oscine.podcasts.downloadEpisode(episodeId)),
   cancelDownload: (episodeId: number) => unwrap(window.oscine.podcasts.cancelDownload(episodeId)),
   deleteDownload: (episodeId: number) => unwrap(window.oscine.podcasts.deleteDownload(episodeId)),

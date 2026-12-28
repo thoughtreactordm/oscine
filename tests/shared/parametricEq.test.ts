@@ -83,6 +83,50 @@ Filter 1: ON PK Fc 200 Hz Gain 1 dB Q 1
     expect(result?.filtersRead).toBe(1)
   })
 
+  it('names a slope-stepped shelf it has to leave out', () => {
+    const result = parse(`Preamp: -3 dB
+Filter 1: ON PK Fc 200 Hz Gain 1 dB Q 1
+Filter 2: ON LS 6dB Fc 100 Hz Gain 3 dB
+Filter 3: ON HSC 12 dB Fc 8000 Hz Gain -2 dB
+Filter 4: ON LSC 10.8 dB Fc 60 Hz Gain 2 dB`)
+    expect(result?.filtersRead).toBe(1)
+    expect(result?.warnings).toHaveLength(3)
+    expect(result?.warnings[0]).toContain('LS 6dB Fc 100 Hz Gain 3 dB')
+    expect(result?.warnings[1]).toContain('HSC 12 dB')
+    expect(result?.warnings[2]).toContain('LSC 10.8 dB')
+  })
+
+  it('reads an explicit plus sign', () => {
+    const result = parse(`Preamp: +3 dB
+Filter 1: ON PK Fc 105 Hz Gain +5.5 dB Q 0.70`)
+    expect(result?.spec.preampDb).toBe(3)
+    expect(result?.spec.bands[0]).toMatchObject({ gainDb: 5.5, q: 0.7 })
+    expect(result?.warnings).toEqual([])
+  })
+
+  it('reads a bandwidth as the Q it stands for', () => {
+    const result = parse('Filter: ON PK Fc 1000 Hz Gain 3 dB BW Oct 1')
+    expect(result?.spec.bands[0]?.q).toBeCloseTo(1.414, 3)
+  })
+
+  it('says so when it cannot read a value, rather than taking it as zero', () => {
+    const result = parse(`Preamp: -6,7 dB
+Filter 1: ON PK Fc 105 Hz Gain 5,5 dB Q 0,70
+Filter 2: ON PK Fc 300 Hz Gain 2 dB Q 1`)
+    expect(result?.filtersRead).toBe(1)
+    expect(result?.warnings).toHaveLength(2)
+    expect(result?.warnings[0]).toContain('-6,7 dB')
+    expect(result?.warnings[1]).toContain('Gain 5,5 dB')
+  })
+
+  it('passes over the empty slots an exporter writes out', () => {
+    const result = parse(`Filter 1: ON PK Fc 105 Hz Gain 5.5 dB Q 0.70
+Filter 2: ON None
+Filter 3: OFF None`)
+    expect(result?.filtersRead).toBe(1)
+    expect(result?.warnings).toEqual([])
+  })
+
   it('returns null for text that is not a parametric profile', () => {
     expect(parse('this is just some notes, no filters here')).toBeNull()
     expect(parse('')).toBeNull()

@@ -11,7 +11,12 @@
  * config like every other pure renderer module.
  */
 
-import type { ScrobbleTargetId, ScrobbleTargetStatus } from '@shared/scrobble'
+import type {
+  ScrobbleHeldRows,
+  ScrobbleOwner,
+  ScrobbleTargetId,
+  ScrobbleTargetStatus
+} from '@shared/scrobble'
 
 /** Display names, since main only ever names a target by id. */
 export const SCROBBLE_TARGET_LABELS: Readonly<Record<ScrobbleTargetId, string>> = Object.freeze({
@@ -67,10 +72,8 @@ export interface ScrobblingRow {
    * Whether to tell the operator that signing in again is what unblocks this.
    *
    * Derived from the pair "queue has rows, nothing is connected" rather than
-   * from any service's error code. That pair is exactly what a target which
-   * stood itself down after its session was refused looks like — which is why
-   * the renderer needs to know nothing about a code 9, and cannot go stale when
-   * the taxonomy in main grows a case.
+   * from any service's error code, so the renderer needs to know nothing about
+   * a code 9 and cannot go stale when the taxonomy in main grows a case.
    *
    * Not shown while paused: the operator who switched scrobbling off is being
    * told the truth about why nothing is moving by the pause line, and a second
@@ -89,6 +92,23 @@ export interface ScrobblingRow {
  */
 export function waitingLabel(depth: number): string {
   return `${depth} ${depth === 1 ? 'scrobble' : 'scrobbles'} waiting to send`
+}
+
+/**
+ * "12 scrobbles kept for alice until that account is connected".
+ *
+ * Said because the count beside it leaves them out, and a backlog nobody
+ * mentions reads as one that was lost.
+ */
+export function heldLabel(held: ScrobbleHeldRows): string {
+  return `${held.count} ${held.count === 1 ? 'scrobble' : 'scrobbles'} kept for ${held.account} until that account is connected`
+}
+
+/** Under the target's name while its sign-in has stopped working. */
+export function lapsedLabel(lapsed: ScrobbleOwner): string {
+  const whose =
+    lapsed.username === null ? 'The saved sign-in' : `The sign-in for ${lapsed.username}`
+  return `${whose} is not working. New plays are kept until you connect again.`
 }
 
 /**

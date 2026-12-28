@@ -12,10 +12,11 @@ import type {
   FieldDiff,
   GenreDiff,
   GenreValue,
+  NameDiff,
   PendingWrite,
   TagFieldDiffs
 } from '@shared/tagWriteback'
-import type { TrackTags } from '../metadata'
+import type { HeldNames, TrackTags } from '../metadata'
 import type { TagOverrideMap } from '../overrides/tagOverrides'
 import { canonicalTagValue, refusedTagField, type TagFieldValues } from './genericFields'
 
@@ -40,6 +41,8 @@ import { canonicalTagValue, refusedTagField, type TagFieldValues } from './gener
  *
  * Scalar fields (title, artist, album, track, disc, year) stop at step 1: an
  * override wins, otherwise the file's own value stands and the field is unchanged.
+ * An artist or album artist override wins over the first name only; the others a
+ * file keeps apart from it stay.
  * Only genre reaches all three steps, because only genre is a set the layers
  * combine into rather than a single value one layer claims.
  *
@@ -47,8 +50,9 @@ import { canonicalTagValue, refusedTagField, type TagFieldValues } from './gener
  *
  * "Override replaces base, tags union on." The base genre set is the operator's
  * `genre` override split into a frame when set, and the file's own genre frame
- * otherwise — the same `splitGenres` the scanner derives `track_genres` with, so
- * a flush written here and re-scanned round-trips to the same set. The
+ * otherwise, every value of it — the same `splitGenres` the scanner derives
+ * `track_genres` with, so a flush written here and re-scanned round-trips to the
+ * same set. The
  * user/suggested tags union on by key, contributing only genres the base does not
  * already carry. Canonicalization then rewrites spellings across the whole set.
  */
@@ -115,10 +119,10 @@ export interface PendingWriteInput {
   /** The track's `user`/`suggested` tag assignments. */
   readonly userTags: readonly WritebackUserTag[]
   /**
-   * The file's current front cover as a reference — **W16-12**. The hash the
-   * thumbnail cache already holds for this album, so the review can address an
-   * `oscine://` thumbnail without a second picture parse of every file in a
-   * multi-thousand batch. Absent when the library has no cover for the album.
+   * The file's current front cover as a reference — **W16-12**. Read from the
+   * file itself when the track has a cover correction, since that is what the
+   * correction is judged against; otherwise the album's, which spares a picture
+   * parse of every file in a multi-thousand batch. Absent when there is none.
    */
   readonly fileArtwork?: ArtworkRef
   /**
@@ -140,18 +144,75 @@ export interface PendingWriteInput {
   readonly fileFields?: TagFieldValues
 }
 
+/** Normalises an authored text override the way `readTrackTags` reads a file: trimmed, blank → null. */
+function normaliseText(value: string | null): string | null {
+  if (value === null) return null
+  const trimmed = value.trim()
+  return trimmed === '' ? null : trimmed
+}
+
 /** One scalar field: the override wins when set, otherwise the file's value stands. */
 function scalarDiff<T extends string | number>(
   current: T | null,
   override: T | null
 ): FieldDiff<T> {
   const proposed = override ?? current
-  return { current, proposed, changed: proposed !== current }
+  const changed =
+    typeof proposed === 'string' && (typeof current === 'string' || current === null)
+      ? normaliseText(proposed) !== normaliseText(current)
+      : proposed !== current
+  return { current, proposed, changed }
+}
+
+/**
+ * A name field: a scalar that the file may hold more of than the app reads.
+ *
+ * Correcting the first name keeps the others, because the operator was only ever
+ * shown the first. Clearing the field clears them all.
+ */
+function nameDiff(
+  current: string | null,
+  override: string | null,
+  held: HeldNames | undefined
+): NameDiff {
+  const diff = scalarDiff(current, override)
+  if (!diff.changed || held === undefined) return diff
+  const name = diff.proposed?.trim() ?? ''
+  const rest = (held.values ?? []).slice(1).filter((value) => value !== name)
+  return {
+    ...diff,
+    currentFull: held.shown,
+    ...(name === '' || rest.length === 0 ? {} : { proposedNames: [name, ...rest] })
+  }
+}
+
+/** The year: a full date in the file is replaced whole, so the review shows it whole. */
+function yearDiff(
+  file: Pick<TrackTags, 'year' | 'date'>,
+  override: number | null
+): FieldDiff<number> {
+  const diff = scalarDiff(file.year, override)
+  return diff.changed && file.date !== undefined ? { ...diff, currentFull: file.date } : diff
 }
 
 /** Split a genre string into the `{ key, label }` frame the diff carries. */
 function frame(genre: string | null): GenreValue[] {
   return splitGenres(genre).map(({ key, genre: label }) => ({ key, label }))
+}
+
+/**
+ * The file's whole genre frame, every value of it.
+ *
+ * The library indexes only the first value (`primaryGenre`), but a genre write
+ * replaces the frame, so a diff against the first alone would drop the others
+ * without ever showing them.
+ */
+function fileFrame(file: Pick<TrackTags, 'genre' | 'genres'>): GenreValue[] {
+  const byKey = new Map<string, GenreValue>()
+  for (const value of (file.genres ?? [file.genre]).flatMap(frame)) {
+    if (!byKey.has(value.key)) byKey.set(value.key, value)
+  }
+  return [...byKey.values()]
 }
 
 /** Whether two genre frames differ in identity, spelling, or order. */
@@ -169,7 +230,7 @@ function genreFramesDiffer(a: readonly GenreValue[], b: readonly GenreValue[]): 
  * on" rather than fight over the same key.
  */
 function genreDiff(input: PendingWriteInput): GenreDiff {
-  const current = frame(input.file.genre)
+  const current = fileFrame(input.file)
 
   // Base: the override's genre frame when set, the file's own otherwise.
   const base = input.override.genre !== null ? frame(input.override.genre) : current
@@ -252,12 +313,12 @@ export function computePendingWrite(input: PendingWriteInput): PendingWrite {
   const { file, override } = input
 
   const title = scalarDiff(file.title, override.title)
-  const artist = scalarDiff(file.artist, override.artist_name)
-  const albumArtist = scalarDiff(file.albumArtist, override.album_artist_name)
+  const artist = nameDiff(file.artist, override.artist_name, file.artists)
+  const albumArtist = nameDiff(file.albumArtist, override.album_artist_name, file.albumArtists)
   const album = scalarDiff(file.album, override.album_title)
   const trackNo = scalarDiff(file.trackNo, override.track_no)
   const discNo = scalarDiff(file.discNo, override.disc_no)
-  const year = scalarDiff(file.year, override.year)
+  const year = yearDiff(file, override.year)
   const genres = genreDiff(input)
   const artwork = artworkDiff(input.fileArtwork ?? ABSENT_ARTWORK, input.artworkOverride)
   const fields = tagFieldDiffs(input)
@@ -318,20 +379,31 @@ export function redundantOverrideColumns(
   override: TrackOverrideRow
 ): ReconcilableOverrideColumn[] {
   const redundant: ReconcilableOverrideColumn[] = []
-  if (override.title !== null && override.title === file.title) redundant.push('title')
-  if (override.artist_name !== null && override.artist_name === file.artist) {
+  if (override.title !== null && normaliseText(override.title) === normaliseText(file.title)) {
+    redundant.push('title')
+  }
+  if (
+    override.artist_name !== null &&
+    normaliseText(override.artist_name) === normaliseText(file.artist)
+  ) {
     redundant.push('artist_name')
   }
-  if (override.album_artist_name !== null && override.album_artist_name === file.albumArtist) {
+  if (
+    override.album_artist_name !== null &&
+    normaliseText(override.album_artist_name) === normaliseText(file.albumArtist)
+  ) {
     redundant.push('album_artist_name')
   }
-  if (override.album_title !== null && override.album_title === file.album) {
+  if (
+    override.album_title !== null &&
+    normaliseText(override.album_title) === normaliseText(file.album)
+  ) {
     redundant.push('album_title')
   }
   if (override.track_no !== null && override.track_no === file.trackNo) redundant.push('track_no')
   if (override.disc_no !== null && override.disc_no === file.discNo) redundant.push('disc_no')
   if (override.year !== null && override.year === file.year) redundant.push('year')
-  if (override.genre !== null && !genreFramesDiffer(frame(override.genre), frame(file.genre))) {
+  if (override.genre !== null && !genreFramesDiffer(frame(override.genre), fileFrame(file))) {
     redundant.push('genre')
   }
   return redundant

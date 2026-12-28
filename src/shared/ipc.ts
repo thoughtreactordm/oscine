@@ -122,6 +122,7 @@ import type {
   ImportOpmlResult,
   ListEpisodesQuery,
   ListEpisodesResult,
+  GetEpisodesQuery,
   ListRecentEpisodesQuery,
   ListRecentEpisodesResult,
   Podcast,
@@ -441,12 +442,14 @@ export interface IpcContract {
     response: null
   }
   /**
-   * Discards every pending edit — reverts all corrected tracks to their files.
+   * Discards the pending edits of the tracks named — reverts them to their files.
    *
-   * The escape hatch: one deliberate action to clear the whole correction layer.
-   * Destructive, and gated behind a confirmation in the renderer.
+   * The escape hatch: one deliberate action to clear every correction the review
+   * lists. Destructive, and gated behind a confirmation in the renderer that
+   * counts those rows, which is why it takes them and not "all": a correction on a
+   * file that cannot be read has no row there, and nobody was asked about it.
    */
-  'overrides.discardAll': { request: null; response: null }
+  'overrides.discard': { request: { trackIds: number[] }; response: null }
   /**
    * Applies a generic tag edit — **W16-15**, the registry tier of Decision E.
    *
@@ -1090,6 +1093,13 @@ export interface IpcContract {
   'podcasts.refreshAll': { request: null; response: Podcast[] }
   'podcasts.listEpisodes': { request: ListEpisodesQuery; response: ListEpisodesResult }
   'podcasts.listRecent': { request: ListRecentEpisodesQuery; response: ListRecentEpisodesResult }
+  /**
+   * Episodes by id, in the order asked for, leaving out any that are gone.
+   *
+   * What a saved podcast queue is rebuilt from: it holds ids, and nothing else
+   * says which show an episode is from.
+   */
+  'podcasts.getEpisodes': { request: GetEpisodesQuery; response: Episode[] }
   'podcasts.downloadEpisode': { request: { episodeId: number }; response: Episode }
   /** Aborts a download in progress; the episode returns to remote (idle). */
   'podcasts.cancelDownload': { request: { episodeId: number }; response: Episode }
@@ -1684,7 +1694,7 @@ export const IPC_CHANNELS = [
   'overrides.getEditState',
   'overrides.set',
   'overrides.clear',
-  'overrides.discardAll',
+  'overrides.discard',
   'tagOverrides.set',
   'tagOverrides.revert',
   'tagOverrides.getEditState',
@@ -1768,6 +1778,7 @@ export const IPC_CHANNELS = [
   'podcasts.refreshAll',
   'podcasts.listEpisodes',
   'podcasts.listRecent',
+  'podcasts.getEpisodes',
   'podcasts.downloadEpisode',
   'podcasts.cancelDownload',
   'podcasts.deleteDownload',

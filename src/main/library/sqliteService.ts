@@ -46,10 +46,10 @@ import {
   type OverridePatch
 } from '@shared/overrides'
 import {
-  isEditableTagField,
+  isFlushableTagField,
   prefillTagFieldKeys,
   REPLAYGAIN_TAG_KEYS,
-  tagField,
+  TAG_FIELDS,
   type TagFieldEditState,
   type TagFieldKey,
   type TagFieldPatch
@@ -61,8 +61,7 @@ import {
   readTrackFormatDetail,
   readTrackTags,
   type FormatDetailReader,
-  type MetadataReader,
-  type TrackTags
+  type MetadataReader
 } from './metadata'
 import type { EmbeddedArtworkReader } from './metadata'
 import { readSidecarLyrics } from './lyrics/sidecar'
@@ -70,6 +69,7 @@ import { resolveLyrics } from './lyrics/service'
 import type { LyricsNetworkService } from './lyrics/network'
 import { reconcilePaths, scanRoot } from './scanner'
 import { LibraryStore, type RootConflict, type RootRow } from './store'
+import { OverrideEdits } from './overrides/edits'
 import { TagOverrideStore } from './overrides/tagOverrides'
 import {
   buildTagFieldEditState,
@@ -222,6 +222,8 @@ export class SqliteLibraryService implements LibraryService {
   private readonly store: LibraryStore
   private readonly agentReads: AgentReadStore
   private readonly tagOverrides: TagOverrideStore
+  /** The correction writes in synchronous form, for the agent journal. */
+  readonly overrideEdits: OverrideEdits
   private readonly readMetadata: MetadataReader
   private readonly readFormatDetail: FormatDetailReader
   private readonly readTagFields: TagFieldReader
@@ -237,7 +239,9 @@ export class SqliteLibraryService implements LibraryService {
   private readonly changes: LibraryChangeNotifier
   private readonly watchModes = new Map<number, LibraryWatchMode>()
   private readonly degradedRoots = new Set<number>()
+  private readonly removingRoots = new Set<number>()
   private readonly watchQueues = new Map<number, Promise<void>>()
+  private readonly scanAbort = new AbortController()
   private artworkQueue: Promise<void> = Promise.resolve()
   private initialized = false
   private closing = false
@@ -260,6 +264,12 @@ export class SqliteLibraryService implements LibraryService {
     this.discover = new DiscoverEngine(deps.db)
     this.changes = deps.changes ?? NO_LIBRARY_CHANGES
     this.readMetadata = deps.readMetadata ?? readTrackTags
+    this.overrideEdits = new OverrideEdits({
+      store: this.store,
+      tagOverrides: this.tagOverrides,
+      changes: this.changes,
+      readMetadata: this.readMetadata
+    })
     this.readFormatDetail = deps.readFormatDetail ?? readTrackFormatDetail
     this.readTagFields = deps.readTagFields ?? readTagFields
     this.readSidecarLyrics = deps.readSidecarLyrics ?? ((path) => readSidecarLyrics(path))
@@ -461,77 +471,49 @@ export class SqliteLibraryService implements LibraryService {
     trackIds: readonly number[]
     patch: OverridePatch
   }): Promise<void> {
-    this.store.setOverrides(request.trackIds, request.patch, Date.now())
-    if (Object.keys(request.patch).length > 0) this.changes.notify({ overrides: request.trackIds })
+    this.overrideEdits.setOverrides(request)
   }
 
   async clearOverrides(request: {
     trackIds: readonly number[]
     fields: readonly OverrideField[]
   }): Promise<void> {
-    // Reverting needs the file's current tags; main reads them here and the store
-    // re-materialises them. A file that cannot be read keeps its correction.
-    const entries: { trackId: number; file: TrackTags }[] = []
-    for (const trackId of new Set(request.trackIds)) {
-      const absPath = this.store.resolveTrackPath(trackId)
-      if (absPath === null) continue
-      try {
-        entries.push({ trackId, file: await this.readMetadata(absPath) })
-      } catch {
-        // Unreadable file — leave its override in place rather than guess a revert.
-      }
-    }
-    this.store.revertOverrides(entries, request.fields, Date.now())
-    this.changes.notify({ overrides: entries.map((entry) => entry.trackId) })
+    const files = await this.overrideEdits.readFiles(request.trackIds)
+    this.overrideEdits.clearOverrides({ files, fields: request.fields })
   }
 
   async pendingWritebackTrackIds(): Promise<number[]> {
     return this.store.pendingWritebackTrackIds()
   }
 
-  async discardAllOverrides(): Promise<void> {
-    // One announcement for the whole discard, however many steps it takes.
-    await this.changes.batch(async () => {
-      // Generic corrections are rows and nothing else — no file read to revert them.
-      this.tagOverrides.revertAll()
-      this.changes.notify({ tagOverrides: 'all' })
-      const trackIds = this.store.pendingWritebackTrackIds()
-      if (trackIds.length === 0) return
-      // Reverting every field of every edited track re-reads each file and restores
-      // it — a deliberate, bounded cost for a deliberate destructive action.
-      await this.clearOverrides({ trackIds, fields: OVERRIDE_FIELDS })
-      this.store.removeArtworkOverrides(trackIds)
-      this.changes.notify({ overrides: trackIds })
-      await this.gcArtworkOriginals()
-    })
+  async discardOverrides(trackIds: readonly number[]): Promise<void> {
+    // Reverting every field of every track named re-reads each file and restores
+    // it — a deliberate, bounded cost for a deliberate destructive action. A file
+    // that has become unreadable since the review keeps all of its corrections.
+    const entries = await this.overrideEdits.readFiles(trackIds)
+    if (entries.length === 0) return
+    const reverted = entries.map((entry) => entry.trackId)
+    this.store.revertOverrides(entries, OVERRIDE_FIELDS, Date.now())
+    this.store.removeArtworkOverrides(reverted)
+    // A held field is not in the review, so it is not in what was confirmed.
+    const offered = TAG_FIELDS.filter(isFlushableTagField).map((field) => field.key)
+    this.tagOverrides.revert(reverted, offered)
+    this.changes.notify({ overrides: reverted, tagOverrides: reverted })
+    await this.gcArtworkOriginals()
   }
 
   async setTagOverrides(request: {
     trackIds: readonly number[]
     patch: TagFieldPatch
   }): Promise<void> {
-    // The hand-edit sink `tagOverrides.set` and MCP `stage_tag_changes` share.
-    // Both validate first; this is the backstop that keeps a hand-typed gain out
-    // of `track_tag_overrides` whoever calls it (D37 Decision B). ReplayGain
-    // staging writes through its own path, never this one.
-    for (const key of Object.keys(request.patch)) {
-      const field = tagField(key)
-      if (field === undefined || !isEditableTagField(field)) {
-        throw new OscineError('invalid-request', `${key} is not a hand-editable tag field.`)
-      }
-    }
-    this.tagOverrides.set(request.trackIds, request.patch, Date.now())
-    if (Object.keys(request.patch).length > 0) {
-      this.changes.notify({ tagOverrides: request.trackIds })
-    }
+    this.overrideEdits.setTagOverrides(request)
   }
 
   async revertTagOverrides(request: {
     trackIds: readonly number[]
     fields: readonly TagFieldKey[]
   }): Promise<void> {
-    this.tagOverrides.revert(request.trackIds, request.fields)
-    if (request.fields.length > 0) this.changes.notify({ tagOverrides: request.trackIds })
+    this.overrideEdits.revertTagOverrides(request)
   }
 
   async getTagFieldEditState(trackIds: readonly number[]): Promise<TagFieldEditState> {
@@ -551,14 +533,18 @@ export class SqliteLibraryService implements LibraryService {
     return buildTagFieldEditState(rows, keys)
   }
 
-  async retireWrittenOverrides(trackId: number, fields: readonly WritebackField[]): Promise<void> {
+  async retireWrittenOverrides(
+    trackId: number,
+    fields: readonly WritebackField[],
+    readAt: number = Date.now()
+  ): Promise<void> {
     // A verified write proves `file == override` for every flushed key, so the
     // generic rows go too (W16-17) — the rescan never reads these fields, and
     // this is the only thing that retires them.
     const grouped = fields.filter(isGroupedWritebackField)
     const generic = fields.filter((field): field is TagFieldKey => !isGroupedWritebackField(field))
-    this.store.retireWrittenOverrides(trackId, grouped, Date.now())
-    this.tagOverrides.revert([trackId], generic)
+    this.store.retireWrittenOverrides(trackId, grouped, Date.now(), readAt)
+    this.tagOverrides.retire(trackId, generic, readAt)
     // W25-6 (oscine-replaygain OQ5): a flush does not re-index, so a written
     // ReplayGain value is re-read here and the track takes what the file holds.
     if (generic.some((field) => (REPLAYGAIN_TAG_KEYS as readonly string[]).includes(field))) {
@@ -589,7 +575,7 @@ export class SqliteLibraryService implements LibraryService {
   /** Releases originals no live artwork override still names (R8). */
   private async gcArtworkOriginals(): Promise<void> {
     if (!this.originals) return
-    await this.originals.gc(this.store.listReferencedOverrideImageHashes())
+    await this.originals.gc(() => this.store.listReferencedOverrideImageHashes())
   }
 
   /**
@@ -843,34 +829,45 @@ export class SqliteLibraryService implements LibraryService {
    * the one before it was.
    */
   async removeRoot(rootId: number): Promise<LibraryRoot[]> {
-    this.watcher.stopRoot(rootId)
+    this.removingRoots.add(rootId)
+    try {
+      this.watcher.stopRoot(rootId)
 
-    const running = this.inFlight.get(rootId)
-    if (running) await running.catch(() => {})
-    const queued = this.watchQueues.get(rootId)
-    if (queued) await queued.catch(() => {})
+      const running = this.inFlight.get(rootId)
+      if (running) await running.catch(() => {})
+      const queued = this.watchQueues.get(rootId)
+      if (queued) await queued.catch(() => {})
 
-    const removed = this.store.removeRoot(rootId)
+      const removed = this.store.removeRoot(rootId)
 
-    this.watchModes.delete(rootId)
-    this.degradedRoots.delete(rootId)
-    this.watchQueues.delete(rootId)
-    this.inFlight.delete(rootId)
+      this.watchModes.delete(rootId)
+      this.degradedRoots.delete(rootId)
+      this.watchQueues.delete(rootId)
+      this.inFlight.delete(rootId)
 
-    // Only when something actually went: a no-op removal has created no
-    // unreferenced files, and sweeping the cache is a directory walk.
-    if (removed) await this.artwork?.sweep()
+      // Only when something actually went: a no-op removal has created no
+      // unreferenced files, and sweeping the cache is a directory walk.
+      if (removed) await this.artwork?.sweep()
 
-    return this.listRoots()
+      return this.listRoots()
+    } finally {
+      this.removingRoots.delete(rootId)
+    }
   }
 
   async close(): Promise<void> {
     this.closing = true
+    this.scanAbort.abort()
     this.watcher.close()
-    await Promise.allSettled([...this.inFlight.values(), ...this.watchQueues.values()])
-    await this.artworkQueue.catch(() => {})
-    await this.artwork?.close()
-    await this.replayGain.close()
+    const scans = async (): Promise<void> => {
+      await Promise.allSettled([...this.inFlight.values(), ...this.watchQueues.values()])
+      await this.artworkQueue.catch(() => {})
+      await this.artwork?.close()
+    }
+    // Side by side: a ReplayGain job is paused and its place written down at
+    // once, and must not wait for a scan the quit may give up on first.
+    const outcomes = await Promise.allSettled([scans(), this.replayGain.close()])
+    for (const outcome of outcomes) if (outcome.status === 'rejected') throw outcome.reason
   }
 
   private startScan(rootId: number, incremental = false): Promise<ScanSummary> {
@@ -900,21 +897,29 @@ export class SqliteLibraryService implements LibraryService {
         else this.deps.onProgress(progress)
       },
       incremental,
+      signal: this.scanAbort.signal,
       onAlbumsChanged: (albumIds) => {
         for (const albumId of albumIds) changedAlbums.add(albumId)
       }
     })
       .then(async (summary) => {
-        const artworkAlbums = incremental
-          ? this.store.listAlbumIdsUnderDirectories(root.id, [''])
-          : changedAlbums
-        await this.queueArtwork([...artworkAlbums], !incremental)
-        if (completedProgress) this.deps.onProgress(completedProgress)
+        if (!this.closing) {
+          const artworkAlbums = incremental
+            ? this.store.listAlbumIdsUnderDirectories(root.id, [''])
+            : changedAlbums
+          await this.queueArtwork([...artworkAlbums], !incremental)
+        }
         return summary
       })
       .finally(async () => {
+        if (completedProgress) this.deps.onProgress(completedProgress)
         this.inFlight.delete(rootId)
-        if (this.initialized && !this.closing) {
+        if (
+          this.initialized &&
+          !this.closing &&
+          !this.removingRoots.has(rootId) &&
+          this.store.getRoot(rootId) !== undefined
+        ) {
           if (this.degradedRoots.has(root.id)) {
             this.watchModes.set(root.id, 'startup-scan-only')
           } else {
@@ -944,6 +949,7 @@ export class SqliteLibraryService implements LibraryService {
           .filter((path): path is string => path !== null)
         await reconcilePaths(this.store, root, paths, {
           readMetadata: this.readMetadata,
+          signal: this.scanAbort.signal,
           onProgress: (progress) => {
             if (progress.done) completedProgress = progress
             else this.deps.onProgress(progress)
@@ -952,10 +958,15 @@ export class SqliteLibraryService implements LibraryService {
             for (const albumId of albumIds) changedAlbums.add(albumId)
           }
         })
-        for (const albumId of this.store.listAlbumIdsUnderDirectories(rootId, sidecarDirectories)) {
-          changedAlbums.add(albumId)
+        if (!this.closing) {
+          for (const albumId of this.store.listAlbumIdsUnderDirectories(
+            rootId,
+            sidecarDirectories
+          )) {
+            changedAlbums.add(albumId)
+          }
+          await this.queueArtwork([...changedAlbums], true)
         }
-        await this.queueArtwork([...changedAlbums], true)
         if (completedProgress) this.deps.onProgress(completedProgress)
       })
       .finally(() => {
@@ -978,7 +989,7 @@ export class SqliteLibraryService implements LibraryService {
       code: 'ENOSPC',
       message:
         'Live library updates are unavailable because Linux exhausted its inotify watches. ' +
-        'Increase fs.inotify.max_user_watches, then restart Fermata. This folder will still ' +
+        'Increase fs.inotify.max_user_watches, then restart Oscine. This folder will still ' +
         'be reconciled at startup.'
     })
   }
@@ -1003,7 +1014,11 @@ export class SqliteLibraryService implements LibraryService {
 }
 
 function toRelativeDirectory(rootPath: string, directory: string): string | null {
-  if (resolve(rootPath) === resolve(directory)) return ''
+  const left = resolve(rootPath)
+  const right = resolve(directory)
+  if (process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right) {
+    return ''
+  }
   const relative = toRelPath(rootPath, directory)
   return relative
 }

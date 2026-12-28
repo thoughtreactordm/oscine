@@ -73,7 +73,7 @@ describe('smart playlists', () => {
       pickExportFile: async () => exportTo
     })
     const tags = new TagStore(db, changes)
-    const noWrites = async (): Promise<never> => {
+    const noWrites = (): never => {
       throw new Error('unused')
     }
     journal = createAgentJournal({
@@ -81,9 +81,10 @@ describe('smart playlists', () => {
       changes,
       entities: createJournalEntities({
         db,
-        playlists,
+        playlists: playlists.edits,
         tags,
-        library: {
+        overrides: {
+          readFiles: noWrites,
           setOverrides: noWrites,
           clearOverrides: noWrites,
           setTagOverrides: noWrites,
@@ -99,7 +100,7 @@ describe('smart playlists', () => {
         library: { ...base.library, getAgentTracks: async () => [] },
         playlists,
         journal,
-        organize: { playlists, tags, reads: createOrganizeReads(db) }
+        organize: { playlists, edits: playlists.edits, tags, reads: createOrganizeReads(db) }
       },
       '0.0.0-test'
     )
@@ -354,9 +355,9 @@ describe('smart playlists', () => {
 
     const entities = createJournalEntities({
       db,
-      playlists,
+      playlists: playlists.edits,
       tags: new TagStore(db),
-      library: {} as never
+      overrides: {} as never
     })
     for (const [field, value] of [
       ['kind', 'smart'],
@@ -366,7 +367,8 @@ describe('smart playlists', () => {
       ['exclusions', [tracks[5]]],
       ['brief', null]
     ] as const) {
-      await entities.playlist.write(playlistId, field, value)
+      const write = await entities.playlist.restore(playlistId, field, value)
+      write()
       expect(entities.playlist.read(playlistId, field), field).toEqual(value)
     }
   })

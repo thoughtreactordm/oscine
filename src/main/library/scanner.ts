@@ -1,11 +1,17 @@
-import { basename } from 'node:path'
-import { stat } from 'node:fs/promises'
+import { basename, resolve } from 'node:path'
+import { lstat, readdir, stat } from 'node:fs/promises'
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
 import type { ScanProgress, ScanSummary } from '@shared/library'
 import { toRelPath } from '../db/paths'
 import type { MetadataReader, TrackTags } from './metadata'
 import type { LibraryStore, RootRow, ScannedTrack } from './store'
-import { hasSupportedExtension, walkAudioFiles, walkAudioFilesFrom, type AudioFile } from './walk'
+import {
+  hasSupportedExtension,
+  leadsBackInside,
+  walkAudioFiles,
+  walkAudioFilesFrom,
+  type AudioFile
+} from './walk'
 
 /**
  * The scan: a folder on disk becomes rows in the database.
@@ -55,6 +61,8 @@ export interface ScanDeps {
   incremental?: boolean
   /** Injectable so tests can drive the progress throttle deterministically. */
   now?: () => number
+  /** Aborts the scan cleanly on shutdown so DB writes stop before `db.close()`. */
+  signal?: AbortSignal
 }
 
 /**
@@ -180,6 +188,7 @@ export async function scanRoot(
     })
 
     const indexed = parsed.filter((entry): entry is ScannedTrack => entry !== null)
+    if (deps.signal?.aborted) return
     // D25: one arrival stamp for the whole scan — every track this run first
     // indexes shares the moment the scan began. The upsert ignores it on rescan.
     const changedAlbums = store.writeTracks(root.id, indexed, startedAtMs)
@@ -200,6 +209,7 @@ export async function scanRoot(
     report(false, true)
 
     for await (const file of walkAudioFiles(root.path, noteWalkError)) {
+      if (deps.signal?.aborted) break
       filesSeen++
       seen.add(file.relPath)
       const previous = stored.get(file.relPath)
@@ -214,14 +224,31 @@ export async function scanRoot(
       batch.push(file)
       if (batch.length >= BATCH_SIZE) await flush()
     }
-    await flush()
+    if (!deps.signal?.aborted) await flush()
+
+    if (deps.signal?.aborted) {
+      const finishedAtMs = now()
+      return {
+        rootId: root.id,
+        filesSeen,
+        tracksIndexed,
+        filesSkipped,
+        startedAt: new Date(startedAtMs).toISOString(),
+        finishedAt: new Date(finishedAtMs).toISOString()
+      }
+    }
+
+    if (
+      seen.size === 0 &&
+      stored.size > 0 &&
+      !protectedPrefixes.has('') &&
+      (await isRootAway(root.path))
+    ) {
+      noteWalkError(root.path, new Error(AWAY_REASON))
+    }
 
     const vanished = [...stored.keys()].filter(
-      (relPath) =>
-        !seen.has(relPath) &&
-        ![...protectedPrefixes].some(
-          (prefix) => prefix === '' || relPath === prefix || relPath.startsWith(`${prefix}/`)
-        )
+      (relPath) => !seen.has(relPath) && !inAnyScope(relPath, protectedPrefixes)
     )
     const changedAlbums = store.deleteTracks(root.id, vanished)
     deps.onAlbumsChanged?.(changedAlbums)
@@ -266,7 +293,7 @@ export async function reconcilePaths(
     absPaths
       .map((absPath) => ({
         absPath,
-        relPath: absPath === root.path ? '' : toRelPath(root.path, absPath)
+        relPath: isSamePath(absPath, root.path) ? '' : toRelPath(root.path, absPath)
       }))
       .filter((scope): scope is { absPath: string; relPath: string } => scope.relPath !== null)
   )
@@ -280,16 +307,26 @@ export async function reconcilePaths(
 
   const noteError = (context: string, error: unknown): void => {
     filesSkipped++
-    const relPath = context === root.path ? '' : toRelPath(root.path, context)
+    const relPath = isSamePath(context, root.path) ? '' : toRelPath(root.path, context)
     if (relPath !== null) protectedPrefixes.add(relPath)
     console.warn(`[watch] skipped ${context}: ${describe(error)}`)
   }
 
+  // Checked on both sides of inspecting the paths so a drive that drops out
+  // and returns mid-burst cannot delete tracks that only read as missing while
+  // the mount was away.
+  const awayBefore = stored.length > 0 && (await isRootAway(root.path))
+
   for (const scope of scopes) {
+    if (deps.signal?.aborted) break
     try {
       const info = await stat(scope.absPath)
       if (info.isDirectory()) {
+        if ((await isLink(scope.absPath)) && (await leadsBackInside(root.path, scope.absPath))) {
+          continue
+        }
         for await (const file of walkAudioFilesFrom(root.path, scope.absPath, noteError)) {
+          if (deps.signal?.aborted) break
           found.set(file.relPath, file)
         }
       } else if (
@@ -312,6 +349,14 @@ export async function reconcilePaths(
     }
   }
 
+  const missing = affected
+    .map((file) => file.relPath)
+    .filter((relPath) => !found.has(relPath) && !inAnyScope(relPath, protectedPrefixes))
+  if (missing.length > 0 && (awayBefore || (await isRootAway(root.path)))) {
+    noteError(root.path, new Error(AWAY_REASON))
+  }
+  const vanished = missing.filter((relPath) => !inAnyScope(relPath, protectedPrefixes))
+
   const filesSeen = found.size
   const previous = new Map(stored.map((file) => [file.relPath, file]))
   const changed = [...found.values()].filter((file) => {
@@ -322,6 +367,7 @@ export async function reconcilePaths(
   })
 
   for (let offset = 0; offset < changed.length; offset += BATCH_SIZE) {
+    if (deps.signal?.aborted) break
     const pending = changed.slice(offset, offset + BATCH_SIZE)
     const parsed = await mapPool(pending, PARSE_CONCURRENCY, async (file) => {
       try {
@@ -338,6 +384,7 @@ export async function reconcilePaths(
         return null
       }
     })
+    if (deps.signal?.aborted) break
     const indexed = parsed.filter((entry): entry is ScannedTrack => entry !== null)
     // D25: newly-reconciled files arrive as of this reconcile pass; a rescan of
     // an existing row keeps its original stamp because the upsert omits it.
@@ -347,17 +394,10 @@ export async function reconcilePaths(
     await yieldToEventLoop()
   }
 
-  const vanished = affected
-    .filter((file) => !found.has(file.relPath))
-    .filter(
-      (file) =>
-        ![...protectedPrefixes].some(
-          (prefix) => file.relPath === prefix || file.relPath.startsWith(`${prefix}/`)
-        )
-    )
-    .map((file) => file.relPath)
-  const changedAlbums = store.deleteTracks(root.id, vanished)
-  deps.onAlbumsChanged?.(changedAlbums)
+  if (!deps.signal?.aborted) {
+    const changedAlbums = store.deleteTracks(root.id, vanished)
+    deps.onAlbumsChanged?.(changedAlbums)
+  }
 
   const finishedAtMs = now()
   const progress: ScanProgress = {
@@ -391,6 +431,41 @@ function collapseScopes(
 
 function inScope(relPath: string, scope: string): boolean {
   return scope === '' || relPath === scope || relPath.startsWith(`${scope}/`)
+}
+
+function inAnyScope(relPath: string, scopes: Iterable<string>): boolean {
+  for (const scope of scopes) if (inScope(relPath, scope)) return true
+  return false
+}
+
+const AWAY_REASON = 'folder is empty or unreachable, so its tracks were kept'
+
+/**
+ * Whether a library root looks disconnected rather than edited: missing,
+ * unreadable, not a directory, or a completely empty directory (such as an
+ * unmounted mount point on Linux).
+ */
+async function isRootAway(rootPath: string): Promise<boolean> {
+  try {
+    return (await readdir(rootPath)).length === 0
+  } catch {
+    return true
+  }
+}
+
+function isSamePath(a: string, b: string): boolean {
+  const left = resolve(a)
+  const right = resolve(b)
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
+}
+
+/** Whether `absPath` is itself a link — true of a dangling one, false of a missing path. */
+async function isLink(absPath: string): Promise<boolean> {
+  try {
+    return (await lstat(absPath)).isSymbolicLink()
+  } catch {
+    return false
+  }
 }
 
 function hasErrorCode(error: unknown, code: string): boolean {

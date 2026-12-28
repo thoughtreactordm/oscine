@@ -229,6 +229,10 @@ describe('playlist entry window', () => {
     window.setPlaylist(8)
     expect(window.selectionCount.value).toBe(0)
     expect(window.playlistId.value).toBe(8)
+    // The keyboard's row too: the first arrow in this playlist lands on its top.
+    expect(window.focusIndex.value).toBeNull()
+    await settle()
+    expect(window.moveFocus('ArrowDown', 10)).toBe(0)
   })
 
   it('asks for nothing at all until a playlist is chosen', async () => {

@@ -165,10 +165,15 @@ describe('settings store', () => {
         refuse: () => 'the library is read-only'
       })
       await store.ready
+      const refusals: string[] = []
+      store.onRefused(({ action, descriptors, reason }) =>
+        refusals.push(`${action} ${descriptors.map((one) => one.key).join()}: ${reason}`)
+      )
 
       const result = await store.set(CROSSFADE, 4000)
 
       expect(result.ok).toBe(false)
+      expect(refusals).toEqual([expect.stringMatching(`^save ${CROSSFADE}: .*read-only`)])
       // The optimistic value never happened, so it does not get to stay on
       // screen looking like it did.
       expect(store.get<number>(CROSSFADE)).toBe(2000)

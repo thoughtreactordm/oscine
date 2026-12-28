@@ -55,15 +55,18 @@ export function replaceUnsafeFilenameChars(value: string, replacement = '_'): st
  * template) rather than invent a `_` directory. A component that is *only*
  * reserved characters becomes `_`, never empty — an empty segment is how a
  * relative path escapes its directory.
+ *
+ * `reserveBytes` holds back room for what the caller will append, because the
+ * cap is on the finished name and an extension added afterwards goes past it.
  */
-export function sanitizePathComponent(value: string): string {
+export function sanitizePathComponent(value: string, reserveBytes = 0): string {
   if (value === '') return ''
 
   let out = replaceUnsafeFilenameChars(value, '_')
   out = stripTrailingDotsAndSpaces(out)
   if (out === '' || out === '.' || out === '..') return '_'
   if (RESERVED_DEVICE_NAMES.test(out)) out = `_${out}`
-  out = truncateToBytes(out, MAX_PATH_COMPONENT_BYTES)
+  out = truncateToBytes(out, MAX_PATH_COMPONENT_BYTES - reserveBytes)
   out = stripTrailingDotsAndSpaces(out)
   if (out === '' || out === '.' || out === '..') return '_'
   return out

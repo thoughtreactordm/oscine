@@ -54,6 +54,7 @@ export { hasOverrides, parseOverrides, withOverride, withoutOverride } from './o
 
 export {
   DEFAULT_THEME_FILE_BASE,
+  MAX_THEME_NAME_LENGTH,
   THEME_FILE_EXTENSION,
   THEME_FILE_FORMAT,
   THEME_FILE_VERSION,

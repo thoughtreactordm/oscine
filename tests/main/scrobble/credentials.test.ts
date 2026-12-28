@@ -99,6 +99,42 @@ describe('createScrobbleCredentialStore', () => {
     expect(store.read('lastfm')).toBeNull()
   })
 
+  describe('who is signed in', () => {
+    it('is kept when the service refuses the credential, without the secret', () => {
+      const io = memoryIo()
+      const store = createScrobbleCredentialStore({ sealer: fakeSealer(), io })
+      store.write('lastfm', CREDENTIAL)
+      store.refuse('lastfm')
+
+      expect(store.read('lastfm')).toBeNull()
+      expect(store.owner('lastfm')).toEqual({ username: CREDENTIAL.username })
+      // And after a restart, from the same file.
+      const next = createScrobbleCredentialStore({ sealer: fakeSealer(), io })
+      expect(next.read('lastfm')).toBeNull()
+      expect(next.owner('lastfm')).toEqual({ username: CREDENTIAL.username })
+    })
+
+    it('is somebody nameless while the keyring is locked', () => {
+      const sealer = fakeSealer()
+      const store = createScrobbleCredentialStore({ sealer, io: memoryIo() })
+      store.write('lastfm', CREDENTIAL)
+      sealer.available = false
+      expect(store.owner('lastfm')).toEqual({ username: null })
+      // Refusing what cannot be read must not cost the sign-in.
+      store.refuse('lastfm')
+      sealer.available = true
+      expect(store.read('lastfm')).toEqual(CREDENTIAL)
+    })
+
+    it('is nobody after signing out', () => {
+      const store = createScrobbleCredentialStore({ sealer: fakeSealer(), io: memoryIo() })
+      store.write('lastfm', CREDENTIAL)
+      store.refuse('lastfm')
+      store.clear('lastfm')
+      expect(store.owner('lastfm')).toBeNull()
+    })
+  })
+
   describe('with no keyring', () => {
     it('refuses to write rather than storing plaintext', () => {
       const io = memoryIo()

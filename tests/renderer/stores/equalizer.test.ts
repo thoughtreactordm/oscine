@@ -78,6 +78,19 @@ describe('createEqualizerState', () => {
     expect(eq.presets.value).toEqual([{ id: 'id-1', name: 'Bass boost', spec: bassBoost }])
   })
 
+  it('saves the curve it is handed, and selects it only while that is the live one', () => {
+    const store = settingsStoreFixture()
+    const eq = state(store.settings)
+    eq.active.value = bassBoost
+    const opened = eq.active.value
+    // What a track change does under an open Save as… prompt.
+    eq.active.value = trebleLift
+
+    const id = eq.savePreset('Bass', opened)
+    expect(eq.presets.value).toEqual([{ id, name: 'Bass', spec: bassBoost }])
+    expect(eq.appliedPresetId.value).toBeNull()
+  })
+
   it('preserves preset ids across a reload of the state', () => {
     const store = settingsStoreFixture()
     const eq = state(store.settings)
@@ -460,6 +473,56 @@ describe('createEqualizerState in-situ override editing (W19-11)', () => {
     eq.editingOverride.value = true
     expect(eq.active.value).toEqual(trebleLift)
     expect(eq.canUndo.value).toBe(false)
+  })
+
+  it('a write that changes nothing does not make the next switch look like an edit', () => {
+    const store = settingsStoreFixture()
+    const override = shallowRef<EqualizerSpec | null>({ ...trebleLift, preampDb: -6 })
+    const eq = createEqualizerState(store.settings, { newId: sequentialIds(), override })
+    eq.active.value = bassBoost
+    const id = eq.savePreset('Bass')
+    // Recalled while it is already the live curve, so the setting never moves.
+    eq.applyPreset(id)
+
+    eq.editingOverride.value = true
+    expect(eq.canUndo.value).toBe(false)
+    eq.undo()
+    expect(override.value).toEqual({ ...trebleLift, preampDb: -6 })
+  })
+
+  it('does not record a track change during a drag as part of the drag', () => {
+    const store = settingsStoreFixture()
+    const override = shallowRef<EqualizerSpec | null>(trebleLift)
+    const eq = createEqualizerState(store.settings, { newId: sequentialIds(), override })
+    eq.editingOverride.value = true
+
+    eq.beginInteractive()
+    eq.setPreamp(-3)
+    override.value = bassBoost
+    eq.endInteractive()
+
+    expect(eq.canUndo.value).toBe(false)
+    expect(override.value).toEqual(bassBoost)
+  })
+
+  it('names the assigned preset for an edited override, so Save has somewhere to go', () => {
+    const store = settingsStoreFixture()
+    const override = shallowRef<EqualizerSpec | null>(null)
+    let assigned: string | null = null
+    const eq = createEqualizerState(store.settings, {
+      newId: sequentialIds(),
+      override,
+      overridePresetId: () => assigned
+    })
+    eq.active.value = trebleLift
+    const id = eq.savePreset('Treble')
+    eq.editingOverride.value = true
+
+    // An unsaved edit coming back with its track matches no preset's curve.
+    assigned = id
+    override.value = { ...trebleLift, preampDb: -4 }
+    expect(eq.appliedPresetId.value).toBe(id)
+    expect(eq.dirty.value).toBe(true)
   })
 
   it('saving while editing an override writes the preset, not the global', () => {

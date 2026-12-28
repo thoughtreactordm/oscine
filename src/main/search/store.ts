@@ -125,8 +125,8 @@ function prepareStatements(db: Database.Database) {
     tracks: db.prepare(`
       SELECT
         t.id AS id,
-        COALESCE(o.title, t.title, '') AS title,
-        COALESCE(o.artist_name, ar.name) AS subtitle,
+        COALESCE(NULLIF(TRIM(o.title), ''), t.title, '') AS title,
+        COALESCE(NULLIF(TRIM(o.artist_name), ''), ar.name) AS subtitle,
         al.artwork_hash AS artworkHash,
         -bm25(tracks_fts, 10.0, 5.0, 3.0) AS score
       FROM tracks_fts
@@ -139,7 +139,8 @@ function prepareStatements(db: Database.Database) {
       LIMIT @limit
     `),
     // Albums — LIKE over what is, next to the tracks, a small set. The subtitle
-    // is the album artist; the hash is the album's own cover.
+    // is the album artist; the hash is the album's own cover. An album or artist
+    // can outlast its last track, and is not something to find while it has none.
     albums: db.prepare(`
       SELECT
         al.id AS id,
@@ -154,6 +155,7 @@ function prepareStatements(db: Database.Database) {
       FROM albums al
       LEFT JOIN artists ar ON ar.id = al.album_artist_id
       WHERE lower(al.title) LIKE @contains ${LIKE_ESCAPE_CLAUSE}
+        AND EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = al.id)
       ORDER BY score DESC, al.title COLLATE NOCASE ASC, al.id ASC
       LIMIT @limit
     `),
@@ -186,6 +188,9 @@ function prepareStatements(db: Database.Database) {
           END AS score
         FROM artists a
         WHERE lower(a.name) LIKE @contains ${LIKE_ESCAPE_CLAUSE}
+          AND (EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = a.id)
+            OR EXISTS (SELECT 1 FROM albums al JOIN tracks t ON t.album_id = al.id
+                       WHERE al.album_artist_id = a.id))
         ORDER BY score DESC, a.name COLLATE NOCASE ASC, a.id ASC
         LIMIT @limit
       ) m

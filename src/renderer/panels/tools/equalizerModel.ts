@@ -246,6 +246,19 @@ function applyPatch(band: EqualizerBand, patch: BandPatch): EqualizerBand {
   return next
 }
 
+/**
+ * A number field's text, or `null` where there is no number in it.
+ *
+ * A cleared field is the case that matters. `Number('')` is a finite zero, and
+ * committing that would take a band to the bottom of its range because its field
+ * was emptied and left.
+ */
+export function parseBandNumber(text: string): number | null {
+  if (text.trim() === '') return null
+  const value = Number(text)
+  return Number.isFinite(value) ? value : null
+}
+
 /** A new spec with one band patched; other bands, and their ids, untouched. */
 export function updateBand(spec: EqualizerSpec, id: string, patch: BandPatch): EqualizerSpec {
   return {
@@ -588,4 +601,21 @@ export function createRafBatch(
       return handle !== null
     }
   }
+}
+
+/** What deleting a preset costs, for the question that is asked first. */
+export function presetDeleteMessage(
+  presetId: string,
+  assignments: readonly { readonly presetId: string; readonly scope: { readonly kind: string } }[]
+): string {
+  const counts = (['album', 'artist', 'playlist'] as const).flatMap((kind) => {
+    const count = assignments.filter(
+      (row) => row.presetId === presetId && row.scope.kind === kind
+    ).length
+    return count === 0 ? [] : [`${count} ${kind}${count === 1 ? '' : 's'}`]
+  })
+  if (counts.length === 0) return 'The curve you are hearing stays as it is.'
+  const used =
+    counts.length === 1 ? counts[0] : `${counts.slice(0, -1).join(', ')} and ${counts.at(-1)}`
+  return `It is assigned to ${used}, which will play with your own curve instead.`
 }

@@ -1,3 +1,4 @@
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import type {
   FieldDiff,
@@ -7,6 +8,8 @@ import type {
   TagFieldDiffs,
   WritebackProgress
 } from '../../../../src/shared/tagWriteback'
+import { artworkHash } from '../../../../src/main/library/derivedArtwork'
+import { reviewedDiff } from '../../../../src/shared/tagWriteback'
 import { ABSENT_ARTWORK } from '../../../../src/shared/artwork'
 import type { WriteOutcome } from '../../../../src/main/library/writeback/engine'
 import {
@@ -186,7 +189,7 @@ describe('TagWritebackService.preview', () => {
 })
 
 describe('TagWritebackService.apply — selection', () => {
-  it('writes proposed for selected fields and the fresh current for the rest', async () => {
+  it('writes proposed for selected fields and leaves the rest alone', async () => {
     const pending = makePending(1, {
       title: changed('Old Title', 'New Title'),
       genres: genreDiff([{ key: 'a', label: 'A' }], [{ key: 'b', label: 'B' }], true)
@@ -199,9 +202,12 @@ describe('TagWritebackService.apply — selection', () => {
 
     expect(report).toMatchObject({ total: 1, written: 1, skipped: 0, failed: 0, cancelled: false })
     expect(calls).toHaveLength(1)
-    // Selected → proposed; deselected genre → the file's fresh current, not proposed.
-    expect(calls[0].desired.title).toBe('New Title')
-    expect(calls[0].desired.genres).toEqual([{ key: 'a', label: 'A' }])
+    // Selected → proposed; the deselected genre is not written at all.
+    expect(calls[0].desired).toEqual({
+      title: 'New Title',
+      artwork: { kind: 'unchanged' },
+      fields: {}
+    })
     expect(calls[0].absPath).toBe('/music/1.flac')
   })
 
@@ -232,7 +238,125 @@ describe('TagWritebackService.apply — selection', () => {
   })
 })
 
+describe('TagWritebackService.apply — only what was reviewed', () => {
+  const reviewedRow = makePending(1, { title: changed('Old', 'New'), year: changed(1999, 2001) })
+  const selection = {
+    trackId: 1,
+    fields: ['title' as const, 'year' as const],
+    reviewed: {
+      title: reviewedDiff(reviewedRow, 'title'),
+      year: reviewedDiff(reviewedRow, 'year')
+    }
+  }
+
+  async function applyTo(fresh: PendingWrite) {
+    const { source } = differFrom(new Map([[1, fresh]]))
+    const { write, calls } = recordingWrite()
+    const retired: number[] = []
+    const service = new TagWritebackService({
+      differ: source,
+      resolvePath: resolveSimple,
+      write,
+      retire: (trackId) => void retired.push(trackId)
+    })
+    const report = await service.apply([selection], noProgress)
+    return { outcome: report.outcomes[0], calls, retired }
+  }
+
+  it('refuses the whole row when a correction or the file has moved since', async () => {
+    const info = vi.spyOn(console, 'info').mockImplementation(() => {})
+    for (const title of [changed('Old', 'Edited since'), changed('Retagged since', 'New')]) {
+      const { outcome, calls, retired } = await applyTo(
+        makePending(1, { title, year: changed(1999, 2001) })
+      )
+      expect(outcome).toEqual({ trackId: 1, status: 'failed', code: 'changed' })
+      expect(calls).toHaveLength(0)
+      expect(retired).toEqual([])
+    }
+    info.mockRestore()
+  })
+
+  it('writes the row when it still matches, or when the file caught up with part of it', async () => {
+    expect((await applyTo(reviewedRow)).outcome).toEqual({ trackId: 1, status: 'written' })
+    const caughtUp = makePending(1, { title: unchanged('New'), year: changed(1999, 2001) })
+    const { outcome, calls } = await applyTo(caughtUp)
+    expect(outcome).toEqual({ trackId: 1, status: 'written' })
+    expect(calls[0]!.desired).toEqual({ year: 2001, artwork: { kind: 'unchanged' }, fields: {} })
+  })
+})
+
+describe('TagWritebackService.close', () => {
+  it('finishes and retires the file in progress, then starts nothing else', async () => {
+    const { source } = differFrom(
+      new Map([1, 2].map((id) => [id, makePending(id, { title: changed('a', 'b') })]))
+    )
+    let finishWrite: (() => void) | null = null
+    const written: string[] = []
+    const retired: number[] = []
+    const service = new TagWritebackService({
+      differ: source,
+      resolvePath: resolveSimple,
+      write: async (path) => {
+        await new Promise<void>((resolve) => (finishWrite = resolve))
+        written.push(path)
+        return okOutcome(path)
+      },
+      retire: (trackId) => void retired.push(trackId)
+    })
+    const flush = service.apply(
+      [1, 2].map((trackId) => ({ trackId, fields: ['title'] })),
+      noProgress
+    )
+    await vi.waitFor(() => expect(finishWrite).not.toBeNull())
+
+    let closed = false
+    const closing = service.close().then(() => (closed = true))
+    await Promise.resolve()
+    expect(closed).toBe(false)
+    finishWrite!()
+    await closing
+
+    expect(written).toEqual(['/music/1.flac'])
+    expect(retired).toEqual([1])
+    expect(await flush).toMatchObject({ written: 1, cancelled: true })
+    await expect(
+      service.apply([{ trackId: 2, fields: ['title'] }], noProgress)
+    ).rejects.toMatchObject({ code: 'conflict' })
+    await service.close()
+  })
+})
+
 describe('TagWritebackService.apply — outcomes never leak a path', () => {
+  it('names the hidden original beside the song when a rollback failed, without its folder', async () => {
+    const { source } = differFrom(new Map([[1, makePending(1, { title: changed('a', 'b') })]]))
+    const { write } = recordingWrite((path) => ({
+      ok: false,
+      code: 'not-restored',
+      reason: 'kept elsewhere',
+      path,
+      backup: join('/home/op/Music', '.song.oscine-wb-bak-0123456789ab.flac')
+    }))
+    const retired: number[] = []
+    const service = new TagWritebackService({
+      differ: source,
+      resolvePath: resolveSimple,
+      write,
+      retire: (trackId) => void retired.push(trackId)
+    })
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const report = await service.apply([{ trackId: 1, fields: ['title'] }], noProgress)
+    warn.mockRestore()
+
+    expect(report.outcomes[0]).toEqual({
+      trackId: 1,
+      status: 'failed',
+      code: 'not-restored',
+      keptAs: '.song.oscine-wb-bak-0123456789ab.flac'
+    })
+    expect(retired).toEqual([])
+  })
+
   it('maps an engine failure to a bare { trackId, status, code }', async () => {
     const pending = makePending(1, { title: changed('a', 'b') })
     const { source } = differFrom(new Map([[1, pending]]))
@@ -454,8 +578,14 @@ describe('writableTagsFromSelection / selectionChangesFile', () => {
     const desired = writableTagsFromSelection(pending, new Set<WritebackField>(['title', 'genres']))
     expect(desired.title).toBe('New')
     expect(desired.genres).toEqual([{ key: 'b', label: 'B' }])
-    expect(desired.year).toBe(2019) // deselected → current
+    expect('year' in desired).toBe(false) // changed, but deselected
     expect(desired.artwork).toEqual({ kind: 'unchanged' })
+  })
+
+  it('omits a selected field that does not change the file', () => {
+    const all = new Set<WritebackField>(['title', 'artist', 'album', 'trackNo', 'discNo'])
+    const desired = writableTagsFromSelection(pending, all)
+    expect(Object.keys(desired).sort()).toEqual(['artwork', 'fields', 'title'])
   })
 
   it('reports whether the selection still changes the file', () => {
@@ -504,9 +634,32 @@ describe('writableTagsFromSelection / selectionChangesFile', () => {
 describe('TagWritebackService.apply — artwork intent at flush time', () => {
   const coverChange: PendingWrite['artwork'] = {
     current: ABSENT_ARTWORK,
-    proposed: { present: true, hash: 'aa', mime: 'image/png' },
+    proposed: { present: true, hash: artworkHash(Buffer.from('chosen-cover')), mime: 'image/png' },
     changed: true
   }
+  const removal: PendingWrite['artwork'] = {
+    current: { present: true, hash: 'aa', mime: 'image/png' },
+    proposed: ABSENT_ARTWORK,
+    changed: true
+  }
+
+  it('refuses a cover chosen after the diff it was approved from', async () => {
+    const { source } = differFrom(new Map([[1, makePending(1, { artwork: coverChange })]]))
+    const { write, calls } = recordingWrite()
+    const service = new TagWritebackService({
+      differ: source,
+      resolvePath: resolveSimple,
+      write,
+      resolveArtwork: async () => ({
+        kind: 'set',
+        bytes: Buffer.from('another-cover'),
+        mime: 'image/png'
+      })
+    })
+    const report = await service.apply([{ trackId: 1, fields: ['artwork'] }], noProgress)
+    expect(report.outcomes).toEqual([{ trackId: 1, status: 'failed', code: 'changed' }])
+    expect(calls).toHaveLength(0)
+  })
 
   it('leaves pictures unchanged when the artwork field is not selected', async () => {
     const pending = makePending(1, { title: changed('Old', 'New'), artwork: coverChange })
@@ -551,7 +704,7 @@ describe('TagWritebackService.apply — artwork intent at flush time', () => {
   })
 
   it('still writes when only the artwork field is selected', async () => {
-    const pending = makePending(1, { artwork: coverChange })
+    const pending = makePending(1, { artwork: removal })
     const { source } = differFrom(new Map([[1, pending]]))
     const { write, calls } = recordingWrite()
     const service = new TagWritebackService({

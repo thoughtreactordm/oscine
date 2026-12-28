@@ -12,7 +12,7 @@ import {
   type Playlist
 } from '@shared/playlists'
 import { MAX_TAG_LABEL_LENGTH } from '@shared/tags'
-import type { PlaylistService } from '../../library/playlists/service'
+import type { PlaylistEdits, PlaylistService } from '../../library/playlists/service'
 import type { TagStore } from '../../tags/store'
 import type { JournalTarget, JournalWrite } from '../journal/journal'
 import type { AgentSessionJournal } from '../journal/session'
@@ -52,9 +52,10 @@ import { DATA_NOTE, errorResult, guarded, idInput, jsonResult, ToolInputError } 
  */
 
 export interface OrganizeDeps {
-  playlists: Pick<
-    PlaylistService,
-    | 'list'
+  playlists: Pick<PlaylistService, 'list'>
+  /** The same service's writes, synchronous as the journal needs them. */
+  edits: Pick<
+    PlaylistEdits,
     | 'create'
     | 'rename'
     | 'reorder'
@@ -162,7 +163,7 @@ export function registerOrganizeTools(
   deps: OrganizeDeps,
   session: { journal: AgentSessionJournal }
 ): RegisteredTool[] {
-  const { playlists, tags, reads } = deps
+  const { playlists, edits, tags, reads } = deps
 
   async function requirePlaylist(
     playlistId: number
@@ -224,7 +225,7 @@ export function registerOrganizeTools(
           { created: { name: clean, position } },
           {
             targets: [],
-            apply: () => playlists.create(clean),
+            apply: () => edits.create(clean),
             created: (playlist) => [{ kind: 'playlist', entityId: playlist.id, field: 'name' }]
           },
           (playlist) => ({ playlistId: playlist.id })
@@ -249,7 +250,7 @@ export function registerOrganizeTools(
           { playlistId, name: { from: playlist.name, to: clean } },
           {
             targets: [{ kind: 'playlist', entityId: playlistId, field: 'name' }],
-            apply: () => playlists.rename(playlistId, clean)
+            apply: () => edits.rename(playlistId, clean)
           }
         )
       })
@@ -278,7 +279,7 @@ export function registerOrganizeTools(
             // Only the moved playlist: moving it back is the exact inverse,
             // where restoring every shifted neighbour one by one is not.
             targets: [{ kind: 'playlist', entityId: playlistId, field: 'position' }],
-            apply: () => playlists.reorder(playlistId, to)
+            apply: () => edits.reorder(playlistId, to)
           }
         )
       })
@@ -336,7 +337,7 @@ export function registerOrganizeTools(
           {
             targets: [entriesTarget(playlistId)],
             apply: () =>
-              playlists.addTracks(
+              edits.addTracks(
                 { playlistId, trackIds: adding, insertion: where },
                 { actor: 'agent' }
               )
@@ -379,7 +380,7 @@ export function registerOrganizeTools(
           { playlistId, moved: plan.at === null ? 0 : entryIds.length, at: plan.at },
           {
             targets: [entriesTarget(playlistId)],
-            apply: () => playlists.moveEntries({ playlistId, entryIds, insertion })
+            apply: () => edits.moveEntries({ playlistId, entryIds, insertion })
           }
         )
       })
@@ -442,7 +443,7 @@ export function registerOrganizeTools(
                 ? [entriesTarget(playlistId), exclusionsTarget(playlistId)]
                 : [entriesTarget(playlistId)],
             apply: () =>
-              playlists.removeEntries(
+              edits.removeEntries(
                 { playlistId, entryIds },
                 { actor: 'agent', exclude: exclude === true }
               )
@@ -481,9 +482,9 @@ export function registerOrganizeTools(
           { playlistId, moved: moves.length, unchanged: entries.length - moves.length },
           {
             targets: [entriesTarget(playlistId)],
-            apply: async () => {
+            apply: () => {
               for (const step of moves) {
-                await playlists.moveEntries({
+                edits.moveEntries({
                   playlistId,
                   entryIds: [step.entryId],
                   insertion: step.insertion
@@ -530,7 +531,7 @@ export function registerOrganizeTools(
           },
           {
             targets: ids.map(tagsTarget),
-            apply: async () => tags.addTag(ids, norm.label, 'user')
+            apply: () => tags.addTag(ids, norm.label, 'user')
           }
         )
       })
@@ -561,7 +562,7 @@ export function registerOrganizeTools(
           { tag: tag.label, removed: carrying.length, notTagged: ids.length - carrying.length },
           {
             targets: carrying.map(tagsTarget),
-            apply: async () => tags.removeTag(carrying, tag.id)
+            apply: () => tags.removeTag(carrying, tag.id)
           }
         )
       })
@@ -619,9 +620,9 @@ export function registerOrganizeTools(
         }
         return commit(dryRun, diff, {
           targets,
-          apply: async () => {
-            if (kindChanges) await playlists.setKind(playlistId, kind)
-            if (briefChanges) await playlists.setBrief(playlistId, nextBrief)
+          apply: () => {
+            if (kindChanges) edits.setKind(playlistId, kind)
+            if (briefChanges) edits.setBrief(playlistId, nextBrief)
           }
         })
       })
@@ -661,7 +662,7 @@ export function registerOrganizeTools(
           { playlistId, agentNotes: { from: playlist.agentNotes, to: next } },
           {
             targets: [{ kind: 'playlist', entityId: playlistId, field: 'agentNotes' }],
-            apply: () => playlists.setAgentNotes(playlistId, next)
+            apply: () => edits.setAgentNotes(playlistId, next)
           }
         )
       })

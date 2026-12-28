@@ -152,6 +152,28 @@ describe('createFlacEncoder', () => {
     expect(existsSync(dest)).toBe(false)
   })
 
+  it('reports an encoder that cannot start, with no rejection left unhandled', async () => {
+    const unhandled: unknown[] = []
+    const note = (reason: unknown): void => void unhandled.push(reason)
+    process.on('unhandledRejection', note)
+    // A drive takes far longer to deliver a chunk than a spawn takes to fail.
+    async function* slow() {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      yield Buffer.alloc(2352)
+    }
+    const dest = join(dir, 'out.flac')
+    await expect(
+      createFlacEncoder({ binaryPath: join(dir, 'missing-flac') }).encode(
+        Readable.from(slow()),
+        dest,
+        { aborted: false }
+      )
+    ).rejects.toMatchObject({ code: 'nonzero-exit' })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    process.off('unhandledRejection', note)
+    expect(unhandled).toEqual([])
+  })
+
   it('refuses to start when the signal is already aborted', async () => {
     const dest = join(dir, 'track.flac')
     await expect(

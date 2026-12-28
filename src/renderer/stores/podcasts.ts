@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref, watch } from 'vue'
 import { OscineError, podcasts as podcastsApi } from '@renderer/ipc'
+import { createDeferredStarts } from '@renderer/playback/deferredStart'
 import { episodeAsTrack } from '@renderer/playback/episodeTrack'
 import { restoredTabSession, useViewSettings } from '@renderer/settings'
 import { usePlaybackStore } from '@renderer/stores/playback'
@@ -487,6 +488,9 @@ export const usePodcastsStore = defineStore('podcasts', () => {
     }
   }
 
+  /** Built on first use, so opening the podcasts view does not build the transport. */
+  let beginDeferredPlay: ReturnType<typeof createDeferredStarts> | null = null
+
   /**
    * Ensures the episode is on disk, then plays from that row through the rest
    * of the show's currently loaded list (downloading each remote row as Next
@@ -508,12 +512,18 @@ export const usePodcastsStore = defineStore('podcasts', () => {
       return
     }
 
+    const playback = usePlaybackStore()
+    beginDeferredPlay ??= createDeferredStarts(() => playback.startCount())
+    const mayStart = beginDeferredPlay()
     try {
       let ready = episode
       if (ready.downloadStatus !== 'ready') {
         ready = await podcastsApi.downloadEpisode(episodeId)
         patchEpisode(ready)
         await refreshRecent()
+        // Canceled, or overtaken: the listener has moved on to something else,
+        // and the episode is in the list as downloaded for when they want it.
+        if (ready.downloadStatus !== 'ready' || !mayStart()) return
       }
 
       const showEpisodes = episodesByPodcast.value.get(podcast.id) ?? [ready]
@@ -521,7 +531,6 @@ export const usePodcastsStore = defineStore('podcasts', () => {
       const from = start < 0 ? [ready] : showEpisodes.slice(start)
       const playable = from.filter((row) => row.id === episodeId || row.downloadStatus === 'ready')
       const tracks = playable.map((row) => episodeAsTrack(row, podcast))
-      const playback = usePlaybackStore()
       await playback.playTracks({ tracks, index: 0 })
       void setPlayed(episodeId, true)
     } catch (error) {

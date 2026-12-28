@@ -27,6 +27,8 @@ import {
   assertListFacetsQuery,
   assertListTrackIdsQuery,
   assertListTracksQuery,
+  assertGetEpisodesQuery,
+  assertSetSettingRequest,
   assertGetTracksByIdsQuery,
   assertFavoriteStateRequest,
   assertListFavoriteIdsQuery,
@@ -782,5 +784,46 @@ describe('tray now-playing IPC validation', () => {
     expect(() =>
       assertTrayNowPlaying({ title: 'x'.repeat(1001), artist: null, playing: true })
     ).toThrow(OscineError)
+  })
+})
+
+describe('assertGetEpisodesQuery', () => {
+  it('accepts episode ids in order and refuses anything else', () => {
+    expect(assertGetEpisodesQuery({ episodeIds: [3, 1] })).toEqual({ episodeIds: [3, 1] })
+    for (const query of [{}, { episodeIds: 3 }, { episodeIds: [-3] }, { episodeIds: ['3'] }]) {
+      expect(() => assertGetEpisodesQuery(query)).toThrow(OscineError)
+    }
+    expect(() =>
+      assertGetEpisodesQuery({ episodeIds: Array.from({ length: 1001 }, () => 1) })
+    ).toThrow(OscineError)
+  })
+})
+
+describe('assertSetSettingRequest', () => {
+  const preset = (n: number): unknown => ({
+    id: `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`,
+    name: `Preset ${n}`,
+    spec: {
+      enabled: true,
+      preampDb: -6.5,
+      bands: Array.from({ length: 12 }, (_, band) => ({
+        id: `11111111-1111-4111-8111-${String(band).padStart(12, '0')}`,
+        type: 'peaking',
+        frequencyHz: 1000,
+        gainDb: -3.5,
+        q: 0.707,
+        enabled: true
+      }))
+    }
+  })
+
+  it('takes a long list of equalizer presets', () => {
+    const value = Array.from({ length: 500 }, (_, n) => preset(n))
+    expect(assertSetSettingRequest({ key: 'audio.eq.presets', value }).value).toEqual(value)
+  })
+
+  it('holds every other key to the ordinary ceiling', () => {
+    const value = Array.from({ length: 500 }, (_, n) => preset(n))
+    expect(() => assertSetSettingRequest({ key: 'audio.eq.active', value })).toThrow(OscineError)
   })
 })

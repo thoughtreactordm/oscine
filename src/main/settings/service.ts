@@ -13,7 +13,7 @@
  */
 
 import type BetterSqlite3 from 'better-sqlite3'
-import { readFile, writeFile } from 'node:fs/promises'
+import { readFile } from 'node:fs/promises'
 import { basename } from 'node:path'
 import { OscineError } from '@shared/errors'
 import {
@@ -47,6 +47,7 @@ import {
   SETTINGS_PROFILE_FILE_NAME,
   SETTINGS_REGISTRY
 } from '@shared/settings'
+import { writeFileAtomic } from '../fileWrites'
 import { SettingsStore, type WriteEntry } from './store'
 
 export interface SettingsService {
@@ -279,9 +280,7 @@ export class SqliteSettingsService implements SettingsService {
 
     const assignments: SettingAssignment[] =
       descriptor && descriptor.scope === 'durable'
-        ? rows
-            .filter((row) => descriptor.cascade.includes(row.scope.kind))
-            .map((row) => ({ scope: row.scope, stored: row.stored }))
+        ? rows.filter((row) => descriptor.cascade.includes(row.scope.kind))
         : []
 
     return { key, assignments, notices: malformed }
@@ -408,7 +407,7 @@ export class SqliteSettingsService implements SettingsService {
       // Indented and newline-terminated: the format is advertised as
       // human-readable, and a file meant to be read in a diff or a bug report is
       // not one to minify.
-      await writeFile(destination, `${JSON.stringify(profile, null, 2)}\n`, 'utf8')
+      await writeFileAtomic(destination, `${JSON.stringify(profile, null, 2)}\n`)
     } catch (error) {
       // The path is logged in main and deliberately not forwarded: an
       // `IpcErrorPayload` never carries one. See `toSafeError`.
@@ -512,7 +511,10 @@ export class SqliteSettingsService implements SettingsService {
   private resetTargets(key?: string, category?: string): readonly SettingDescriptor[] {
     if (key !== undefined) return [this.requireDurable(key)]
 
-    const durable = this.registry.filter((descriptor) => descriptor.scope === 'durable')
+    // A sweep, which passes over what the operator made. See `authored`.
+    const durable = this.registry.filter(
+      (descriptor) => descriptor.scope === 'durable' && !descriptor.authored
+    )
     if (category === undefined) return durable
 
     if (!SETTING_CATEGORIES.some((entry) => entry.id === category)) {

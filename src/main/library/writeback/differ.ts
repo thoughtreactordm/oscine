@@ -2,8 +2,14 @@ import type Database from 'better-sqlite3'
 import { artworkRef } from '@shared/artwork'
 import type { PendingWrite } from '@shared/tagWriteback'
 import { toAbsPath } from '../../db/paths'
-import type { MetadataReader } from '../metadata'
-import { readTrackTags } from '../metadata'
+import { artworkHash } from '../derivedArtwork'
+import {
+  readEmbeddedArtwork,
+  readTrackTags,
+  resolveFrontCover,
+  type EmbeddedArtworkReader,
+  type MetadataReader
+} from '../metadata'
 import { TagOverrideStore } from '../overrides/tagOverrides'
 import {
   computePendingWrite,
@@ -35,6 +41,11 @@ import { readTagFields, type TagFieldReader } from './genericFields'
  * the writer writes and verify compares — and only when the track carries a
  * flushable `track_tag_overrides` correction, and only for those keys. A track
  * with grouped corrections alone never opens the file twice.
+ *
+ * The cover is read from the file too, and only for a track with a cover
+ * correction. The album's cover will not do as a stand-in: it comes from whichever
+ * track or folder image the album settled on, so a chosen cover that matched it
+ * read as already written, and was dropped without ever reaching this file.
  */
 export class TagWritebackDiffer {
   private readonly statements: ReturnType<typeof prepareStatements>
@@ -43,7 +54,8 @@ export class TagWritebackDiffer {
   constructor(
     db: Database.Database,
     private readonly readTags: MetadataReader = readTrackTags,
-    private readonly readFields: TagFieldReader = readTagFields
+    private readonly readFields: TagFieldReader = readTagFields,
+    private readonly readArtwork: EmbeddedArtworkReader = readEmbeddedArtwork
   ) {
     this.statements = prepareStatements(db)
     this.tagOverrides = new TagOverrideStore(db)
@@ -75,7 +87,7 @@ export class TagWritebackDiffer {
     const userTags = this.statements.userTags.all(trackId) as WritebackUserTag[]
     const artworkRow = this.statements.artwork.get(trackId) as
       | {
-          fileHash: string | null
+          albumHash: string | null
           overrideHash: string | null
           overrideMime: string | null
           hasOverride: number
@@ -86,17 +98,21 @@ export class TagWritebackDiffer {
     const fileFields =
       genericKeys.length === 0 ? undefined : await this.readFields(absPath, genericKeys)
 
+    const corrected = artworkRow !== undefined && artworkRow.hasOverride === 1
+    const front = corrected ? resolveFrontCover(await this.readArtwork(absPath)) : null
+
     return computePendingWrite({
       trackId,
       file,
       override,
       userTags,
       canonicalize,
-      fileArtwork: artworkRef(artworkRow?.fileHash ?? null),
-      artworkOverride:
-        artworkRow !== undefined && artworkRow.hasOverride === 1
-          ? { imageHash: artworkRow.overrideHash, mime: artworkRow.overrideMime }
-          : null,
+      fileArtwork: corrected
+        ? artworkRef(front === null ? null : artworkHash(front.bytes), front?.format ?? null)
+        : artworkRef(artworkRow?.albumHash ?? null),
+      artworkOverride: corrected
+        ? { imageHash: artworkRow.overrideHash, mime: artworkRow.overrideMime }
+        : null,
       tagOverrides,
       fileFields
     })
@@ -126,12 +142,12 @@ function prepareStatements(db: Database.Database) {
       WHERE tt.track_id = ? AND tt.source IN ('user', 'suggested')
       ORDER BY t.label COLLATE NOCASE, t.id
     `),
-    // W16-12: the file's last-known cover (album hash the thumbnail cache
-    // already holds) and the override row. `hasOverride` distinguishes a
+    // W16-12: the album's cover, shown for a track with no cover correction, and
+    // the override row. `hasOverride` distinguishes a
     // clear (row, NULL hash) from absent (no row) — the CASE on image_hash
     // alone cannot, because both look like NULL.
     artwork: db.prepare(`
-      SELECT al.artwork_hash AS fileHash,
+      SELECT al.artwork_hash AS albumHash,
              awo.image_hash AS overrideHash,
              awo.mime AS overrideMime,
              awo.track_id IS NOT NULL AS hasOverride

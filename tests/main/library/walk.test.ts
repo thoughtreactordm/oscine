@@ -6,6 +6,7 @@ import {
   fileStem,
   hasSupportedExtension,
   isSkippedDirectory,
+  listLibraryDirectories,
   walkAudioFiles
 } from '../../../src/main/library/walk'
 
@@ -208,6 +209,28 @@ describe('walkAudioFiles and symlinks', () => {
 
     // The assertion that matters is that this returns at all.
     expect(await collect()).toEqual(['Artist/a.mp3'])
+  })
+
+  it('lists a folder under its own name, not under a link to it', async ({ skip }) => {
+    touch('Zeppelin/a.mp3')
+    touch('Other/b.mp3')
+    // Named to be met first, in either order of the two.
+    if (!trySymlink(join(root, 'Zeppelin'), join(root, 'Best'), 'dir')) skip()
+    trySymlink(join(root, 'Zeppelin'), join(root, 'Other', 'Same'), 'dir')
+
+    expect(await collect()).toEqual(['Other/b.mp3', 'Zeppelin/a.mp3'])
+    expect((await listLibraryDirectories(root)).sort()).toEqual([
+      root,
+      join(root, 'Other'),
+      join(root, 'Zeppelin')
+    ])
+  })
+
+  it('follows a link to a folder that is skipped by its own name', async ({ skip }) => {
+    touch('.store/a.mp3')
+    if (!trySymlink(join(root, '.store'), join(root, 'Shown'), 'dir')) skip()
+
+    expect(await collect()).toEqual(['Shown/a.mp3'])
   })
 
   it('ignores a dangling link without failing the walk', async ({ skip }) => {

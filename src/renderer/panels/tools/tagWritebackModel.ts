@@ -8,6 +8,8 @@ import type {
 import {
   WRITEBACK_FIELDS,
   isGroupedWritebackField,
+  reviewedDiff,
+  writebackFieldDiff,
   type GroupedWritebackField,
   type WritebackField
 } from '@shared/tagWriteback'
@@ -60,27 +62,7 @@ function genericDiff(pending: PendingWrite, key: string): FieldDiff<TagFieldValu
 
 /** Whether one field of a pending write differs from the file — the `changed` flag. */
 export function fieldChanged(pending: PendingWrite, field: WritebackField): boolean {
-  if (!isGroupedWritebackField(field)) return genericDiff(pending, field)?.changed ?? false
-  switch (field) {
-    case 'title':
-      return pending.title.changed
-    case 'artist':
-      return pending.artist.changed
-    case 'albumArtist':
-      return pending.albumArtist.changed
-    case 'album':
-      return pending.album.changed
-    case 'trackNo':
-      return pending.trackNo.changed
-    case 'discNo':
-      return pending.discNo.changed
-    case 'year':
-      return pending.year.changed
-    case 'genres':
-      return pending.genres.changed
-    case 'artwork':
-      return pending.artwork.changed
-  }
+  return writebackFieldDiff(pending, field)?.changed ?? false
 }
 
 /** Every writable key in canonical order: the grouped columns, then the registry's. */
@@ -148,6 +130,60 @@ export function initialSelection(
     map.set(pending.trackId, fields)
   }
   return map
+}
+
+/** What the operator last had a field at, and the diff they were looking at. */
+interface FieldChoice {
+  readonly checked: boolean
+  readonly reviewed: string
+}
+
+/** Every choice the review has shown, by track and field, for the life of the store. */
+export type ReviewChoices = Map<number, Map<WritebackField, FieldChoice>>
+
+/** Writes down how each field on screen is checked, before the rows are replaced. */
+export function rememberChoices(
+  choices: ReviewChoices,
+  pendings: readonly PendingWrite[],
+  selection: SelectionMap
+): void {
+  for (const pending of pendings) {
+    const row = choices.get(pending.trackId) ?? new Map<WritebackField, FieldChoice>()
+    for (const field of changedFields(pending)) {
+      row.set(field, {
+        checked: selection.get(pending.trackId)?.has(field) ?? false,
+        reviewed: reviewedDiff(pending, field)
+      })
+    }
+    choices.set(pending.trackId, row)
+  }
+}
+
+/**
+ * The selection for freshly loaded rows: {@link initialSelection}, except where the
+ * operator has already chosen.
+ *
+ * A field they unchecked stays unchecked, whatever its value is by now. Checking it
+ * again for them would write a correction they turned down. One they checked stays
+ * checked while it shows the same diff; a new diff starts from the default, which
+ * is what keeps a row that is offered but not pre-checked from slipping in on an
+ * older yes.
+ */
+export function carriedSelection(
+  pendings: readonly PendingWrite[],
+  choices: ReviewChoices
+): SelectionMap {
+  const selection = initialSelection(pendings)
+  for (const pending of pendings) {
+    const fields = selection.get(pending.trackId)
+    for (const [field, choice] of choices.get(pending.trackId) ?? []) {
+      if (!choice.checked) fields?.delete(field)
+      else if (fieldChanged(pending, field) && choice.reviewed === reviewedDiff(pending, field)) {
+        fields?.add(field)
+      }
+    }
+  }
+  return selection
 }
 
 /**
@@ -249,6 +285,19 @@ export function partialAlbumsAfterApply(
   })
 }
 
+/** How many rows a flush refused because they were no longer what the review showed. */
+export function changedSinceReview(outcomes: readonly WritebackOutcome[]): number {
+  return outcomes.filter((outcome) => outcome.status === 'failed' && outcome.code === 'changed')
+    .length
+}
+
+/** The hidden files that hold the originals a flush could not put back. */
+export function notRestoredFiles(outcomes: readonly WritebackOutcome[]): string[] {
+  return outcomes.flatMap((outcome) =>
+    outcome.status === 'failed' && outcome.keptAs !== undefined ? [outcome.keptAs] : []
+  )
+}
+
 /** What a skipped album's reason means, for the stage notice. */
 export const STAGE_SKIP_LABELS: Record<ReplayGainStageSkipReason, string> = {
   unmeasured: 'not fully measured yet',
@@ -288,7 +337,8 @@ export function stageNotice(result: ReplayGainStageResult): string {
  *
  * A track the operator deselected entirely is dropped — the wire carries only
  * the writes that were asked for, which is what {@link WritebackSelection}'s
- * contract promises main.
+ * contract promises main. Each field goes with a mark of the diff it was approved
+ * from, so main can refuse one that has changed since.
  */
 export function buildSelections(
   pendings: readonly PendingWrite[],
@@ -301,7 +351,10 @@ export function buildSelections(
     const selected = selection.get(pending.trackId)
     if (selected === undefined || selected.size === 0) continue
     const fields = order.filter((field) => selected.has(field))
-    if (fields.length > 0) out.push({ trackId: pending.trackId, fields })
+    if (fields.length === 0) continue
+    const reviewed: Partial<Record<WritebackField, string>> = {}
+    for (const field of fields) reviewed[field] = reviewedDiff(pending, field)
+    out.push({ trackId: pending.trackId, fields, reviewed })
   }
   return out
 }
@@ -425,13 +478,15 @@ export function fieldText(
       }
     case 'artist':
       return {
-        current: formatScalar(pending.artist.current),
-        proposed: formatScalar(pending.artist.proposed)
+        current: formatScalar(pending.artist.currentFull ?? pending.artist.current),
+        proposed: pending.artist.proposedNames?.join('; ') ?? formatScalar(pending.artist.proposed)
       }
     case 'albumArtist':
       return {
-        current: formatScalar(pending.albumArtist.current),
-        proposed: formatScalar(pending.albumArtist.proposed)
+        current: formatScalar(pending.albumArtist.currentFull ?? pending.albumArtist.current),
+        proposed:
+          pending.albumArtist.proposedNames?.join('; ') ??
+          formatScalar(pending.albumArtist.proposed)
       }
     case 'album':
       return {
@@ -450,7 +505,7 @@ export function fieldText(
       }
     case 'year':
       return {
-        current: formatScalar(pending.year.current),
+        current: formatScalar(pending.year.currentFull ?? pending.year.current),
         proposed: formatScalar(pending.year.proposed)
       }
     case 'genres':

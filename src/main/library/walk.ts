@@ -1,6 +1,6 @@
 import type { Dirent } from 'node:fs'
 import { readdir, realpath, stat } from 'node:fs/promises'
-import { extname, join } from 'node:path'
+import { extname, isAbsolute, join, relative, sep } from 'node:path'
 import { toRelPath } from '../db/paths'
 
 /**
@@ -109,11 +109,12 @@ export async function listLibraryDirectories(
   onError: WalkErrorHandler = () => {}
 ): Promise<string[]> {
   const directories: string[] = []
-  await collectDirectories(rootPath, new Set<string>(), directories, onError)
+  await collectDirectories(rootPath, rootPath, new Set<string>(), directories, onError)
   return directories
 }
 
 async function collectDirectories(
+  rootPath: string,
   dirPath: string,
   visited: Set<string>,
   directories: string[],
@@ -151,9 +152,30 @@ async function collectDirectories(
       }
     }
     if (isDirectory) {
-      await collectDirectories(childPath, visited, directories, onError)
+      if (entry.isSymbolicLink() && (await leadsBackInside(rootPath, childPath))) continue
+      await collectDirectories(rootPath, childPath, visited, directories, onError)
     }
   }
+}
+
+/**
+ * Whether a link leads to a folder that the walk also reaches by its own name.
+ *
+ * Its songs belong under that name. Left to whichever is met first, adding a
+ * link could turn every track of the real folder into a deleted one, because a
+ * folder is only walked once. A target the walk skips, such as a hidden folder,
+ * has no other name here and is walked through its link.
+ */
+export async function leadsBackInside(rootPath: string, linkPath: string): Promise<boolean> {
+  let within: string
+  try {
+    within = relative(await realpath(rootPath), await realpath(linkPath))
+  } catch {
+    return false
+  }
+  if (isAbsolute(within)) return false
+  const segments = within.split(sep).filter((segment) => segment !== '')
+  return segments[0] !== '..' && !segments.some(isSkippedDirectory)
 }
 
 async function* walkDirectory(
@@ -205,6 +227,7 @@ async function* walkDirectory(
 
     if (isDirectory) {
       if (isSkippedDirectory(entry.name)) continue
+      if (entry.isSymbolicLink() && (await leadsBackInside(rootPath, childPath))) continue
       yield* walkDirectory(rootPath, childPath, visited, onError)
       continue
     }

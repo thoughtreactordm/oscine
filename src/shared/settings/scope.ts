@@ -144,6 +144,12 @@ export interface GetSettingOverridesRequest {
 export interface SettingAssignment {
   scope: { kind: SettingEntityKind; id: number }
   stored: StoredSetting
+  /**
+   * The entity's own name. For one with no tracks at the moment, whose folder was
+   * removed: no listing will answer for it, and the override is kept until it is
+   * back.
+   */
+  name?: string
 }
 
 /**

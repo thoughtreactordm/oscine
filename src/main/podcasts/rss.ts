@@ -1,14 +1,9 @@
-/* eslint-disable oscine/no-windows-path-literals -- regex metacharacter escapes, not filesystem paths */
+import { asArray, getAttr, getChild, nodeHtmlText, nodePlainText, xmlParser } from './xml'
 
 /**
- * Minimal podcast RSS parser.
+ * Podcast RSS 2.0 + iTunes parser backed by `fast-xml-parser`.
  *
- * Enough of RSS 2.0 + the itunes namespace for subscribe/refresh. Tags we do
- * not understand are ignored — that is how Podcasting 2.0 stays backward
- * compatible, and how this file stays small.
- *
- * No XML dependency: feeds in the wild are messy, and a purpose-built extractor
- * with tests beats pulling a general parser for five tags.
+ * Unknown extension tags (Podcasting 2.0, etc.) are naturally ignored.
  */
 
 export interface ParsedFeedEpisode {
@@ -39,57 +34,70 @@ export class RssParseError extends Error {
 }
 
 export function parsePodcastRss(xml: string): ParsedFeed {
-  const channel = firstTag(xml, 'channel')
-  if (channel === null) {
+  let parsed: Record<string, unknown>
+  try {
+    parsed = xmlParser.parse(xml) as Record<string, unknown>
+  } catch {
+    throw new RssParseError('This does not look like a podcast feed (malformed XML).')
+  }
+
+  const channel = findChannel(parsed)
+  if (!channel) {
     throw new RssParseError('This does not look like a podcast feed (no channel).')
   }
 
-  const title = textContent(channel, 'title')?.trim()
+  const title = nodePlainText(getChild(channel, 'title'))
   if (!title) {
     throw new RssParseError('This feed has no title.')
   }
 
   const author =
-    textContent(channel, 'itunes:author') ??
-    textContent(channel, 'author') ??
-    textContent(channel, 'managingEditor')
+    nodePlainText(getChild(channel, 'itunes:author')) ??
+    nodePlainText(getChild(channel, 'author')) ??
+    nodePlainText(getChild(channel, 'managingEditor'))
 
-  const description = textContent(channel, 'description') ?? textContent(channel, 'itunes:summary')
+  const description =
+    nodeHtmlText(getChild(channel, 'description')) ??
+    nodeHtmlText(getChild(channel, 'itunes:summary'))
 
-  const siteUrl = firstHttpHref(channel) ?? textContent(channel, 'link')
+  const siteUrl = firstHttpHref(getChild(channel, 'link'))
 
-  const imageBlock = firstTag(channel, 'image')
-  const artworkUrl =
-    attrInTag(channel, 'itunes:image', 'href') ??
-    (imageBlock ? textContent(imageBlock, 'url') : null)
+  const itunesImage = asArray(getChild(channel, 'itunes:image'))[0]
+  const imageBlock = asArray(getChild(channel, 'image'))[0]
+  const imageBlockUrl =
+    imageBlock && typeof imageBlock === 'object'
+      ? nodePlainText(getChild(imageBlock as Record<string, unknown>, 'url'))
+      : null
+  const artworkUrl = getAttr(itunesImage, 'href') ?? imageBlockUrl
 
   const episodes: ParsedFeedEpisode[] = []
-  for (const item of allTags(channel, 'item')) {
-    const enclosureUrl = attrInTag(item, 'enclosure', 'url')
+  for (const rawItem of asArray(getChild(channel, 'item'))) {
+    if (!rawItem || typeof rawItem !== 'object') continue
+    const item = rawItem as Record<string, unknown>
+    const enclosure = asArray(getChild(item, 'enclosure'))[0]
+    const enclosureUrl = getAttr(enclosure, 'url')?.trim()
     if (!enclosureUrl || !/^https?:\/\//i.test(enclosureUrl)) continue
 
-    const itemTitle = textContent(item, 'title')?.trim() || 'Untitled episode'
-    const guid =
-      textContent(item, 'guid')?.trim() ||
-      enclosureUrl ||
-      `${itemTitle}:${textContent(item, 'pubDate') ?? ''}`
+    const itemTitle = nodePlainText(getChild(item, 'title')) || 'Untitled episode'
+    const guid = nodePlainText(getChild(item, 'guid')) || enclosureUrl
 
-    const enclosureType = attrInTag(item, 'enclosure', 'type')
-    const lengthRaw = attrInTag(item, 'enclosure', 'length')
+    const lengthRaw = getAttr(enclosure, 'length')
     const enclosureSize = lengthRaw && /^\d+$/.test(lengthRaw) ? Number(lengthRaw) : null
 
-    const pubDateRaw = textContent(item, 'pubDate')
+    const pubDateRaw = nodePlainText(getChild(item, 'pubDate'))
     const pubParsed = pubDateRaw ? Date.parse(pubDateRaw) : Number.NaN
     const pubDateMs = Number.isFinite(pubParsed) ? pubParsed : null
 
     episodes.push({
       guid,
       title: itemTitle,
-      description: textContent(item, 'description') ?? textContent(item, 'itunes:summary'),
+      description:
+        nodeHtmlText(getChild(item, 'description')) ??
+        nodeHtmlText(getChild(item, 'itunes:summary')),
       pubDateMs,
-      durationMs: parseItunesDuration(textContent(item, 'itunes:duration')),
+      durationMs: parseItunesDuration(nodePlainText(getChild(item, 'itunes:duration'))),
       enclosureUrl,
-      enclosureType,
+      enclosureType: getAttr(enclosure, 'type') ?? null,
       enclosureSize
     })
   }
@@ -106,6 +114,22 @@ export function parsePodcastRss(xml: string): ParsedFeed {
     artworkUrl: artworkUrl?.trim() || null,
     episodes
   }
+}
+
+function findChannel(root: Record<string, unknown>): Record<string, unknown> | null {
+  const direct = asArray(getChild(root, 'channel'))[0]
+  if (direct && typeof direct === 'object') return direct as Record<string, unknown>
+  const rss = asArray(getChild(root, 'rss'))[0]
+  if (rss && typeof rss === 'object') {
+    const channel = asArray(getChild(rss as Record<string, unknown>, 'channel'))[0]
+    if (channel && typeof channel === 'object') return channel as Record<string, unknown>
+  }
+  const rdf = asArray(getChild(root, 'rdf:RDF'))[0]
+  if (rdf && typeof rdf === 'object') {
+    const channel = asArray(getChild(rdf as Record<string, unknown>, 'channel'))[0]
+    if (channel && typeof channel === 'object') return channel as Record<string, unknown>
+  }
+  return null
 }
 
 /** itunes:duration is seconds, or H:MM:SS / M:SS. */
@@ -129,81 +153,14 @@ export function parseItunesDuration(raw: string | null | undefined): number | nu
   return null
 }
 
-function firstTag(xml: string, name: string): string | null {
-  const re = new RegExp(`<${escapeName(name)}(?:\\s[^>]*)?>([\\s\\S]*?)</${escapeName(name)}>`, 'i')
-  const match = re.exec(xml)
-  return match?.[1] ?? null
-}
-
-function allTags(xml: string, name: string): string[] {
-  const re = new RegExp(
-    `<${escapeName(name)}(?:\\s[^>]*)?>([\\s\\S]*?)</${escapeName(name)}>`,
-    'gi'
-  )
-  const out: string[] = []
-  let match: RegExpExecArray | null
-  while ((match = re.exec(xml)) !== null) {
-    if (match[1] !== undefined) out.push(match[1])
+/** Prefer the channel's HTML http(s) link over atom self-links; reject non-http schemes. */
+function firstHttpHref(links: unknown): string | null {
+  let href: string | null = null
+  for (const link of asArray(links)) {
+    const text = nodePlainText(link) ?? ''
+    if (/^https?:\/\//i.test(text)) return text
+    const attr = getAttr(link, 'href')
+    if (href === null && attr && /^https?:\/\//i.test(attr)) href = attr
   }
-  return out
-}
-
-function textContent(scope: string, name: string): string | null {
-  const cdata = new RegExp(
-    `<${escapeName(name)}(?:\\s[^>]*)?>\\s*<!\\[CDATA\\[([\\s\\S]*?)\\]\\]>\\s*</${escapeName(name)}>`,
-    'i'
-  )
-  const cdataMatch = cdata.exec(scope)
-  if (cdataMatch?.[1] !== undefined) {
-    return decodeEntities(stripTags(cdataMatch[1]).trim())
-  }
-
-  const plain = new RegExp(
-    `<${escapeName(name)}(?:\\s[^>]*)?>([\\s\\S]*?)</${escapeName(name)}>`,
-    'i'
-  )
-  const match = plain.exec(scope)
-  if (match?.[1] === undefined) return null
-  return decodeEntities(stripTags(match[1]).trim())
-}
-
-function attrInTag(xml: string, name: string, attr: string): string | null {
-  const re = new RegExp(`<${escapeName(name)}\\b([^>]*?)\\/?>`, 'i')
-  const match = re.exec(xml)
-  if (match?.[1] === undefined) return null
-  const attrs = match[1]
-  const quoted = new RegExp(`${escapeName(attr)}\\s*=\\s*["']([^"']+)["']`, 'i')
-  const value = quoted.exec(attrs)
-  return value?.[1] ? decodeEntities(value[1]) : null
-}
-
-/** Prefer the channel's HTML link over atom self-links. */
-function firstHttpHref(channel: string): string | null {
-  const links = allTags(channel, 'link')
-  for (const link of links) {
-    const trimmed = stripTags(link).trim()
-    if (/^https?:\/\//i.test(trimmed)) return decodeEntities(trimmed)
-  }
-  // Self-closing / attribute form: <link href="…"/>
-  const href = attrInTag(channel, 'link', 'href')
-  if (href && /^https?:\/\//i.test(href)) return href
-  return null
-}
-
-function stripTags(value: string): string {
-  return value.replace(/<[^>]+>/g, '')
-}
-
-function decodeEntities(value: string): string {
-  return value
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&apos;/g, "'")
-    .replace(/&#39;/g, "'")
-    .replace(/&amp;/g, '&')
-}
-
-function escapeName(name: string): string {
-  return name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return href
 }

@@ -54,11 +54,27 @@ describe('artwork originals store', () => {
     expect(files).toEqual([a])
   })
 
+  it('takes overlapping saves of one cover, and a sweep racing a save', async () => {
+    const bytes = Buffer.from('dropped-twice')
+    const hash = artworkHash(bytes)
+    const saves = await Promise.all([store.put(bytes), store.put(bytes), store.put(bytes)])
+    expect(saves).toEqual([hash, hash, hash])
+
+    const referenced = new Set<string>()
+    const chosen = Buffer.from('chosen-during-a-sweep')
+    await Promise.all([
+      store.put(chosen, (stored) => referenced.add(stored)),
+      store.gc(() => referenced)
+    ])
+    expect(await store.has(artworkHash(chosen))).toBe(true)
+    expect(await store.has(hash)).toBe(false)
+  })
+
   it('gc drops an unreferenced original and keeps a referenced one', async () => {
     const kept = await store.put(Buffer.from('still-chosen'))
     const orphan = await store.put(Buffer.from('override-was-retired'))
 
-    const removed = await store.gc(new Set([kept]))
+    const removed = await store.gc(() => new Set([kept]))
 
     expect(removed).toBe(1)
     expect(await store.has(kept)).toBe(true)
@@ -69,7 +85,7 @@ describe('artwork originals store', () => {
     await store.put(Buffer.from('one'))
     await store.put(Buffer.from('two'))
 
-    expect(await store.gc(new Set())).toBe(2)
+    expect(await store.gc(() => new Set())).toBe(2)
     expect(await readdir(join(dir, 'artwork-originals'))).toEqual([])
   })
 
@@ -77,13 +93,13 @@ describe('artwork originals store', () => {
     const kept = await store.put(Buffer.from('complete'))
     await writeFile(join(dir, 'artwork-originals', `${kept}.tmp`), 'half a write')
 
-    const removed = await store.gc(new Set([kept]))
+    const removed = await store.gc(() => new Set([kept]))
 
     expect(removed).toBe(1)
     expect(await readdir(join(dir, 'artwork-originals'))).toEqual([kept])
   })
 
   it('gc on a store that was never written is a no-op, not an error', async () => {
-    expect(await store.gc(new Set())).toBe(0)
+    expect(await store.gc(() => new Set())).toBe(0)
   })
 })

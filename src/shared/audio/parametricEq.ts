@@ -81,14 +81,26 @@ function toFinite(raw: string | undefined): number | null {
   return Number.isFinite(value) ? value : null
 }
 
-const PREAMP = /^\s*Preamp:\s*(-?\d+(?:\.\d+)?)\s*dB/i
-// "Filter 1: ON PK Fc 105 Hz Gain 5.5 dB Q 0.70" — Gain and Q are optional so a
-// bare low/high-pass line still parses.
+const PREAMP_LINE = /^\s*Preamp:\s*(.*?)\s*$/i
+const PREAMP = /^([+-]?\d+(?:\.\d+)?)\s*dB/i
+// "Filter 1: ON PK Fc 105 Hz Gain 5.5 dB Q 0.70". Matched in two steps, the line
+// and then its settings, and the settings to their end: a value this cannot read
+// has to fail the line, where an optional group would skip it and take the default.
+const FILTER_LINE = /^\s*Filter\s*\d*\s*:\s*(ON|OFF)\s+(.*?)\s*$/i
+// Gain and Q are optional so a bare low/high-pass line still parses.
 const FILTER =
-  /^\s*Filter\s+\d+:\s*(ON|OFF)\s+([A-Za-z]+)\s+Fc\s+(-?\d+(?:\.\d+)?)\s*Hz(?:\s+Gain\s+(-?\d+(?:\.\d+)?)\s*dB)?(?:\s+Q\s+(-?\d+(?:\.\d+)?))?/i
+  /^([A-Za-z]+)\s+Fc\s+([+-]?\d+(?:\.\d+)?)\s*Hz(?:\s+Gain\s+([+-]?\d+(?:\.\d+)?)\s*dB)?(?:\s+Q\s+(\d+(?:\.\d+)?)|\s+BW\s+Oct\s+(\d+(?:\.\d+)?))?\s*(?:#.*)?$/i
+/** What Room EQ Wizard writes for a slot that holds no filter. */
+const EMPTY_SLOT = /^None\b/i
 
 /** A missing Q (a bare pass filter) defaults here — a mild, standard knee. */
 const DEFAULT_Q = 0.707
+
+/** The Q of a filter given as a bandwidth in octaves. */
+function qFromOctaves(octaves: number): number {
+  const ratio = Math.pow(2, octaves)
+  return Math.sqrt(ratio) / (ratio - 1)
+}
 
 /**
  * Parse an APO/AutoEq parametric profile, or `null` when the text carries no
@@ -108,11 +120,11 @@ export function parseParametricEq(
   let overflow = 0
 
   for (const line of text.split(/\r?\n/)) {
-    const preampMatch = PREAMP.exec(line)
-    if (preampMatch) {
-      const value = toFinite(preampMatch[1])
+    const preampLine = PREAMP_LINE.exec(line)
+    if (preampLine) {
+      const value = toFinite(PREAMP.exec(preampLine[1])?.[1])
       if (value === null) {
-        warnings.push('Ignored a pre-amp value that was not a number.')
+        warnings.push(`Ignored a pre-amp it could not read (${preampLine[1]}).`)
       } else {
         preampDb = clamp(value, -EQUALIZER_GAIN_DB_LIMIT, EQUALIZER_GAIN_DB_LIMIT)
         sawPreamp = true
@@ -120,18 +132,26 @@ export function parseParametricEq(
       continue
     }
 
-    const filterMatch = FILTER.exec(line)
-    if (!filterMatch) continue
+    const filterLine = FILTER_LINE.exec(line)
+    if (!filterLine) continue
     sawFilterLine = true
+    const settings = filterLine[2]
+    if (EMPTY_SLOT.test(settings)) continue
 
-    const token = filterMatch[2].toUpperCase()
-    const type = TYPE_BY_TOKEN[token]
-    if (type === undefined) {
-      warnings.push(`Skipped an unsupported filter type (${filterMatch[2]}).`)
+    const filterMatch = FILTER.exec(settings)
+    if (!filterMatch) {
+      warnings.push(`Skipped a filter it does not support (${settings}).`)
       continue
     }
 
-    const frequencyRaw = toFinite(filterMatch[3])
+    const token = filterMatch[1].toUpperCase()
+    const type = TYPE_BY_TOKEN[token]
+    if (type === undefined) {
+      warnings.push(`Skipped an unsupported filter type (${filterMatch[1]}).`)
+      continue
+    }
+
+    const frequencyRaw = toFinite(filterMatch[2])
     if (frequencyRaw === null) {
       warnings.push('Skipped a filter with no readable frequency.')
       continue
@@ -142,15 +162,16 @@ export function parseParametricEq(
       continue
     }
 
-    const gainRaw = toFinite(filterMatch[4]) ?? 0
-    const qRaw = toFinite(filterMatch[5]) ?? DEFAULT_Q
+    const gainRaw = toFinite(filterMatch[3]) ?? 0
+    const octaves = toFinite(filterMatch[5])
+    const qRaw = toFinite(filterMatch[4]) ?? (octaves ? qFromOctaves(octaves) : DEFAULT_Q)
     bands.push({
       id: newId(),
       type,
       frequencyHz: clamp(frequencyRaw, EQUALIZER_FREQUENCY_MIN_HZ, EQUALIZER_FREQUENCY_MAX_HZ),
       gainDb: clamp(gainRaw, -EQUALIZER_GAIN_DB_LIMIT, EQUALIZER_GAIN_DB_LIMIT),
       q: clamp(qRaw, EQUALIZER_Q_MIN, EQUALIZER_Q_MAX),
-      enabled: filterMatch[1].toUpperCase() === 'ON'
+      enabled: filterLine[1].toUpperCase() === 'ON'
     })
   }
 

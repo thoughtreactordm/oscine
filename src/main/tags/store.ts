@@ -99,6 +99,7 @@ export class TagStore {
     renameInPlace: Database.Statement<{ id: number; key: string; label: string }>
     renameLabel: Database.Statement<{ id: number; label: string }>
     repointForMerge: Database.Statement<{ source: number; target: number }>
+    promoteForMerge: Database.Statement<{ source: number; target: number }>
   }
 
   private readonly addTransaction: (params: {
@@ -243,7 +244,15 @@ export class TagStore {
       // assignment to the target, and no duplicate was ever visible.
       repointForMerge: db.prepare(
         'UPDATE OR IGNORE track_tags SET tag_id = @target WHERE tag_id = @source'
-      )
+      ),
+      // Where a track carries both, the target's row is the one that stays, and its
+      // `source` with it. An operator's tag folded into a suggestion is still the
+      // operator's: the same promotion `insertJoin` makes, and never the reverse.
+      promoteForMerge: db.prepare(`
+        UPDATE track_tags SET source = 'user'
+        WHERE tag_id = @target AND source <> 'user'
+          AND track_id IN (SELECT track_id FROM track_tags WHERE tag_id = @source AND source = 'user')
+      `)
     }
 
     // Coin-or-reuse the vocabulary, then assign it to each track. One transaction,
@@ -312,6 +321,7 @@ export class TagStore {
           // keeps *its* first-entered spelling — a rename onto an existing tag is
           // the operator saying "these are the same tag", and the existing one is
           // the tag that was there first.
+          this.statements.promoteForMerge.run({ source: params.tagId, target: collision.id })
           this.statements.repointForMerge.run({ source: params.tagId, target: collision.id })
           this.statements.pruneTag.run(params.tagId)
           return collision

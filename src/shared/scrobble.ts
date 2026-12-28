@@ -186,11 +186,24 @@ export interface ScrobbleConnection {
 }
 
 /**
+ * Whose account plays are being queued for.
+ *
+ * Wider than `ScrobbleConnection` on purpose. A session the service has refused
+ * and a keyring that is still locked both leave a target unable to send, but
+ * the operator has not signed out, and what they play meanwhile belongs in the
+ * queue. Only their own sign-out ends it.
+ */
+export interface ScrobbleOwner {
+  /** `null` while the stored sign-in cannot be read. */
+  readonly username: string | null
+}
+
+/**
  * What the settings pane shows, which is a connection plus the outbox's health.
  *
- * The two extra fields are both readouts of `scrobble_queue` and neither is a
- * credential: a count, and the sentence recorded against the last attempt that
- * failed. They travel with the connection rather than on a channel of their own
+ * The extra fields are all readouts of `scrobble_queue` and none is a
+ * credential: counts, account names, and the sentence recorded against the last
+ * attempt that failed. They travel with the connection rather than on a channel of their own
  * because the pane draws them on one line — "connected as mdelally, 3 waiting" —
  * and two channels would let those halves disagree for a frame.
  *
@@ -218,6 +231,26 @@ export interface ScrobbleTargetStatus extends ScrobbleConnection {
    * keep it current.
    */
   readonly lastError: string | null
+  /**
+   * What is queued for accounts other than the connected one.
+   *
+   * Never sent to this account and not in `queueDepth`: it waits until the
+   * account it was recorded for is connected again. Empty while signed out,
+   * when `queueDepth` counts everything.
+   */
+  readonly held: readonly ScrobbleHeldRows[]
+  /**
+   * The sign-in that has stopped working, when there is one: refused by the
+   * service, or stored where it cannot be read right now. Plays are still being
+   * queued for it. `null` when connected, and when nobody is signed in.
+   */
+  readonly lapsed: ScrobbleOwner | null
+}
+
+/** Queued rows waiting for one particular account to come back. */
+export interface ScrobbleHeldRows {
+  readonly account: string
+  readonly count: number
 }
 
 /**
@@ -286,7 +319,9 @@ export interface ScrobbleStatusResult {
  * disconnects itself *before* returning, so that `connection()` immediately
  * reports the truth and the drain worker's ordinary "skip disconnected targets"
  * guard stops the retry loop. The caller does not need a special failure kind
- * for re-authorization, and therefore cannot forget to handle one.
+ * for re-authorization, and therefore cannot forget to handle one. It keeps its
+ * `owner()`, though: the service refusing a session is not the operator signing
+ * out, and only `disconnect` is.
  *
  * ### Cancellation
  *
@@ -301,6 +336,12 @@ export interface ScrobbleTarget {
 
   /** The current connection, cheap enough to call in a drain loop's guard. */
   connection(): ScrobbleConnection
+
+  /**
+   * Whom new plays are queued for, or `null` when nobody is signed in. Every
+   * connected target has an owner; one that has stood itself down still does.
+   */
+  owner(): ScrobbleOwner | null
 
   /**
    * Begin whatever flow this target uses, and store the credential it yields.
@@ -350,13 +391,20 @@ export interface ScrobbleTarget {
    *
    * A failed `NetResult` means **nothing in the batch was accepted** — the
    * caller backs the whole batch off and retries all of it. A successful one
-   * carries exactly one result per submission, in any order.
+   * carries at most one result per submission, in any order. A submission with
+   * no result was not settled, and the caller keeps it.
    */
   submit(batch: readonly ScrobbleSubmission[]): Promise<NetResult<ScrobbleSubmissionResult[]>>
 
-  /** Record a love. Only called when `capabilities.supportsLove`. */
+  /**
+   * Record a love. Only called when `capabilities.supportsLove`.
+   *
+   * `rejected` means the service will never take *this* love, and the caller
+   * deletes it. A refusal that is about the account, the application or the way
+   * to the service is not that, and must come back as another kind.
+   */
   love(payload: LovePayload): Promise<NetResult<void>>
 
-  /** Withdraw a love. Only called when `capabilities.supportsLove`. */
+  /** Withdraw a love. The same terms as `love`. */
   unlove(payload: LovePayload): Promise<NetResult<void>>
 }

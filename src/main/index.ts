@@ -124,6 +124,7 @@ import { utilityQueryProcess } from './mcp/query/electronProcess'
 import { createQueryHost } from './mcp/query/host'
 import { applyOpenAtLogin, isLoginLaunch, type LoginItemHost } from './desktop/loginItem'
 import { createTrayController, type TrayController } from './desktop/tray'
+import { runShutdownSteps, windowCloseAction, type QuitPhase, type ShutdownStep } from './shutdown'
 
 const isDev = !app.isPackaged
 const rendererDir = join(__dirname, '../renderer')
@@ -148,11 +149,10 @@ let mainWindow: BrowserWindow | null = null
 let trayController: TrayController | null = null
 
 /**
- * Set once a real quit has begun — `before-quit`, the OS ending the session,
- * or shutdown. Until then, closing the window while the tray is up only hides
- * it; after, the close has to go through or the quit would hang on it.
+ * How far a real quit has got. Decides what closing the window means — see
+ * `windowCloseAction`.
  */
-let quitting = false
+let quitPhase: QuitPhase = 'running'
 
 /** How the window first appears. Only a login launch with "start minimized" on is not `show`. */
 type WindowStartup = 'show' | 'tray' | 'minimized'
@@ -385,6 +385,27 @@ function requestListenFlush(): void {
 }
 
 /**
+ * Closes the window for good at the end of a quit, and waits until it has gone.
+ *
+ * `close` before `destroy`, because only the first lets the page run its
+ * `pagehide` handlers. A page too stuck to be closed is destroyed instead: by
+ * now it has been asked for everything it holds.
+ */
+async function releaseWindow(): Promise<void> {
+  quitPhase = 'released'
+  const win = mainWindow
+  if (win === null || win.isDestroyed()) return
+  await new Promise<void>((resolve) => {
+    const stuck = setTimeout(() => win.destroy(), 1_000)
+    win.once('closed', () => {
+      clearTimeout(stuck)
+      resolve()
+    })
+    win.close()
+  })
+}
+
+/**
  * Held at module scope because the two things that announce a status change —
  * a connection changing and a drain pass finishing — are both constructed
  * before the service that composes the status, and both need to reach it.
@@ -521,6 +542,18 @@ function createWindow(backgroundColor: string, startup: WindowStartup): BrowserW
   return win
 }
 
+// The Fermata → Oscine rename moves the userData directory the whole library
+// lives in, so this has to run before anything resolves a path under it — and
+// before the single-instance lock, which is a set of files inside it. Inert
+// after the first launch under the new name.
+const relocated = migrateUserDataDirectory()
+if (relocated?.status === 'moved') {
+  console.info(`[oscine] migrated userData ${relocated.from} → ${relocated.to}`)
+  if (relocated.setAside !== null) console.info(`[oscine] kept ${relocated.setAside}`)
+} else if (relocated?.status === 'deferred') {
+  console.warn(`[oscine] using ${relocated.from}, which could not be moved yet:`, relocated.error)
+}
+
 // A second instance would open a second connection to the same SQLite file
 // (W2-1). Cheaper to forbid now than to debug as corruption later.
 if (!app.requestSingleInstanceLock()) {
@@ -533,19 +566,6 @@ if (!app.requestSingleInstanceLock()) {
   )
   app.quit()
 } else {
-  // The Fermata → Oscine rename moves the userData directory the whole library
-  // lives in, so this has to run before anything resolves a path under it — and,
-  // critically, before `app.whenReady()`. Electron creates the userData
-  // directory as it becomes ready, and `planUserDataMigration` refuses once the
-  // destination exists, so that it can never bury a live library under a stale
-  // copy. Called from inside `whenReady` — as it was — it always found the
-  // freshly-created empty `oscine` directory already there and did nothing,
-  // stranding the real library under the old name. Synchronous, holds the
-  // single-instance lock (the `else` branch), and inert after the first launch
-  // under the new name.
-  const relocated = migrateUserDataDirectory()
-  if (relocated) console.info(`[oscine] migrated userData ${relocated.from} → ${relocated.to}`)
-
   // Must happen before the app is ready, or the scheme is not privileged and
   // fetch() against it fails in ways that look like a CSP problem.
   registerTrackScheme()
@@ -792,6 +812,7 @@ if (!app.requestSingleInstanceLock()) {
 
     const scrobble = createScrobbleAccounts({
       targets: scrobbleTargets,
+      onLeaving: (target, username) => scrobbleOutbox.adopt(target, username),
       onChanged: () => {
         broadcastScrobbleStatus()
         // Connecting an account is the moment a queue that has been filling up
@@ -1014,7 +1035,7 @@ if (!app.requestSingleInstanceLock()) {
       // The review's default is every unwritten correction (W16-6), and a flush
       // retires the overrides it lands so the track leaves the list.
       pendingTrackIds: () => library.pendingWritebackTrackIds(),
-      retire: (trackId, fields) => library.retireWrittenOverrides(trackId, fields),
+      retire: (trackId, fields, readAt) => library.retireWrittenOverrides(trackId, fields, readAt),
       // W16-11: the cover is resolved from the override store at apply time,
       // never from bytes the review held (R7, same discipline as the text fields).
       resolveArtwork: (trackId) => library.artworkWriteIntent(trackId),
@@ -1029,7 +1050,12 @@ if (!app.requestSingleInstanceLock()) {
       albumOf: trackAlbumResolver(db)
     })
 
-    const journalEntities = createJournalEntities({ db, playlists, library, tags })
+    const journalEntities = createJournalEntities({
+      db,
+      playlists: playlists.edits,
+      overrides: library.overrideEdits,
+      tags
+    })
     const agentProvenance = createAgentProvenance({ db, entities: journalEntities })
     const agentJournal = createAgentJournal({
       db,
@@ -1055,10 +1081,15 @@ if (!app.requestSingleInstanceLock()) {
         query: queryHost,
         journal: agentJournal,
         // Organize (W24-7): the same playlist service and tag store IPC uses.
-        organize: { playlists, tags, reads: createOrganizeReads(db) },
+        organize: { playlists, edits: playlists.edits, tags, reads: createOrganizeReads(db) },
         // Stage corrections (W24-8): the override services IPC calls, and the
         // review's preview — never its apply (D36.5).
-        stage: { library, writeback: tagWriteback, reads: createStageReads(db) }
+        stage: {
+          library,
+          edits: library.overrideEdits,
+          writeback: tagWriteback,
+          reads: createStageReads(db)
+        }
       },
       version: app.getVersion(),
       onStatusChanged: broadcastAgentAccess
@@ -1209,67 +1240,89 @@ if (!app.requestSingleInstanceLock()) {
       onDownloadProgress: broadcastEpisodeDownloadProgress
     })
 
-    let readyToQuit = false
-    let quitInProgress = false
-    app.on('before-quit', (event) => {
-      quitting = true
-      if (readyToQuit) return
-      event.preventDefault()
-      if (quitInProgress) return
-      quitInProgress = true
-
+    // What a quit has to finish, in the order it has to happen. Anything that
+    // must reach the disk before the process ends is a step here: each is waited
+    // for up to its limit, and one that fails or hangs costs only itself. See
+    // `shutdown.ts`.
+    const shutdownSteps: readonly ShutdownStep[] = [
       // Before anything else, and before the database closes under it. Stopping
       // the timer does not abandon a pass in flight — the net scope does that,
       // which is what `'scrobble'` is in `NET_SCOPES` for. Nothing is lost
       // either way: the rows are durable and persist-first means an abandoned
       // drain costs a retry, never a scrobble.
-      scrobbleDrain.stop()
-      net.cancelScope('scrobble')
-      rip.cancel()
-      net.cancelScope('cdrip')
-
+      {
+        name: 'scrobble queue',
+        run: async () => {
+          scrobbleDrain.stop()
+          net.cancelScope('scrobble')
+          await scrobbleDrain.close()
+        }
+      },
+      {
+        name: 'CD rip',
+        run: async () => {
+          net.cancelScope('cdrip')
+          await rip.suspend()
+        }
+      },
       // Take presence down and disconnect the Discord socket before the window
       // and database go, so a closed Oscine leaves no stale "Playing" card (W20-4).
-      presence.stop()
-      noctalia.stop()
-      trayController?.destroy()
-      // No agent call may start against a database that is about to close.
-      void agentAccess.stop()
-      queryHost.close()
+      { name: 'Discord presence', run: () => presence.stop() },
+      { name: 'desktop colours', run: () => noctalia.stop() },
+      { name: 'tray', run: () => trayController?.destroy() },
 
-      // First of the awaited steps, because it is the only one that needs the
-      // renderer alive and
-      // the database open at the same time. The accumulator holds the in-flight
-      // listen in the renderer, so a quit mid-track would otherwise lose one
-      // that had already crossed the threshold. Bounded and never rejecting —
-      // see the service; a renderer that cannot answer does not get to keep the
-      // app open.
-      void listens
-        .flush()
-        .catch((error: unknown) => {
-          console.warn('[listens] quit flush failed:', error)
-        })
-        // Then wait for worker termination before closing SQLite. This avoids
-        // both a native worker keeping the app alive and a final checkpoint
-        // racing a closed database connection.
-        .then(() => library.close())
-        .catch((error: unknown) => {
-          console.error('[replaygain] worker cleanup failed:', error)
-        })
-        .finally(() => {
-          db.close()
-          // After the library and inside its own guard. The disposable database
-          // must not be able to skip the close that matters, and it must not be
-          // able to hang the quit either — a cache that will not shut cleanly is
-          // a file we would delete anyway.
-          try {
-            cache.close()
-          } catch (error) {
-            console.warn('[cache] close failed:', error)
-          }
-          readyToQuit = true
-          app.quit()
-        })
+      // The one step that needs the page alive and the database open at the
+      // same time. The accumulator holds the in-flight listen in the renderer,
+      // so a quit mid-track would otherwise lose one that had already crossed
+      // the threshold. Bounded and never rejecting — see the service; a renderer
+      // that cannot answer does not get to keep the app open.
+      // One that has crashed is not asked at all.
+      {
+        name: 'listen in progress',
+        run: () =>
+          mainWindow === null || mainWindow.webContents.isCrashed() ? undefined : listens.flush()
+      },
+      // The page goes next, while there is still a database to answer it: it
+      // saves the last of its settings on the way out.
+      { name: 'window', run: releaseWindow },
+
+      // No agent call may start against a database that is about to close.
+      { name: 'agent access', run: () => agentAccess.stop() },
+      { name: 'agent queries', run: () => queryHost.close() },
+
+      // A tag write-back finishes the file it is on and records it as written.
+      { name: 'tag write-back', run: () => tagWriteback.close(), limitMs: 15_000 },
+      // An agent's write or revert finishes the change it is on, record and all.
+      { name: 'agent journal', run: () => agentJournal.close() },
+
+      // Then wait for worker termination before closing SQLite. This avoids
+      // both a native worker keeping the app alive and a final checkpoint
+      // racing a closed database connection. A scan in progress is waited for
+      // as well, but not to the end of a large library: it writes in whole
+      // transactions and picks up where it stopped at the next start.
+      { name: 'library', run: () => library.close(), limitMs: 10_000 },
+
+      // Every step that writes to the library belongs above this line.
+      { name: 'library database', run: () => db.close() },
+      // The disposable database last, where it cannot hold up the close that
+      // matters: a cache that will not shut cleanly is a file we would delete
+      // anyway.
+      { name: 'cache database', run: () => cache.close() }
+    ]
+
+    let readyToQuit = false
+    app.on('before-quit', (event) => {
+      if (readyToQuit) return
+      event.preventDefault()
+      if (quitPhase !== 'running') return
+      quitPhase = 'flushing'
+      // Gone from the screen at once, as a closed window should be, however long
+      // the steps take. Hidden is still loaded, which is what they need.
+      mainWindow?.hide()
+      void runShutdownSteps(shutdownSteps).finally(() => {
+        readyToQuit = true
+        app.quit()
+      })
     })
 
     trayController = createTrayController({
@@ -1359,11 +1412,17 @@ if (!app.requestSingleInstanceLock()) {
     syncOpenAtLogin(openAtLogin)
 
     // Close-to-tray: while the icon is up, the close button hides the window and
-    // playback carries on. A real quit (tray, menu, OS) sets `quitting` first.
+    // playback carries on. Without it, closing the window is quitting (D10), and
+    // goes through `before-quit` while the page is still there to be asked.
     mainWindow.on('close', (event) => {
-      if (quitting || !trayController?.active) return
+      const action = windowCloseAction({
+        phase: quitPhase,
+        trayActive: trayController?.active === true
+      })
+      if (action === 'close') return
       event.preventDefault()
-      mainWindow?.hide()
+      if (action === 'hide') mainWindow?.hide()
+      else if (action === 'quit') app.quit()
     })
     mainWindow.on('show', () => trayController?.refresh())
     mainWindow.on('hide', () => trayController?.refresh())
@@ -1371,11 +1430,15 @@ if (!app.requestSingleInstanceLock()) {
     mainWindow.on('restore', () => trayController?.refresh())
     // Logging off or shutting down must not be blocked by a close that hides.
     // `session-end` is Windows-only; `shutdown` covers Linux.
+    // Both start the ordinary quit; how much of it Windows allows is up to
+    // Windows, and the database is safe to be stopped at any point.
     mainWindow.on('session-end', () => {
-      quitting = true
+      app.quit()
     })
-    powerMonitor.on('shutdown', () => {
-      quitting = true
+    // Linux holds the shutdown for a few seconds if asked, which is what the
+    // steps above need. The parameter is documented and missing from the types.
+    powerMonitor.on('shutdown', (event?: { preventDefault?: () => void }) => {
+      event?.preventDefault?.()
       app.quit()
     })
     // The other way the answer changes: the OS flips while the preference is

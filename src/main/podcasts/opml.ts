@@ -1,11 +1,10 @@
-/* eslint-disable oscine/no-windows-path-literals -- regex metacharacter escapes, not filesystem paths */
+import { asArray, getAttr, getChild, xmlParser } from './xml'
 
 /**
- * OPML subscription list import.
+ * OPML subscription list import backed by `fast-xml-parser`.
  *
- * Only outline nodes with a `xmlUrl` (or `xmlurl`) are subscriptions. Nested
- * folders are walked; folder titles are ignored — Oscine's subscription list
- * is flat for this slice.
+ * Only outline nodes with an `xmlUrl` (case-insensitive) are subscriptions.
+ * Nested folders are walked; folder titles are ignored.
  */
 
 export interface OpmlOutline {
@@ -14,29 +13,36 @@ export interface OpmlOutline {
 }
 
 export function parseOpml(xml: string): OpmlOutline[] {
-  const outlines: OpmlOutline[] = []
-  const re = /<outline\b([^>]*?)\s*\/?>/gi
-  let match: RegExpExecArray | null
-  while ((match = re.exec(xml)) !== null) {
-    const attrs = match[1] ?? ''
-    const feedUrl = attr(attrs, 'xmlUrl') ?? attr(attrs, 'xmlurl')
-    if (!feedUrl || !/^https?:\/\//i.test(feedUrl)) continue
-    const title = attr(attrs, 'title') ?? attr(attrs, 'text')
-    outlines.push({ title: title?.trim() || null, feedUrl: feedUrl.trim() })
+  let parsed: unknown
+  try {
+    parsed = xmlParser.parse(xml)
+  } catch {
+    return []
   }
-  return outlines
-}
 
-function attr(attrs: string, name: string): string | null {
-  const re = new RegExp(
-    `${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*=\\s*["']([^"']+)["']`,
-    'i'
-  )
-  const match = re.exec(attrs)
-  if (match?.[1] === undefined) return null
-  return match[1]
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
+  const outlines: OpmlOutline[] = []
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== 'object') return
+    if (Array.isArray(node)) {
+      for (const item of node) walk(item)
+      return
+    }
+    const record = node as Record<string, unknown>
+    for (const outline of asArray(getChild(record, 'outline'))) {
+      const feedUrl = getAttr(outline, 'xmlUrl')?.trim()
+      if (feedUrl && /^https?:\/\//i.test(feedUrl)) {
+        const title = getAttr(outline, 'title') ?? getAttr(outline, 'text')
+        outlines.push({ title: title?.trim() || null, feedUrl })
+      }
+      walk(outline)
+    }
+    for (const [key, value] of Object.entries(record)) {
+      if (key.startsWith('@_') || key === '#text' || key === '__cdata') continue
+      if (key.toLowerCase() === 'outline') continue
+      walk(value)
+    }
+  }
+
+  walk(parsed)
+  return outlines
 }

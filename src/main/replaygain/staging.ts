@@ -5,6 +5,7 @@ import {
   type ReplayGainStageSkipReason
 } from '@shared/library'
 import { REPLAYGAIN_TAG_KEYS, type TagFieldPatch } from '@shared/tagFields'
+import { STANDING_FAILURE_SQL } from './jobStore'
 import { TagOverrideStore } from '../library/overrides/tagOverrides'
 
 interface TrackRow {
@@ -28,9 +29,9 @@ const TRACK_COLUMNS = `
   t.rg_track_gain AS trackGain, t.rg_track_peak AS trackPeak,
   t.rg_album_gain AS albumGain, t.rg_album_peak AS albumPeak,
   EXISTS (
-    SELECT 1 FROM replaygain_job_items i
-    WHERE i.job_id = (SELECT max(id) FROM replaygain_jobs)
-      AND i.track_id = t.id AND i.status = 'failed'
+    SELECT 1 FROM replaygain_jobs j
+    CROSS JOIN replaygain_job_items i ON i.job_id = j.id AND i.track_id = t.id
+    WHERE ${STANDING_FAILURE_SQL}
   ) AS failed
 `
 

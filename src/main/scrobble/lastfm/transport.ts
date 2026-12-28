@@ -76,6 +76,8 @@ export const LASTFM_ERROR = {
   authenticationFailed: 4,
   /** The parameters were wrong. Terminal for the call that sent them. */
   invalidParameters: 6,
+  /** The thing named does not exist there. Terminal for the call, like 6. */
+  invalidResource: 7,
   /** Transient on Last.fm's side, despite the name. */
   operationFailed: 8,
   /** The session key is no longer valid. Terminal for the *account*. */

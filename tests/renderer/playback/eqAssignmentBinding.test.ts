@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { nextTick, ref } from 'vue'
+import { describe, expect, it, vi } from 'vitest'
+import { ref } from 'vue'
 import { AUDIO_EQ_ACTIVE, AUDIO_EQ_PRESET_ID, AUDIO_EQ_PRESETS } from '@shared/settings'
 import type { EqualizerPreset, EqualizerSpec } from '@shared/audio/equalizer'
 import type { Track } from '@shared/library'
@@ -31,7 +31,7 @@ function libraryByTrack(map: Record<number, Facets>): AssignmentLibrary {
 
 /** Let the binding's async facets probe, override load and computed all settle. */
 async function settle(): Promise<void> {
-  for (let i = 0; i < 5; i += 1) await nextTick()
+  await new Promise((resolve) => setTimeout(resolve, 0))
 }
 
 type Settings = ReturnType<typeof settingsStoreFixture>['settings']
@@ -40,14 +40,18 @@ function makeBinding(settings: Settings, library: AssignmentLibrary) {
   const nowPlaying = ref<Track | null>(null)
   const playingPlaylistId = ref<number | null>(null)
   const overrides: (EqualizerSpec | null)[] = []
+  const live: { spec: EqualizerSpec | null } = { spec: null }
   const binding = createEqAssignmentBinding({
     nowPlaying,
     playingPlaylistId,
     settings,
     library,
-    applyOverride: (spec) => overrides.push(spec)
+    applyOverride: (spec) => {
+      live.spec = spec
+      overrides.push(spec)
+    }
   })
-  return { nowPlaying, playingPlaylistId, binding, overrides, last: () => overrides.at(-1) }
+  return { nowPlaying, playingPlaylistId, binding, overrides, live, last: () => live.spec }
 }
 
 describe('createEqAssignmentBinding — override layer', () => {
@@ -115,6 +119,91 @@ describe('createEqAssignmentBinding — override layer', () => {
     h.nowPlaying.value = { id: 1 } as Track
     await settle()
 
+    expect(h.last()).toBeNull()
+  })
+
+  it('does not push again for the next track of the same album', async () => {
+    const { settings } = settingsStoreFixture()
+    await settings.set(AUDIO_EQ_PRESETS.key, [loud])
+    await settings.setOverride(AUDIO_EQ_PRESET_ID, { kind: 'album', id: 10 }, 'p1')
+    const h = makeBinding(
+      settings,
+      libraryByTrack({ 1: { albumId: 10, artistId: null }, 2: { albumId: 10, artistId: null } })
+    )
+    h.nowPlaying.value = { id: 1 } as Track
+    await settle()
+    const pushes = h.overrides.length
+    const edited = { ...loudSpec, preampDb: -6 }
+    h.live.spec = edited
+
+    h.nowPlaying.value = { id: 2 } as Track
+    await settle()
+
+    expect(h.overrides).toHaveLength(pushes)
+    expect(h.live.spec).toEqual(edited)
+  })
+
+  it('applies the saved preset curve when switching back from another preset', async () => {
+    const soft: EqualizerPreset = { id: 'p2', name: 'Soft', spec: { ...loudSpec, preampDb: -12 } }
+    const { settings } = settingsStoreFixture()
+    await settings.set(AUDIO_EQ_PRESETS.key, [loud, soft])
+    await settings.setOverride(AUDIO_EQ_PRESET_ID, { kind: 'album', id: 10 }, 'p1')
+    await settings.setOverride(AUDIO_EQ_PRESET_ID, { kind: 'album', id: 20 }, 'p2')
+    const h = makeBinding(
+      settings,
+      libraryByTrack({
+        1: { albumId: 10, artistId: null },
+        2: { albumId: 20, artistId: null },
+        3: { albumId: 30, artistId: null }
+      })
+    )
+    const play = async (id: number): Promise<void> => {
+      h.nowPlaying.value = { id } as Track
+      await settle()
+    }
+    await play(1)
+    h.live.spec = { ...loudSpec, preampDb: -6 }
+
+    await play(2)
+    expect(h.live.spec).toEqual(soft.spec)
+    await play(3)
+    expect(h.live.spec).toBeNull()
+    await play(1)
+    expect(h.live.spec).toEqual(loudSpec)
+    expect(h.binding.currentPresetId.value).toBe('p1')
+  })
+
+  it('asks the library nothing about a podcast episode', async () => {
+    const { settings } = settingsStoreFixture()
+    await settings.set(AUDIO_EQ_PRESETS.key, [loud])
+    await settings.setOverride(AUDIO_EQ_PRESET_ID, { kind: 'album', id: 10 }, 'p1')
+    const library = libraryByTrack({ 1: { albumId: 10, artistId: null } })
+    const trackFacets = vi.spyOn(library, 'trackFacets')
+    const h = makeBinding(settings, library)
+    h.nowPlaying.value = { id: 1 } as Track
+    await settle()
+    h.nowPlaying.value = { id: -7 } as Track
+    await settle()
+
+    expect(trackFacets.mock.calls).toEqual([[1]])
+    expect(h.last()).toBeNull()
+  })
+
+  it('drops the last track’s assignment when the next one cannot be looked up', async () => {
+    const { settings } = settingsStoreFixture()
+    await settings.set(AUDIO_EQ_PRESETS.key, [loud])
+    await settings.setOverride(AUDIO_EQ_PRESET_ID, { kind: 'album', id: 10 }, 'p1')
+    const library = libraryByTrack({ 1: { albumId: 10, artistId: null } })
+    const found = library.trackFacets
+    library.trackFacets = async (id) => {
+      if (id === 2) throw new Error('unavailable')
+      return found(id)
+    }
+    const h = makeBinding(settings, library)
+    h.nowPlaying.value = { id: 1 } as Track
+    await settle()
+    h.nowPlaying.value = { id: 2 } as Track
+    await settle()
     expect(h.last()).toBeNull()
   })
 })

@@ -6,7 +6,8 @@ import {
   type TrackColumnKey,
   type TrackColumnSpec
 } from '@renderer/panels/columnLayout'
-import { selectionIntent } from '@renderer/panels/indexedSelection'
+import { createHeldMenu } from '@renderer/panels/heldMenu'
+import { clickActivates, selectionIntent } from '@renderer/panels/indexedSelection'
 import {
   nowPlayingIcon,
   nowPlayingLabel,
@@ -634,9 +635,7 @@ function onTableSelect(event: Event, row: TableRow<TrackTableRow>): void {
   const track = props.source.rowAt(index)
   if (!track) return
   emit('select', track)
-  // A modified double-click is a selection gesture, not a request to play:
-  // Ctrl+clicking the same row twice is how an overshot toggle is undone.
-  if (intent === 'replace' && event instanceof MouseEvent && event.detail >= 2) {
+  if (event instanceof MouseEvent && clickActivates(intent, event.detail)) {
     emit('activate', track, index)
   }
 }
@@ -697,7 +696,10 @@ function onRowDragEnd(): void {
  * own handler onto the table, `UTable` *declares* `onContextmenu` as a prop, and
  * whichever of the two is written last silently wins. The menu never opened.
  */
-const menuIndex = ref<number | null>(null)
+const rowMenu = createHeldMenu<number>(
+  () => props.source,
+  (index) => props.menu?.(index) ?? []
+)
 /**
  * The event a row already claimed.
  *
@@ -712,16 +714,35 @@ function onRowContextmenu(index: number | null, event: Event): void {
   if (index === null || props.menu === undefined) return
   claimedContextmenu = event
   if (!props.source.isSelectedAt(index)) void props.source.selectAt(index, 'replace')
-  menuIndex.value = index
+  rowMenu.open(index)
 }
 
 function onTableContextmenu(event: Event): void {
-  if (event !== claimedContextmenu) menuIndex.value = null
+  if (event !== claimedContextmenu) rowMenu.close()
 }
 
-const menuItems = computed(() =>
-  props.menu === undefined || menuIndex.value === null ? [] : props.menu(menuIndex.value)
+/**
+ * The album-header menu, built as it opens and for the one header it opens on.
+ *
+ * Headers are recycled by display row, so a refresh can put another album under a
+ * menu that is already open. Built per render, its items would have changed to that
+ * album's while it was being read.
+ */
+const albumMenu = createHeldMenu<GroupedRun>(
+  () => props.source,
+  (run) => props.groupMenu?.(run) ?? []
 )
+const albumMenuRow = ref<string | null>(null)
+
+function onAlbumMenu(open: boolean, rowId: string, run: GroupedRun): void {
+  if (open) {
+    albumMenuRow.value = rowId
+    albumMenu.open(run)
+  } else if (albumMenuRow.value === rowId) {
+    albumMenuRow.value = null
+    albumMenu.close()
+  }
+}
 
 /**
  * Brings a track offset into view.
@@ -975,10 +996,11 @@ onMounted(() => props.source.ensureRange(0, 30))
     :ui="{ body: 'h-full min-h-0 p-0 sm:p-0' }"
   >
     <UContextMenu
-      :items="menuItems"
+      :items="rowMenu.items.value"
       :disabled="menu === undefined"
       :ui="{ content: 'w-56' }"
       class="h-full min-h-0"
+      @update:open="(open: boolean) => !open && rowMenu.close()"
     >
       <UTable
         ref="table"
@@ -1143,8 +1165,12 @@ onMounted(() => props.source.ensureRange(0, 30))
                 </div>
                 <UDropdownMenu
                   v-if="groupMenu"
-                  :items="groupMenu(row.original.run)"
+                  :items="albumMenuRow === row.id ? albumMenu.items.value : []"
                   :ui="{ content: 'w-60' }"
+                  @update:open="
+                    (open: boolean) =>
+                      row.original.run && onAlbumMenu(open, row.id, row.original.run)
+                  "
                 >
                   <UButton
                     variant="ghost"

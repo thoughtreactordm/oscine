@@ -15,6 +15,8 @@ import {
   fractionForFrequency
 } from '../../../../src/renderer/audio/eqResponse'
 import {
+  parseBandNumber,
+  presetDeleteMessage,
   DEFAULT_BAND_Q,
   EQ_PALETTE,
   addBandAtPoint,
@@ -359,5 +361,32 @@ describe('theming', () => {
     for (const value of Object.values(EQ_PALETTE)) {
       expect(value).toMatch(/^var\(--ui-[a-z-]+\)$/)
     }
+  })
+})
+
+describe('parseBandNumber', () => {
+  it('reads a number and answers null for a field with none in it', () => {
+    expect(parseBandNumber('105')).toBe(105)
+    expect(parseBandNumber('-2.5')).toBe(-2.5)
+    expect(parseBandNumber('0')).toBe(0)
+    // `Number('')` is 0, which would have been clamped to the field's minimum.
+    expect(parseBandNumber('')).toBeNull()
+    expect(parseBandNumber('  ')).toBeNull()
+    expect(parseBandNumber('1e')).toBeNull()
+  })
+})
+
+describe('presetDeleteMessage', () => {
+  it('says what the preset is assigned to, and only that preset', () => {
+    const rows = [
+      { presetId: 'p1', scope: { kind: 'album' } },
+      { presetId: 'p1', scope: { kind: 'album' } },
+      { presetId: 'p1', scope: { kind: 'artist' } },
+      { presetId: 'p1', scope: { kind: 'playlist' } },
+      { presetId: 'p2', scope: { kind: 'playlist' } }
+    ]
+    expect(presetDeleteMessage('p1', rows)).toContain('2 albums, 1 artist and 1 playlist,')
+    expect(presetDeleteMessage('p2', rows)).toContain('assigned to 1 playlist,')
+    expect(presetDeleteMessage('p3', rows)).not.toContain('assigned')
   })
 })

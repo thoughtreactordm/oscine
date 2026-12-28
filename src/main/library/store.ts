@@ -632,7 +632,6 @@ function prepareStatements(db: Database.Database) {
       WHERE root_id = ?
     `),
     deleteTrack: db.prepare('DELETE FROM tracks WHERE root_id = ? AND rel_path = ?'),
-
     // Removing a root removes its tracks by cascade, and their history and
     // playlist entries by cascade from those. What no cascade reaches is the
     // two shared dimension tables: `albums` and `artists` are keyed by name
@@ -640,10 +639,19 @@ function prepareStatements(db: Database.Database) {
     // artist that only it had. They are invisible in the browser — every facet
     // query is over `tracks` — which is exactly why they need sweeping here
     // rather than being left for someone to notice.
+    //
+    // Except a row that carries something the operator made: a star, an identity
+    // picked by hand, an equalizer preset. A folder is often removed to be added
+    // again from somewhere else, and its tags find the same row by name, so what
+    // is kept here comes back with the music. Until then it stays unlisted, like
+    // any row with no tracks.
     deleteRoot: db.prepare('DELETE FROM roots WHERE id = ?'),
     deleteOrphanAlbums: db.prepare(`
       DELETE FROM albums
       WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = albums.id)
+        AND NOT EXISTS (
+          SELECT 1 FROM settings s WHERE s.scope_kind = 'album' AND s.scope_id = albums.id
+        )
     `),
     // After the albums, because an album is the other thing that can hold an
     // artist reference alive. An artist who is nobody's performer and nobody's
@@ -652,9 +660,50 @@ function prepareStatements(db: Database.Database) {
       DELETE FROM artists
       WHERE NOT EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = artists.id)
         AND NOT EXISTS (SELECT 1 FROM albums al WHERE al.album_artist_id = artists.id)
+        AND mbid_source IS NOT 'manual'
+        AND NOT EXISTS (SELECT 1 FROM artist_favorites f WHERE f.artist_id = artists.id)
+        AND NOT EXISTS (
+          SELECT 1 FROM settings s WHERE s.scope_kind = 'artist' AND s.scope_id = artists.id
+        )
     `),
+
+    // What a correction leaves on the row it moved the tracks off. Every one of
+    // these gives way to what the new row already has, and moves rather than
+    // copies, so reverting the correction carries it back.
+    trackEntities: db.prepare(`
+      SELECT t.id AS trackId, t.artist_id AS artistId, t.album_id AS albumId,
+             al.album_artist_id AS albumArtistId
+      FROM json_each(@ids) requested
+      JOIN tracks t ON t.id = requested.value
+      LEFT JOIN albums al ON al.id = t.album_id
+    `),
+    artistInUse: db.prepare(`
+      SELECT EXISTS (SELECT 1 FROM tracks t WHERE t.artist_id = @id)
+          OR EXISTS (SELECT 1 FROM albums al JOIN tracks t ON t.album_id = al.id
+                     WHERE al.album_artist_id = @id) AS used
+    `),
+    albumInUse: db.prepare('SELECT EXISTS (SELECT 1 FROM tracks t WHERE t.album_id = @id) AS used'),
+    moveArtistFavorite: db.prepare(
+      'UPDATE OR IGNORE artist_favorites SET artist_id = @toId WHERE artist_id = @fromId'
+    ),
+    moveEntitySettings: db.prepare(
+      `UPDATE OR IGNORE settings SET scope_id = @toId
+       WHERE scope_kind = @kind AND scope_id = @fromId`
+    ),
+    // "None of these" (a manual NULL) is a judgement on the old name's matches,
+    // and correcting the name is often how it gets better ones. It stays behind.
+    copyManualIdentity: db.prepare(`
+      UPDATE artists
+      SET mbid = (SELECT mbid FROM artists WHERE id = @fromId), mbid_source = 'manual'
+      WHERE id = @toId AND mbid IS NULL AND mbid_source IS NULL
+        AND EXISTS (
+          SELECT 1 FROM artists
+          WHERE id = @fromId AND mbid_source = 'manual' AND mbid IS NOT NULL
+        )
+    `),
+    clearIdentity: db.prepare('UPDATE artists SET mbid = NULL, mbid_source = NULL WHERE id = ?'),
     findTrackAlbum: db.prepare(
-      'SELECT album_id AS albumId FROM tracks WHERE root_id = ? AND rel_path = ?'
+      'SELECT id, album_id AS albumId FROM tracks WHERE root_id = ? AND rel_path = ?'
     ),
 
     findArtist: db.prepare('SELECT id FROM artists WHERE name = ?'),
@@ -712,6 +761,10 @@ function prepareStatements(db: Database.Database) {
       SELECT DISTINCT p.artwork_hash AS artworkHash
       FROM podcasts p
       WHERE p.artwork_hash IS NOT NULL
+      UNION
+      SELECT DISTINCT awo.image_hash AS artworkHash
+      FROM artwork_overrides awo
+      WHERE awo.image_hash IS NOT NULL
     `),
     listAlbumsUnderDirectory: db.prepare(`
       SELECT DISTINCT t.album_id AS albumId
@@ -787,7 +840,8 @@ function prepareStatements(db: Database.Database) {
     // rest of the scan hot loop — one indexed probe per row that returns nothing
     // for the overwhelming majority of tracks that carry no override.
     findOverrideRow: db.prepare(
-      `SELECT title, artist_name, album_artist_name, album_title, track_no, disc_no, genre, year
+      `SELECT title, artist_name, album_artist_name, album_title, track_no, disc_no, genre, year,
+              updated_at
        FROM track_overrides WHERE track_id = ?`
     ),
     deleteEmptyOverride: db.prepare(
@@ -805,6 +859,9 @@ function prepareStatements(db: Database.Database) {
       'SELECT image_hash AS imageHash, mime FROM artwork_overrides WHERE track_id = ?'
     ),
     deleteArtworkOverride: db.prepare('DELETE FROM artwork_overrides WHERE track_id = ?'),
+    retireArtworkOverride: db.prepare(
+      'DELETE FROM artwork_overrides WHERE track_id = ? AND created_at <= ?'
+    ),
     // Every override, with the abs-path parts the reconcile pass needs to read
     // the file's front cover fresh (R7). Joined to roots so the path is rejoined
     // per-platform on read — never an absolute path stored on the row.
@@ -821,7 +878,7 @@ function prepareStatements(db: Database.Database) {
     // The refcount source for the originals-store GC: the hashes a live override
     // still names. A clear row (NULL hash) references nothing.
     listReferencedOverrideImageHashes: db.prepare(
-      'SELECT DISTINCT image_hash AS imageHash FROM artwork_overrides WHERE image_hash IS NOT NULL'
+      'SELECT image_hash AS imageHash FROM artwork_overrides WHERE image_hash IS NOT NULL'
     ),
 
     resolveTrack: db.prepare(`
@@ -1275,7 +1332,8 @@ export class LibraryStore {
    * facet query is over `tracks`, and the artwork cache already treats an album
    * with no tracks as unreferenced. Collecting them here costs one extra
    * `NOT EXISTS` pass and saves inventing a second, scoped prune that would be
-   * wrong in the shared case.
+   * wrong in the shared case. A row the operator has attached something to is
+   * not dead, and stays — see `deleteOrphanAlbums`.
    *
    * The two id caches are cleared afterwards and that is not housekeeping: they
    * memoise name-to-id for the scanner's upserts, and the prune has just
@@ -1322,17 +1380,15 @@ export class LibraryStore {
   deleteTracks(rootId: number, relPaths: readonly string[]): Set<number> {
     const albumIds = new Set<number>()
     if (relPaths.length === 0) return albumIds
-
-    this.db.transaction((paths: readonly string[]) => {
-      for (const relPath of paths) {
-        const previous = this.statements.findTrackAlbum.get(rootId, relPath) as
-          { albumId: number | null } | undefined
-        if (previous?.albumId !== null && previous?.albumId !== undefined) {
-          albumIds.add(previous.albumId)
-        }
+    this.db.transaction(() => {
+      for (const relPath of relPaths) {
+        const track = this.statements.findTrackAlbum.get(rootId, relPath) as
+          { id: number; albumId: number | null } | undefined
+        if (track === undefined) continue
+        if (track.albumId !== null) albumIds.add(track.albumId)
         this.statements.deleteTrack.run(rootId, relPath)
       }
-    })(relPaths)
+    })()
     return albumIds
   }
 
@@ -1345,7 +1401,7 @@ export class LibraryStore {
    *
    * The transaction also makes the id caches safe. They are populated as rows
    * are written, so a rollback would leave them naming rows that no longer
-   * exist — hence the clear on failure.
+   * exist — hence {@link writeWithIds}.
    */
   writeTracks(
     rootId: number,
@@ -1355,20 +1411,33 @@ export class LibraryStore {
     const albumIds = new Set<number>()
     if (entries.length === 0) return albumIds
 
-    const write = this.db.transaction((items: readonly ScannedTrack[]) => {
-      for (const item of items) {
+    this.writeWithIds(() => {
+      for (const item of entries) {
         for (const albumId of this.writeTrack(rootId, item, indexedAt)) albumIds.add(albumId)
       }
     })
-
-    try {
-      write(entries)
-    } catch (error) {
-      this.artistIds.clear()
-      this.albumIds.clear()
-      throw error
-    }
     return albumIds
+  }
+
+  /**
+   * Runs a write that finds or creates artists and albums, in one transaction.
+   *
+   * The id caches must never name a row that was rolled back: the next write to
+   * trust the entry would fail on its foreign key. So they are emptied when this
+   * write fails, and also when it was nested in a caller's transaction, which
+   * can still roll back after this returns.
+   */
+  private writeWithIds(write: () => void): void {
+    let kept = false
+    try {
+      this.db.transaction(write)()
+      kept = !this.db.inTransaction
+    } finally {
+      if (!kept) {
+        this.artistIds.clear()
+        this.albumIds.clear()
+      }
+    }
   }
 
   private writeTrack(rootId: number, { file, tags }: ScannedTrack, indexedAt: number): Set<number> {
@@ -1482,8 +1551,22 @@ export class LibraryStore {
     for (const column of redundant) this.clearOverrideColumn(trackId, column, now)
     if (redundant.size > 0) this.statements.deleteEmptyOverride.run(trackId)
 
-    const survivors = survivingOverridePatch(override, redundant)
-    if (survivors !== null) this.applyOverride(trackId, survivors, now)
+    this.materialiseOverride(trackId, redundant)
+  }
+
+  /**
+   * Stamps a track's standing corrections onto its display row again. They keep
+   * the time they were made, being the same corrections and not new ones.
+   */
+  private materialiseOverride(
+    trackId: number,
+    except: ReadonlySet<OverrideColumn> = new Set()
+  ): void {
+    const override = this.statements.findOverrideRow.get(trackId) as
+      (TrackOverrideRow & { updated_at: number }) | undefined
+    if (override === undefined) return
+    const patch = survivingOverridePatch(override, except)
+    if (patch !== null) this.applyOverride(trackId, patch, override.updated_at)
   }
 
   private upsertArtist(name: string): number {
@@ -2130,7 +2213,7 @@ export class LibraryStore {
     const rows = this.db
       .prepare(
         `SELECT
-           t.title  AS title,
+           COALESCE(o.title, t.title) AS title,
            ar.name  AS artist,
            COALESCE(o.album_artist_name, aa.name) AS albumArtist,
            al.title AS album,
@@ -2175,10 +2258,72 @@ export class LibraryStore {
   setOverrides(trackIds: readonly number[], patch: OverridePatch, now: number): void {
     const unique = [...new Set(trackIds)]
     if (unique.length === 0) return
-    const write = this.db.transaction(() => {
-      for (const trackId of unique) this.applyOverride(trackId, patch, now)
+    this.writeWithIds(() => {
+      this.carryingEntityData(unique, () => {
+        for (const trackId of unique) this.applyOverride(trackId, patch, now)
+      })
     })
-    write()
+  }
+
+  /**
+   * Runs an edit that re-keys tracks, and takes what the operator attached to an
+   * artist or album along when the edit renamed it.
+   *
+   * To the operator a corrected name is the same artist, spelled right; to the
+   * schema it is another row. The old row keeps its star, its hand-picked
+   * identity and its equalizer preset while it has tracks left — then the edit
+   * split it rather than renamed it — and hands them over once it has none. The
+   * last of several edits is the one that empties it, so correcting an artist
+   * album by album ends in the same place.
+   */
+  private carryingEntityData(trackIds: readonly number[], edit: () => void): void {
+    type Entities = {
+      trackId: number
+      artistId: number | null
+      albumId: number | null
+      albumArtistId: number | null
+    }
+    const ids = JSON.stringify([...trackIds])
+    const before = this.statements.trackEntities.all({ ids }) as Entities[]
+    edit()
+    const after = new Map(
+      (this.statements.trackEntities.all({ ids }) as Entities[]).map((row) => [row.trackId, row])
+    )
+
+    /** Where each row's tracks went, by the row they left. */
+    const moves = (field: 'artistId' | 'albumId' | 'albumArtistId'): Map<number, Set<number>> => {
+      const found = new Map<number, Set<number>>()
+      for (const row of before) {
+        const from = row[field]
+        const to = after.get(row.trackId)?.[field] ?? null
+        if (from === null || to === null || from === to) continue
+        found.set(from, (found.get(from) ?? new Set()).add(to))
+      }
+      return found
+    }
+
+    // The performer decides where both changed: an album artist can be corrected
+    // to "Various Artists", which is nobody's new name.
+    const artists = new Map([...moves('albumArtistId'), ...moves('artistId')])
+    for (const [fromId, targets] of artists) {
+      // Several new names is a split as well, with no telling whose the star is.
+      if (targets.size !== 1 || this.inUse('artistInUse', fromId)) continue
+      const [toId] = targets
+      this.statements.moveArtistFavorite.run({ fromId, toId })
+      this.statements.moveEntitySettings.run({ kind: 'artist', fromId, toId })
+      if (this.statements.copyManualIdentity.run({ fromId, toId }).changes > 0) {
+        this.statements.clearIdentity.run(fromId)
+      }
+    }
+    for (const [fromId, targets] of moves('albumId')) {
+      if (targets.size !== 1 || this.inUse('albumInUse', fromId)) continue
+      const [toId] = targets
+      this.statements.moveEntitySettings.run({ kind: 'album', fromId, toId })
+    }
+  }
+
+  private inUse(statement: 'artistInUse' | 'albumInUse', id: number): boolean {
+    return (this.statements[statement].get({ id }) as { used: number }).used === 1
   }
 
   private applyOverride(trackId: number, patch: OverridePatch, now: number): void {
@@ -2190,7 +2335,7 @@ export class LibraryStore {
     if (patch.title !== undefined) {
       this.db
         .prepare('UPDATE tracks SET title = ? WHERE id = ?')
-        .run(normText(patch.title), trackId)
+        .run(this.displayTitle(trackId, normText(patch.title)), trackId)
       this.setOverrideColumn(trackId, 'title', patch.title, now)
     }
     if (patch.trackNo !== undefined) {
@@ -2239,6 +2384,17 @@ export class LibraryStore {
       // Genre feeds the write-back review and flush; browse genre stays W15's.
       this.setOverrideColumn(trackId, 'genre', patch.genre, now)
     }
+  }
+
+  /**
+   * The title a row shows, by the scanner's rule (`writeTrack`): a file with no
+   * title reads as its filename. A NULL here would be a blank row, and one whose
+   * plays are never recorded, because a listen needs a title.
+   */
+  private displayTitle(trackId: number, title: string | null): string | null {
+    if (title !== null) return title
+    const row = this.statements.resolveTrack.get(trackId) as { relPath: string } | undefined
+    return row === undefined ? null : fileStem(row.relPath)
   }
 
   /** What an edit or revert needs to know about a track's current album key. */
@@ -2310,10 +2466,14 @@ export class LibraryStore {
     now: number
   ): void {
     if (entries.length === 0 || fields.length === 0) return
-    const write = this.db.transaction(() => {
-      for (const entry of entries) this.revertOverride(entry.trackId, entry.file, fields, now)
+    this.writeWithIds(() => {
+      this.carryingEntityData(
+        entries.map((entry) => entry.trackId),
+        () => {
+          for (const entry of entries) this.revertOverride(entry.trackId, entry.file, fields, now)
+        }
+      )
     })
-    write()
   }
 
   private revertOverride(
@@ -2328,7 +2488,9 @@ export class LibraryStore {
 
     let artistId = base.artistId
     if (has('title')) {
-      this.db.prepare('UPDATE tracks SET title = ? WHERE id = ?').run(file.title, trackId)
+      this.db
+        .prepare('UPDATE tracks SET title = ? WHERE id = ?')
+        .run(this.displayTitle(trackId, file.title), trackId)
       this.clearOverrideColumn(trackId, 'title', now)
     }
     if (has('trackNo')) {
@@ -2437,19 +2599,29 @@ export class LibraryStore {
    * pending list and clears its "modified" mark; fields left unflushed keep
    * their override and stay pending. Grouped fields only — the generic
    * corrections are `TagOverrideStore`'s to retire.
+   *
+   * `readAt` is when the flush read the corrections it wrote. One edited after
+   * that is not in the file, so it stays. The row has a single timestamp, so an
+   * edit to one field also holds back the others; the re-scan the write brings on
+   * retires those, as it does any correction the file has caught up with.
    */
   retireWrittenOverrides(
     trackId: number,
     fields: readonly GroupedWritebackField[],
-    now: number
+    now: number,
+    readAt: number = now
   ): void {
     if (fields.length === 0) return
     const retire = this.db.transaction(() => {
+      if (fields.includes('artwork')) {
+        this.statements.retireArtworkOverride.run(trackId, readAt)
+      }
+      const row = this.db
+        .prepare('SELECT 1 FROM track_overrides WHERE track_id = ? AND updated_at <= ?')
+        .get(trackId, readAt)
+      if (row === undefined) return
       for (const field of fields) {
-        if (field === 'artwork') {
-          this.removeArtworkOverride(trackId)
-          continue
-        }
+        if (field === 'artwork') continue
         this.clearOverrideColumn(trackId, WRITEBACK_TO_OVERRIDE_COLUMN[field], now)
       }
       this.db
