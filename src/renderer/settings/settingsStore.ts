@@ -343,7 +343,14 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
   const inFlight = new Set<string>()
   /** Targets a broadcast has already spoken for, so a load cannot undo one. */
   const broadcast = new Set<string>()
+  const writeGen = new Map<string, number>()
   let timer: ReturnType<typeof setTimeout> | null = null
+
+  function bumpGen(target: string): number {
+    const next = (writeGen.get(target) ?? 0) + 1
+    writeGen.set(target, next)
+    return next
+  }
 
   const refusalListeners = new Set<(refusal: SettingRefusal) => void>()
 
@@ -385,7 +392,8 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
     if (descriptor.scope !== 'durable') continue
     const value = resolveDefault(descriptor)
     state.value[descriptor.key] = value
-    confirmed.set(writeKey(descriptor.key, GLOBAL_SCOPE), { value })
+    // Until `hydrate()` lands we do not know whether a stored row exists.
+    confirmed.set(writeKey(descriptor.key, GLOBAL_SCOPE), null)
   }
   launch.value = Object.fromEntries(
     descriptors.map((descriptor) => [descriptor.key, currentValue(descriptor)])
@@ -694,6 +702,7 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
 
   async function write(target: string, entry: PendingWrite): Promise<void> {
     const { key, scope } = entry
+    const gen = bumpGen(target)
     inFlight.add(target)
     try {
       const changes = await durable.set({ key, value: entry.value, scope: wireScope(scope) })
@@ -702,18 +711,20 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
       )
       // Main revalidates rather than trusting the renderer's pass, and a repaired
       // value is what actually got stored. Reconciling to it is what keeps an
-      // optimistic surface honest.
+      // optimistic surface honest — unless a reset overtook this write in flight.
       const stored = change ? change.value : entry.value
-      confirmed.set(target, { value: stored })
-      apply(key, scope, stored)
-      if (isGlobalScope(scope)) markGlobalRow(key, true)
+      if (writeGen.get(target) === gen) {
+        confirmed.set(target, { value: stored })
+        apply(key, scope, stored)
+        if (isGlobalScope(scope)) markGlobalRow(key, true)
+      }
       settle(entry, acceptValue(stored))
     } catch (error) {
       const reason = (error as Error).message
       note({ key, reason: `the write was refused: ${reason}`, rejected: entry.value })
       // The optimistic value never happened, so it does not get to stay on
       // screen looking like it did.
-      rollback(key, scope)
+      if (writeGen.get(target) === gen) rollback(key, scope)
       settle(entry, rejectValue(reason))
       refuse({ action: 'save', descriptors: [descriptorFor(key)], reason })
     } finally {
@@ -856,10 +867,14 @@ export function createSettingsStore(deps: SettingsStoreDeps): SettingsStore {
     // waiting on an answer.
     const dropped = new Map<string, PendingWrite>()
     for (const descriptor of targets) {
-      const entry = pending.get(writeKey(descriptor.key, scope))
+      const target = writeKey(descriptor.key, scope)
+      // Invalidate any write already in flight so its late reply cannot resurrect
+      // a row this reset is dropping.
+      bumpGen(target)
+      const entry = pending.get(target)
       if (!entry) continue
       dropped.set(descriptor.key, entry)
-      pending.delete(writeKey(descriptor.key, scope))
+      pending.delete(target)
     }
 
     try {

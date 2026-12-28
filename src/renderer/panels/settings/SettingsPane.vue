@@ -11,7 +11,6 @@ import AudioEqualizerNote from '@renderer/panels/settings/AudioEqualizerNote.vue
 import MeasureReplayGain from '@renderer/panels/settings/MeasureReplayGain.vue'
 import ThemeActions from '@renderer/panels/settings/theme/ThemeActions.vue'
 import SettingRow from '@renderer/panels/settings/SettingRow.vue'
-import { useKeepCurrentTheme } from '@renderer/panels/settings/theme/useKeepCurrentTheme'
 import { useSettings } from '@renderer/settings'
 import { useSettingsNavStore } from '@renderer/stores/settingsNav'
 
@@ -31,7 +30,6 @@ import { useSettingsNavStore } from '@renderer/stores/settingsNav'
  */
 const nav = useSettingsNavStore()
 const settings = useSettings()
-const keepCurrentTheme = useKeepCurrentTheme()
 
 const scroller = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
@@ -67,10 +65,6 @@ const sectionChanged = computed(() => (catalog.value.spanning ? 0 : (section.val
 async function revertSection(): Promise<void> {
   const id = catalog.value.category
   if (!id) return
-  // The one section whose sweep takes something the operator made: their token
-  // overrides, which have a row and so are counted, and which take the longest to
-  // make again.
-  if (id === 'theme' && !(await keepCurrentTheme())) return
   await settings.resetCategory(id)
 }
 

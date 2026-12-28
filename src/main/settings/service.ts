@@ -47,7 +47,7 @@ import {
   SETTINGS_PROFILE_FILE_NAME,
   SETTINGS_REGISTRY
 } from '@shared/settings'
-import { writeExport } from '../fileWrites'
+import { writeFileAtomic } from '../fileWrites'
 import { SettingsStore, type WriteEntry } from './store'
 
 export interface SettingsService {
@@ -401,13 +401,13 @@ export class SqliteSettingsService implements SettingsService {
 
     const picked = await this.pickExportFile(SETTINGS_PROFILE_FILE_NAME)
     if (picked === null) return null
-    let destination = picked.toLowerCase().endsWith('.json') ? picked : `${picked}.json`
+    const destination = picked.toLowerCase().endsWith('.json') ? picked : `${picked}.json`
 
     try {
       // Indented and newline-terminated: the format is advertised as
       // human-readable, and a file meant to be read in a diff or a bug report is
       // not one to minify.
-      destination = await writeExport(picked, destination, `${JSON.stringify(profile, null, 2)}\n`)
+      await writeFileAtomic(destination, `${JSON.stringify(profile, null, 2)}\n`)
     } catch (error) {
       // The path is logged in main and deliberately not forwarded: an
       // `IpcErrorPayload` never carries one. See `toSafeError`.

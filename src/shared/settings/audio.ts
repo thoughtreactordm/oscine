@@ -255,7 +255,6 @@ export const AUDIO_EQ_ENABLED = defineSetting<boolean>({
   validate: booleanValue(),
   category: 'audio',
   internal: true,
-  authored: true,
   label: 'Equalizer',
   help: 'Whether the equalizer is in circuit.',
   keywords: ['eq', 'equalizer', 'equaliser', 'tone', 'bands']
@@ -276,7 +275,6 @@ export const AUDIO_EQ_ACTIVE = defineSetting<EqualizerSpec>({
   validate: equalizerSpecValue(),
   category: 'audio',
   internal: true,
-  authored: true,
   label: 'Equalizer curve',
   help: 'The live equalizer curve — its bands, their gains, and the pre-amp.',
   keywords: ['eq', 'equalizer', 'equaliser', 'curve', 'bands', 'preamp']

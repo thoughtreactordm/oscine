@@ -167,18 +167,6 @@ describe('exportProfile', () => {
     expect(() => readProfileFile(join(dir, 'mine.json'))).not.toThrow()
   })
 
-  it('keeps a profile the dialog never asked about replacing', async () => {
-    const dir = tempDir()
-    writeFileSync(join(dir, 'mine.json'), 'an older profile')
-    const settings = service(libraryDb(), { exportTo: join(dir, 'mine') })
-
-    const result = await settings.exportProfile()
-
-    expect(result?.fileName).toBe('mine (2).json')
-    expect(readFileSync(join(dir, 'mine.json'), 'utf8')).toBe('an older profile')
-    expect(() => readProfileFile(join(dir, 'mine (2).json'))).not.toThrow()
-  })
-
   it('resolves null when the dialog is dismissed', async () => {
     await expect(service(libraryDb(), { exportTo: null }).exportProfile()).resolves.toBeNull()
   })

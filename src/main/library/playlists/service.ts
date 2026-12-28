@@ -20,7 +20,7 @@ import type {
   PlaylistKind,
   RemovePlaylistEntriesRequest
 } from '@shared/playlists'
-import { writeExport } from '../../fileWrites'
+import { writeFileAtomic } from '../../fileWrites'
 import { NO_LIBRARY_CHANGES, type LibraryChangeNotifier } from '../changes'
 import { renderM3u8, suggestedFileName, withM3u8Extension, type M3uTrack } from './m3u8'
 import { PlaylistStore, type ExclusionEffect } from './store'
@@ -378,8 +378,7 @@ export class SqlitePlaylistService implements PlaylistService {
 
     const picked = await this.pickExportFile(suggestedFileName(snapshot.name))
     if (picked === null) return null
-    let destination = withM3u8Extension(picked)
-    const requested = basename(destination)
+    const destination = withM3u8Extension(picked)
 
     // `flatMap` rather than `filter`, so the unresolved entries are narrowed out
     // of the type as well as out of the array.
@@ -389,9 +388,7 @@ export class SqlitePlaylistService implements PlaylistService {
 
     const text = renderM3u8(tracks, { destination, pathStyle: request.pathStyle })
     try {
-      // The folder is the one the paths above were made relative to whichever
-      // name this lands on: only the name can change, never the directory.
-      destination = await writeExport(picked, destination, text)
+      await writeFileAtomic(destination, text)
     } catch (error) {
       // The path is logged in main and deliberately not forwarded: an
       // `IpcErrorPayload` never carries one. See `toSafeError`.
@@ -401,7 +398,6 @@ export class SqlitePlaylistService implements PlaylistService {
 
     return {
       fileName: basename(destination),
-      renamed: basename(destination) !== requested,
       entryCount: tracks.length,
       skippedCount: snapshot.entries.length - tracks.length
     }

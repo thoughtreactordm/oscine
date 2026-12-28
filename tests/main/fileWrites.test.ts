@@ -14,12 +14,7 @@ import * as fs from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import {
-  writeExport,
-  writeFileAtomic,
-  writeFileAtomicSync,
-  writeNewFile
-} from '../../src/main/fileWrites'
+import { writeFileAtomic, writeFileAtomicSync } from '../../src/main/fileWrites'
 
 vi.mock('node:fs/promises', async (importOriginal) => {
   const original = await importOriginal<typeof import('node:fs/promises')>()
@@ -99,36 +94,5 @@ describe('writeFileAtomicSync', () => {
     mkdirSync(join(dir, 'taken', 'inside'), { recursive: true })
     expect(() => writeFileAtomicSync(join(dir, 'taken'), 'b')).toThrow()
     expect(readdirSync(dir).sort()).toEqual(['a.toml', 'taken'])
-  })
-})
-
-describe('writeNewFile', () => {
-  it('takes the next free name and never an existing one', async () => {
-    const path = join(dir, 'Road trip.m3u8')
-    writeFileSync(path, 'first')
-    writeFileSync(join(dir, 'Road trip (2).m3u8'), 'second')
-    await expect(writeNewFile(path, 'third')).resolves.toBe(join(dir, 'Road trip (3).m3u8'))
-    expect(readFileSync(path, 'utf8')).toBe('first')
-    expect(readFileSync(join(dir, 'Road trip (2).m3u8'), 'utf8')).toBe('second')
-  })
-
-  it('gives the name back when the write fails', async () => {
-    // The first open claims the name; the second is the one that writes.
-    await diskFillsUp(1)
-    await expect(writeNewFile(join(dir, 'mix.m3u8'), 'contents')).rejects.toThrow('no space')
-    expect(readdirSync(dir)).toEqual([])
-  })
-})
-
-describe('writeExport', () => {
-  it('replaces the name the dialog confirmed, and only that name', async () => {
-    const path = join(dir, 'mix.json')
-    writeFileSync(path, 'old')
-    await expect(writeExport(path, path, 'new')).resolves.toBe(path)
-    expect(readFileSync(path, 'utf8')).toBe('new')
-    await expect(writeExport(join(dir, 'mix'), path, 'other')).resolves.toBe(
-      join(dir, 'mix (2).json')
-    )
-    expect(readFileSync(path, 'utf8')).toBe('new')
   })
 })

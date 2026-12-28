@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -33,15 +33,6 @@ function service(picked: string): FsThemeFileService {
 }
 
 describe('theme files', () => {
-  it('keeps a theme the dialog never asked about replacing', async () => {
-    writeFileSync(join(dir, 'mine.osctheme'), 'an older theme')
-
-    const result = await service(join(dir, 'mine')).exportTheme({ name: 'Mine' })
-
-    expect(result).toEqual({ fileName: 'mine (2).osctheme' })
-    expect(readFileSync(join(dir, 'mine.osctheme'), 'utf8')).toBe('an older theme')
-  })
-
   it('imports a copy beside a theme that already has its name', async () => {
     const path = join(dir, 'shared.osctheme')
     await service(path).exportTheme({ name: 'Mine' })

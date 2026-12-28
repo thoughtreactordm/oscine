@@ -840,8 +840,6 @@ export function registerIpcHandlers(
 
   handle('theme.listInstalled', () => themeFiles.listInstalled())
 
-  handle('theme.keepCurrent', () => themeFiles.keepCurrent())
-
   handle('theme.import', () => themeFiles.importTheme())
 
   handle('theme.revealFolder', () => themeFiles.revealFolder())

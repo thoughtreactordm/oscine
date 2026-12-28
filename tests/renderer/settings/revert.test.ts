@@ -198,7 +198,7 @@ describe('reverting a section', () => {
     expect(storedValue(storage, REPEAT)).toBe('all')
   })
 
-  it('keeps saved equalizer presets and the live curve when Audio is reverted', async () => {
+  it('keeps saved equalizer presets when Audio is reverted, and resets the live curve and switch', async () => {
     const { settings, bridge } = settingsStoreFixture({
       stored: { [CROSSFADE]: 3000, ...EQUALIZER }
     })
@@ -207,10 +207,10 @@ describe('reverting a section', () => {
     await settings.resetCategory('audio')
 
     expect(bridge.rows.has(CROSSFADE)).toBe(false)
-    for (const [key, value] of Object.entries(EQUALIZER)) {
-      expect(bridge.rows.get(key)).toEqual(value)
-      expect(settings.get(key)).toEqual(value)
-    }
+    expect(bridge.rows.has(AUDIO_EQ_ENABLED.key)).toBe(false)
+    expect(bridge.rows.has(AUDIO_EQ_ACTIVE.key)).toBe(false)
+    expect(bridge.rows.get(AUDIO_EQ_PRESETS.key)).toEqual(EQUALIZER[AUDIO_EQ_PRESETS.key])
+    expect(settings.get(AUDIO_EQ_PRESETS.key)).toEqual(EQUALIZER[AUDIO_EQ_PRESETS.key])
   })
 
   it('asks main once for the whole category rather than once per key', async () => {
@@ -268,7 +268,7 @@ describe('resetting everything', () => {
     expect(settings.changedKeys.value).toEqual([])
   })
 
-  it('keeps what the operator made', async () => {
+  it('keeps saved equalizer presets while resetting live EQ and visualizer tuning', async () => {
     const tuned = { bars: { decay: 0.4 } }
     const { settings, bridge } = settingsStoreFixture({
       stored: { [CROSSFADE]: 3000, [VISUALIZER_PARAMS_KEY]: tuned, ...EQUALIZER }
@@ -277,10 +277,9 @@ describe('resetting everything', () => {
 
     await settings.resetAll()
 
-    expect([...bridge.rows.keys()].sort()).toEqual(
-      [VISUALIZER_PARAMS_KEY, ...Object.keys(EQUALIZER)].sort()
-    )
-    expect(settings.get(VISUALIZER_PARAMS_KEY)).toEqual(tuned)
+    expect([...bridge.rows.keys()]).toEqual([AUDIO_EQ_PRESETS.key])
+    expect(settings.get(VISUALIZER_PARAMS_KEY)).toEqual({})
+    expect(settings.get(AUDIO_EQ_ENABLED.key)).toBe(false)
 
     // By name is not a sweep.
     await settings.reset(AUDIO_EQ_PRESETS.key)

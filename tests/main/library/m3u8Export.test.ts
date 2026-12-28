@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, posix, win32 } from 'node:path'
 import type Database from 'better-sqlite3'
@@ -337,7 +337,7 @@ describe('exporting a playlist', () => {
     const result = await service.exportM3u8({ playlistId, pathStyle: 'absolute' })
 
     expect(pickExportFile).toHaveBeenCalledWith('Mix.m3u8')
-    expect(result).toEqual({ fileName: 'Mix.m3u8', renamed: false, entryCount: 3, skippedCount: 0 })
+    expect(result).toEqual({ fileName: 'Mix.m3u8', entryCount: 3, skippedCount: 0 })
 
     // Read as UTF-8 with no BOM, which is what `.m3u8` means.
     const text = readFileSync(destination, 'utf8')
@@ -399,7 +399,7 @@ describe('exporting a playlist', () => {
     const { service } = serviceSaving(destination)
     const result = await service.exportM3u8({ playlistId, pathStyle: 'absolute' })
 
-    expect(result).toEqual({ fileName: 'Mix.m3u8', renamed: false, entryCount: 1, skippedCount: 1 })
+    expect(result).toEqual({ fileName: 'Mix.m3u8', entryCount: 1, skippedCount: 1 })
     expect(readFileSync(destination, 'utf8')).not.toContain('outside.flac')
   })
 
@@ -418,31 +418,6 @@ describe('exporting a playlist', () => {
     const result = await service.exportM3u8({ playlistId, pathStyle: 'relative' })
 
     expect(result?.fileName).toBe('Road trip.m3u8')
-    expect(readFileSync(join(dir, 'Road trip.m3u8'), 'utf8')).toBe('#EXTM3U\n')
-  })
-
-  it('keeps a file the dialog never asked about, and says which name it used', async () => {
-    const trackId = addTrack({ relPath: 'a.flac', title: 'A' })
-    const playlistId = store.create('Mix', tick()).id
-    store.addTracks(playlistId, [trackId], { at: 'end' }, tick())
-    writeFileSync(join(dir, 'Road trip.m3u8'), 'an older export')
-    const { service } = serviceSaving(join(dir, 'Road trip'))
-
-    const result = await service.exportM3u8({ playlistId, pathStyle: 'relative' })
-
-    expect(result).toMatchObject({ fileName: 'Road trip (2).m3u8', renamed: true })
-    expect(readFileSync(join(dir, 'Road trip.m3u8'), 'utf8')).toBe('an older export')
-    expect(readFileSync(join(dir, 'Road trip (2).m3u8'), 'utf8')).toContain('a.flac')
-  })
-
-  it('replaces a file the dialog did ask about', async () => {
-    const playlistId = store.create('Mix', tick()).id
-    writeFileSync(join(dir, 'Road trip.m3u8'), 'an older export')
-    const { service } = serviceSaving(join(dir, 'Road trip.m3u8'))
-
-    const result = await service.exportM3u8({ playlistId, pathStyle: 'relative' })
-
-    expect(result).toMatchObject({ fileName: 'Road trip.m3u8', renamed: false })
     expect(readFileSync(join(dir, 'Road trip.m3u8'), 'utf8')).toBe('#EXTM3U\n')
   })
 

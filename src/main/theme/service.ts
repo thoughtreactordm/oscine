@@ -16,15 +16,9 @@ import { shell } from 'electron'
 import { access, mkdir, readdir, readFile } from 'node:fs/promises'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { OscineError } from '@shared/errors'
-import {
-  sameSettingValue,
-  THEME_MODE_KEY,
-  THEME_NAME_KEY,
-  THEME_OVERRIDES_KEY
-} from '@shared/settings'
+import { THEME_MODE_KEY, THEME_NAME_KEY, THEME_OVERRIDES_KEY } from '@shared/settings'
 import {
   buildThemeFile,
-  findTheme,
   parseThemeFile,
   THEME_FILE_EXTENSION,
   type InstalledTheme,
@@ -32,7 +26,7 @@ import {
   type ThemeFileMode,
   type ThemeOverrides
 } from '@shared/theme'
-import { writeExport, writeFileAtomic, writeNewFile } from '../fileWrites'
+import { writeFileAtomic } from '../fileWrites'
 import type { SettingsService } from '../settings/service'
 
 export interface ThemeFileService {
@@ -40,11 +34,6 @@ export interface ThemeFileService {
   exportTheme(request: { name: string }): Promise<{ fileName: string } | null>
   /** The parsed `.osctheme` files in the themes folder, malformed ones skipped. */
   listInstalled(): Promise<InstalledTheme[]>
-  /**
-   * Save the theme in force into the themes folder, so that replacing its overrides
-   * loses nothing. `null` when there are none, or a file there already holds them.
-   */
-  keepCurrent(): Promise<{ id: string; name: string } | null>
   /** Copy a chosen `.osctheme` into the themes folder. `null` when cancelled. */
   importTheme(): Promise<{ id: string; name: string } | null>
   /** Reveal the themes folder in the OS file manager, creating it if absent. */
@@ -137,16 +126,12 @@ export class FsThemeFileService implements ThemeFileService {
     // The extension is put on here rather than trusted from the dialog: GTK
     // hands back whatever was typed, and a theme that does not announce itself is
     // one the folder scan will not list.
-    let destination = picked.toLowerCase().endsWith(THEME_FILE_EXTENSION)
+    const destination = picked.toLowerCase().endsWith(THEME_FILE_EXTENSION)
       ? picked
       : `${picked}${THEME_FILE_EXTENSION}`
 
     try {
-      destination = await writeExport(
-        picked,
-        destination,
-        `${JSON.stringify(themeFile, null, 2)}\n`
-      )
+      await writeFileAtomic(destination, `${JSON.stringify(themeFile, null, 2)}\n`)
     } catch (error) {
       console.error(`[theme] export to ${destination} failed:`, error)
       throw new OscineError('io-error', 'That theme could not be written to disk.')
@@ -191,36 +176,6 @@ export class FsThemeFileService implements ThemeFileService {
 
     themes.sort((a, b) => a.name.localeCompare(b.name))
     return themes
-  }
-
-  async keepCurrent(): Promise<{ id: string; name: string } | null> {
-    const { base, overrides } = this.currentTheme('')
-    if (Object.keys(overrides).length === 0) return null
-
-    const installed = await this.listInstalled()
-    if (
-      installed.some((theme) => theme.base === base && sameSettingValue(theme.overrides, overrides))
-    ) {
-      return null
-    }
-
-    // Numbered by name as well as by file: these are told apart in a menu that
-    // shows nothing else about them.
-    const label = findTheme(base)?.label ?? 'My theme'
-    const names = new Set(installed.map((theme) => theme.name))
-    let name = `${label} (edited)`
-    for (let n = 2; names.has(name); n += 1) name = `${label} (edited ${n})`
-
-    const destination = await this.freePath(name)
-    try {
-      const text = `${JSON.stringify(this.currentTheme(name), null, 2)}\n`
-      // Never over a file that is there, whatever `freePath` saw a moment ago.
-      const written = await writeNewFile(destination, text)
-      return { id: basename(written, extname(written)), name }
-    } catch (error) {
-      console.error(`[theme] keeping the current theme at ${destination} failed:`, error)
-      throw new OscineError('io-error', 'Your theme changes could not be saved to disk.')
-    }
   }
 
   /** A path in the themes folder, named for a theme, with nothing at it. */
