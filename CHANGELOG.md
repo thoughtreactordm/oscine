@@ -8,101 +8,22 @@ This file is the source of the GitHub release notes and the website changelog. A
 
 ## [Unreleased]
 
+## [1.2.3] - 2026-12-28
+
 ### Fixed
-- **Disconnected drives**: Starting or rescanning while a music drive is unmounted no longer clears its tracks, or the favorites, playlist entries and play history attached to them. A second drive mounted or linked inside a library folder is covered too. A library folder, or such a drive, with no audio files left in it now keeps its tracks until the files return or you remove the library folder.
-- **ReplayGain**: Canceling a measurement of a large library no longer freezes the window for a long time.
-- **Scrobbling**: A play that finishes while Oscine is closing is sent at the next start, instead of sometimes twice.
-- **Moved and renamed files**: Renaming or moving songs or folders no longer takes away their favorites, playlist places, plays, ratings, corrections, tags and chosen covers. Oscine recognises the file in its new place, also when a tagger rewrote it. What belonged to a file that is gone is kept until that file turns up again, or until you remove the library folder.
-- **Links inside a music folder**: Adding a shortcut or link to another folder of the same library no longer files its songs under the link, which deleted the originals from the library along with everything attached to them.
-- **Tag write-back**: Saving one corrected field to a file no longer cuts the others down to one artist, one genre and a year. Only the fields you approve are written, and a genre tag you add joins every genre already in the file.
-- **Playlist order**: Dropping many tracks into the same spot of a playlist no longer shuffles the whole playlist.
-- **Playlist export**: The suggested file name is one Windows accepts for playlists called things like "CON.mix", and is no longer too long to save when a name is mostly emoji.
-- **Exports**: Exporting a playlist, the settings or a theme no longer replaces an existing file without asking when you leave the extension off the name; the new file is saved beside it as "name (2)". If the disk fills up during an export, the older file is kept.
-- **Closing the window**: The track you are listening to is now counted, and scrobbled, when you close the window during it. Settings changed just before quitting are kept, and closing no longer takes two seconds.
-- **Upgrading from Fermata**: The first launch of Oscine now brings your Fermata library, playlists and settings along instead of starting empty. If you have already used Oscine, that library stays as it is, and the old one is still in the Fermata folder beside it.
-- **Playlist settings**: A new playlist no longer starts out with the equalizer preset or crossfade of one you deleted.
-- **Removing a folder**: Artist stars, MusicBrainz identities you picked by hand, and equalizer presets for an artist or album are kept, and are back when the folder is added again. Search and favorite artists no longer list artists and albums with nothing to play.
-- **Corrections**: Correcting an artist's name keeps its star, its MusicBrainz identity and its equalizer preset; correcting an album's title keeps its equalizer preset.
-- **Library folders**: Rescanning all folders now reports every folder that could not be read, not just the last. Removing a folder says beforehand that favorites, tags, unsaved corrections and chosen covers go with its tracks.
-- **Updates**: Before an update changes the library's format, Oscine keeps a copy of the library beside it (library.db.v33.bak, for example). Only the latest copy is kept.
-- Two messages still called the app Fermata.
-- **Podcasts**: Refreshing a show whose feed gives episodes no fixed identity no longer lists every episode a second time as unplayed. The played mark and the download stay with the episode.
-- **Podcasts**: A show keeps its own title, description, author and artwork instead of taking an episode's. Download links that contain an apostrophe or `&#038;` work, and OPML imports no longer drop or shorten such feeds. Descriptions sent as escaped HTML show as text. Episodes you already have keep their played marks and downloads.
-- **Podcasts**: Removing the downloads of a show that has changed its name, or unsubscribing from it, deletes the files saved under the old name too instead of leaving them on disk.
-- **Podcasts**: Adding or importing a feed you already follow is recognised when its address differs only by a trailing slash or a #fragment. Shows already followed twice are left alone.
-- **Podcasts**: An episode you download yourself is no longer deleted later by the keep-newest limit when auto-download reached the same episode while it was still downloading.
-- **Podcasts**: Unsubscribing, or removing downloads, stops that show's running downloads and refreshes first. Before, one could finish later and attach its file or episodes to a different show.
-- **Podcasts**: Unsubscribe and Remove downloads ask first and say how many downloaded episodes will be deleted. A show with nothing downloaded or played is still removed straight away.
-- **Podcasts**: Playing an episode that has to download first no longer replaces music you started while it was downloading. The episode is ready in the list instead.
-- **CD ripping**: Ripping over an existing file no longer deletes it before the new one is ready. If the new rip can't be saved, the old file stays. A rip that fails verification is saved next to the existing file instead of over it.
-- **CD ripping**: Two tracks on a disc that end up with the same file name, such as two called "Interlude", are both kept. The second gets " (2)" instead of replacing the first or being skipped.
-- **CD ripping**: The last song on an enhanced CD (one with a data part) is ripped to its real end. Before, the rip ran 2.5 minutes past it into sectors most drives can't read, so that track usually failed.
-- **CD ripping**: Tracks with very long titles can be ripped. The file name is shortened enough to fit its extension.
-- **CD ripping**: Titles, artists, album and year you type are no longer wiped when the disc lookup finishes, when you confirm a release, or when the drive loses the disc for a moment. Only fields you haven't filled in are filled.
-- **CD ripping**: Leaving the Rip CD pane while a disc is being looked up no longer loses the lookup. It runs again when you come back.
-- **CD ripping**: Confirming a release no longer replaces a cover you picked yourself.
-- **CD ripping**: Quitting Oscine during a rip no longer counts as canceling it. The rest of the disc is offered for resuming next time, as it already was after a crash.
-- **CD ripping**: An encoder that can't be started is reported on the track instead of raising an unhandled error.
-- **Scrobbling**: Un-hearting a song while its heart is still waiting to be sent no longer reaches Last.fm first and leaves the song loved there.
-- **Scrobbling**: Loved-track updates waiting to be sent are no longer deleted when Last.fm refuses the API key, signature or sign-in, or a proxy blocks the request. They are kept and sent once that is fixed.
-- **Scrobbling**: One listen that Last.fm or ListenBrainz can't read no longer deletes the others sent with it, up to 50 or 1,000 at a time. Only that listen is dropped, and nothing is if the service refuses all of them.
-- **Scrobbling**: Scrobbles still waiting when you switch accounts are no longer sent to the new account. They are kept, shown in settings, and sent when their own account is connected again.
-- **Scrobbling**: Plays are kept when Last.fm or ListenBrainz stops accepting your sign-in, or when the system keyring is still locked at launch. Before, they were never queued and were lost. They are sent once the account works again; signing out yourself still stops it.
-- **Scrobbling**: A scrobble the service refuses for good, and any error while sending, is now written to the log with the song and the reason.
-- **Sign-ins on Linux**: The system's credential store is found when `XDG_DATA_DIRS` is set but empty, so scrobbling sign-ins can be saved there.
-- **Measure ReplayGain**: Albums fully measured by a run you canceled now get their album gain. Albums left without one by an earlier canceled run are completed the next time Oscine starts.
-- **Measure ReplayGain**: Starting a measurement just as another finishes works. Before, it could fail and leave a run that looked active and blocked new ones until Oscine was restarted.
-- **Measure ReplayGain**: The number of tracks that couldn't be measured no longer drops to zero after you measure a few other tracks.
-- **Stats**: Plays of a track whose artist or album you cleared no longer add a blank entry next to the untagged ones.
-- **Cleared titles**: Reverting or clearing the title of an untagged file shows its filename again instead of a blank row, and its plays are recorded. A cleared artist or album no longer logs plays under a blank name.
-- **Metadata edits**: An edit that fails part way no longer makes later edits to the same artist or album fail until a restart.
-- **Covers**: Setting the same cover twice at once no longer fails, and a cover chosen while the library is tidying its cover files is no longer lost before it can be written.
-- **Covers**: A cover you chose but have not written to its file keeps its picture after a rescan instead of turning blank, and one chosen during a rescan is not dropped.
-- **Covers in tag write-back**: A chosen cover that matches the album's picture, but is not in the file yet, is now offered and written. Before, it was dropped without being saved to the file.
-- **Covers in tag write-back**: Writing a new cover to an M4A file that holds several pictures replaces only the first one.
-- **Tag write-back**: A crash or a quit while tags are being written can no longer make a song disappear. A song that an earlier version left hidden this way is put back at the next scan, and a failed write that could not be undone now tells you where the original is.
-- **Tag write-back**: Writing tags to a linked file now changes the real file and keeps the link, and a file that another program saves in the meantime is left alone.
-- **Tag write-back**: Quitting during a write-back finishes the file being written, and records it as written, before Oscine closes.
-- **Tag write-back**: Correcting the artist or album artist of a file that lists several changes the first and keeps the others. The review shows all of them, and the full date when a year replaces one.
-- **Tag write-back**: Only values you reviewed are written. A track whose tags or corrections changed after the review was drawn is skipped, marked, and shown again with its current values.
-- **Tag write-back**: A correction you change while its file is being written is kept instead of being cleared with the one that was written.
-- **Tag write-back**: Corrections you uncheck stay unchecked when the review reloads, after a write, or when you leave the tool and come back. Before, they were checked again and the next write included them.
-- **Tag write-back**: If the list cannot be refreshed after a write, the write is still reported as done. A failed Discard all, or a write that stops, now says so instead of showing nothing or closing the review.
-- **Tag write-back**: Discard all discards the edits it counts in its question. Edits on files that cannot be read right now, which the review does not list, are kept, and so is ReplayGain staged for later.
-- **Metadata editor**: Opening the editor on one selection right after closing it on another no longer mixes the two, so edits cannot land on the wrong tracks. A save that finishes late no longer closes the editor you have since opened, and the internet cover picker shows covers for the current album.
-- **Metadata editor**: An emptied or mistyped year, track or disc number is now reported and the editor stays open, instead of closing as if it had been saved. Closing the editor with Escape or a click outside asks before discarding what you typed.
-- **Metadata editor**: Reverting a field to the file now says so when the file cannot be read, instead of closing with the correction still in place.
-- **Artist picker**: Opening "Not this artist?" while the track is changing can no longer bring back the previous artist and correct them instead.
-- **Tags**: Renaming one of your tags to a name that already exists as a suggestion keeps it as your own tag.
-- **Tags**: Tagging everything by an artist, or an album, with more than 10,000 tracks works instead of doing nothing.
-- **Tunedeck**: Playing a podcast episode with the deck open no longer leaves its Tags panels stuck on "Looking…" and its library panels failing.
-- **Tunedeck**: A tag you are typing when the track changes stays with the track, album or artist you started it on, and says so, instead of landing on whatever plays next. A tag entered while another is being saved is no longer dropped, and one that could not be saved is given back to you.
-- **Tunedeck**: Removing a tag from everything by an artist now asks first, with the number of tracks.
-- **Tunedeck**: The Tags hints no longer say that Oscine never writes tags to your files. They now explain that your labels reach a file's genre when you approve that file in Tag write-back.
-- **Agent access**: Reverting an agent's changes no longer puts anything else you do at that moment at risk. A playlist made, a favorite or a finished listen could be lost if you quit, or if the revert failed, while it was still reading files. Quitting now waits for the change being reverted, and the rest can be reverted later.
-- **Metadata**: Pressing Escape in the editor with a value half typed in a list field, such as Composers, now asks before discarding it.
-- **Up next**: Removing or reordering a track in the Continuing list now sticks. Pressing Next used to bring removed tracks back and drop the ones a moved track had been placed above.
-- **Restored queue**: The queue Oscine reopens now shows the position it was saved at, lets you seek before you press Play, and keeps that position if you close the app without playing or if the track fails to load the first time.
-- **Restored queue**: Next, Previous, jumping to a queued track and the shuffle button now work on the queue Oscine reopens before you have pressed Play. Next used to remove tracks from the list without playing any.
-- **Restored queue**: A queue of podcast episodes is now reopened like any other. If the episode you were on has since been removed, the queue carries on from the next one that is still downloaded.
-- **Restored queue**: The position in the current track is now really saved when you quit, and every ten seconds while playing in case Oscine is closed abruptly. A queue used to reopen at the start of the track.
-- **Up next**: Pressing Enter on a row's Remove button no longer also jumps playback to that track, and double-clicking a button in a podcast's episode list no longer plays the episode.
-- **Equalizer**: Changes made with Edit override on are kept when the track changes. They carry on through an album that shares the preset, and come back, still unsaved, the next time that preset plays. Undo can no longer put your own curve into a track's override.
-- **Equalizer import**: A profile's gain or pre-amp written with a plus sign is no longer read as 0 dB, and a bandwidth in octaves is understood. Any filter that cannot be imported, such as a shelf with a fixed 6 or 12 dB slope, is now named instead of being left out without a word.
-- **Number fields**: Emptying an equalizer band's frequency, gain or Q and leaving the field puts the old value back. It used to write the lowest value the field allows.
-- **Equalizer presets**: Deleting a preset now asks first and says which albums, artists and playlists use it. Save as and Rename act on the preset and curve that were showing when you opened them, even if the track changes while you type.
-- **Equalizer presets**: You can save thousands of presets. The list used to stop growing at about fifty, with the next one disappearing. Oscine also now says so when any setting could not be saved.
-- **Reset settings**: Reverting the Audio section, or resetting everything, no longer deletes your saved equalizer presets and curve or your visualizer tuning.
-- **Settings import**: Importing a settings profile with Merge adds its equalizer presets to yours instead of replacing the whole list. A preset that was changed in both places is kept twice, the file's copy marked as imported. Visualizer tuning is merged knob by knob.
-- **Reset settings**: If a reset cannot be carried out, the settings on screen go back to what is stored and Oscine says so. A value typed just before could stay showing although it had never been saved.
-- **Themes**: A theme exported with a name longer than 64 characters can be imported and appears in the picker, including files exported before. Oscine used to write such a file and then refuse to read it.
-- **Themes**: Picking another theme no longer throws away token overrides you made by hand. They are first saved as a theme, such as “Oscine (edited)”, that you can pick again from the same menu. Reverting the Theme section and resetting all settings do the same.
-- **Upgrading from Fermata**: Window layout, open tabs and column settings from the old version are no longer removed if copying them to the new location failed.
-- **Track lists**: Clicking a row while a long Shift-selection is still loading now keeps your click. The long selection used to replace it a moment later, so the next delete or drag took the wrong tracks.
-- **Playlists**: Opening another playlist no longer keeps the keyboard's place from the last one, so Enter and the arrow keys start from the top.
-- **Track menus**: Choosing Remove, Add to queue, Edit metadata or any other item always acts on the track you right-clicked. If the list refreshed while the menu was open, such as a smart playlist updating, it could act on a different track.
-- **Track lists**: A triple click no longer counts as two double clicks, which added the track to a queue or playlist twice.
-- **Smart playlists**: A brief you are writing is kept when its popover closes, until you save it, and right after saving the field shows what you saved.
+- **Library & disconnected drives**: Unmounted or unreachable library folders no longer clear their tracks, favorites, playlists, or play history on scan. Symlinks pointing back inside a library root no longer displace originals, removing a folder preserves starred/identified artists and EQ assignments (while hiding empty artists/albums from search and MCP views), and correcting artist/album names carries those attachments along.
+- **Database safety & Fermata upgrade**: Oscine now saves a `library.db.vN.bak` backup before schema migrations, cleans up orphaned per-entity settings so deleted playlists/tracks can't pass settings to reused IDs, and migrates existing Fermata libraries on first launch.
+- **Quit & shutdown**: Closing the window now flushes in-progress listens, queue position, pending settings, tag write-backs, CD rips, scrobble drains, and library scans cleanly before closing SQLite.
+- **Tag write-back & artwork**: Tag write-back now writes only approved fields, preserves multi-artist/multi-genre values and extra M4A pictures, keeps a complete file at the track path throughout writes, refuses stale unreviewed edits, preserves unchecked selections across reloads, and prevents artwork pruning races against chosen covers.
+- **Metadata editor & Tunedeck**: Fixed stale async loads across rapid selections, Escape/Cancel discard prompts, validation for invalid numbers, unreadable-file revert notices, artist picker races, tag writes over 10,000 tracks, podcast-episode handling in Tunedeck, and queued tag edits.
+- **Playback & queue restore**: Restored queues now preserve playback position, work with Next/Previous/Shuffle before pressing Play, restore podcast queues, keep Up Next edits when skipping, and avoid double-activation on triple clicks or row buttons.
+- **Playlists & track lists**: Fixed playlist reordering/rebalancing shuffling order, Windows-safe/atomic M3U8 exports, smart-playlist brief drafts, keyboard focus resets when switching playlists, Shift-selection races, and context menus acting on stale rows after a list refresh.
+- **Equalizer & settings**: Fixed EQ overrides resetting between tracks on the same album, Undo crossing override boundaries, EQ preset limits (raised from ~50 to thousands), preset delete/rename safety, profile import parsing/merging, refused-write notices, long theme names, and keeping saved EQ presets when resetting Audio or all settings.
+- **Podcasts**: Replaced the custom RSS/OPML scanner with `fast-xml-parser` to fix show metadata, escaped HTML descriptions, entities, and quoted URLs; stabilized episode matching when feeds change GUIDs; stopped in-flight downloads cleanly before unsubscribe/clear; deduplicated normalized feed URLs; preserved manual downloads against auto-prune; and added confirmation before deleting downloads or played history.
+- **CD ripping**: Fixed atomic overwrite/collision naming, long track titles, enhanced-CD session-gap calculation, preserving typed edits and picked covers across disc lookups, resuming rips interrupted by quitting, and reporting encoder startup failures cleanly.
+- **Scrobbling**: Scoped queued scrobbles by account, kept queueing during auth failures or locked Linux keyrings (and when `XDG_DATA_DIRS` is empty), preserved love/unlove ordering, isolated single bad listens from failing entire batches, and logged dropped scrobbles.
+- **ReplayGain**: Indexed per-track measurements to stop large-library cancellation stalls, finalized album gain for completed albums in canceled runs, fixed restarting while a prior job closes, and preserved standing failure counts.
+- **Agent access (MCP)**: Released SQLite transactions while reverts read files from disk and guarded playlist/tag/override reverts against conflicts.
 
 ## [1.2.2] - 2026-12-21
 
@@ -366,7 +287,8 @@ First tagged release. Oscine is a desktop music player for large local libraries
 - **Theming**: Light, dark and system modes, built-in Oscine, Nocturne and High Contrast themes, a token editor for colours, fonts, radius and spacing, and an optional accent colour taken from album art.
 - **Platforms**: Windows installer, Linux AppImage and deb.
 
-[Unreleased]: https://github.com/thoughtreactordm/oscine/compare/v1.2.2...HEAD
+[Unreleased]: https://github.com/thoughtreactordm/oscine/compare/v1.2.3...HEAD
+[1.2.3]: https://github.com/thoughtreactordm/oscine/compare/v1.2.2...v1.2.3
 [1.2.2]: https://github.com/thoughtreactordm/oscine/compare/v1.2.1...v1.2.2
 [1.2.1]: https://github.com/thoughtreactordm/oscine/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/thoughtreactordm/oscine/compare/v1.1.4...v1.2.0
