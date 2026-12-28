@@ -1,16 +1,14 @@
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { walkAudioFiles } from '../../../../src/main/library/walk'
 import {
   hiddenSibling,
   restoreOrphanedBackups
 } from '../../../../src/main/library/writeback/siblings'
 
 /**
- * Originals left under a backup name by a tag write that never finished. The walk
- * has to put them back before a scan can take the song for deleted.
+ * Hidden temp/backup siblings for tag write-back and recovery of orphaned backups.
  */
 describe('restoreOrphanedBackups', () => {
   let dir: string
@@ -24,17 +22,17 @@ describe('restoreOrphanedBackups', () => {
     rmSync(dir, { recursive: true, force: true })
   })
 
-  it('puts a missing song back where the walk then finds it', async () => {
-    mkdirSync(join(dir, 'Album'))
-    const song = join(dir, 'Album', '01. Mr. Song.flac')
+  it('restores a missing song from its backup sibling', async () => {
+    const album = join(dir, 'Album')
+    mkdirSync(album)
+    const song = join(album, '01. Mr. Song.flac')
     writeFileSync(hiddenSibling(song, 'bak'), 'ORIGINAL')
 
-    const found: string[] = []
-    for await (const file of walkAudioFiles(dir)) found.push(file.relPath)
+    const restored = await restoreOrphanedBackups(album, readdirSync(album))
 
-    expect(found).toEqual(['Album/01. Mr. Song.flac'])
+    expect(restored).toEqual(['01. Mr. Song.flac'])
     expect(readFileSync(song, 'utf8')).toBe('ORIGINAL')
-    expect(readdirSync(join(dir, 'Album'))).toEqual(['01. Mr. Song.flac'])
+    expect(readdirSync(album)).toEqual(['01. Mr. Song.flac'])
   })
 
   it('leaves a backup alone while its song is there, and other hidden files always', async () => {
@@ -55,5 +53,12 @@ describe('restoreOrphanedBackups', () => {
     ).toEqual([])
     expect(readdirSync(dir)).toEqual(names)
     expect(readFileSync(song, 'utf8')).toBe('CURRENT')
+  })
+
+  it('keeps hidden sibling filenames within NAME_MAX (255 UTF-8 bytes)', () => {
+    const longName = `${'a'.repeat(240)}.flac`
+    const sibling = hiddenSibling(join(dir, longName), 'tmp')
+    expect(Buffer.byteLength(basename(sibling), 'utf8')).toBeLessThanOrEqual(255)
+    expect(basename(sibling).endsWith('.flac')).toBe(true)
   })
 })

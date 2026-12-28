@@ -300,8 +300,7 @@ export class TagWritebackService {
       await this.batch(async () => {
         for (const selection of selections) {
           if (token.aborted) break
-          const readAt = Date.now()
-          const outcome = await this.flushOne(selection)
+          const { outcome, readAt } = await this.flushOne(selection)
           outcomes.push(outcome)
           if (outcome.status === 'written') written += 1
           else if (outcome.status === 'skipped') skipped += 1
@@ -349,8 +348,11 @@ export class TagWritebackService {
    * change the bytes, and drops every path and raw reason on the way out — the
    * report is `{ trackId, code }` and the detail is logged here.
    */
-  private async flushOne(selection: WritebackSelection): Promise<WritebackOutcome> {
+  private async flushOne(
+    selection: WritebackSelection
+  ): Promise<{ outcome: WritebackOutcome; readAt: number }> {
     const { trackId } = selection
+    const done = (outcome: WritebackOutcome, readAt = this.now()) => ({ outcome, readAt })
 
     // A held generic key is refused for the whole file, not dropped:
     // dropping it could leave the rest a no-op, and a skipped file retires its
@@ -360,13 +362,13 @@ export class TagWritebackService {
     )
     if (refused !== null) {
       console.warn(`[writeback] track ${trackId} selection names unflushable field ${refused}`)
-      return { trackId, status: 'failed', code: 'write-failed' }
+      return done({ trackId, status: 'failed', code: 'write-failed' })
     }
 
     const absPath = this.resolvePath(trackId)
     if (absPath === null) {
       console.warn(`[writeback] track ${trackId} no longer resolves to a file`)
-      return { trackId, status: 'failed', code: 'write-failed' }
+      return done({ trackId, status: 'failed', code: 'write-failed' })
     }
 
     let pending: PendingWrite | null
@@ -374,11 +376,15 @@ export class TagWritebackService {
       pending = await this.differ.pendingWrite(trackId, this.canonicalize)
     } catch (error) {
       console.warn(`[writeback] track ${trackId} could not be re-read for flush:`, error)
-      return { trackId, status: 'failed', code: 'write-failed' }
+      return done({ trackId, status: 'failed', code: 'write-failed' })
     }
+    // Captured right after `pendingWrite` read the override rows from SQLite so
+    // an edit made while `readTags` awaited disk I/O is properly retired, while
+    // any edit committed during the subsequent write is preserved.
+    const readAt = this.now()
     if (pending === null) {
       console.warn(`[writeback] track ${trackId} vanished before flush`)
-      return { trackId, status: 'failed', code: 'write-failed' }
+      return done({ trackId, status: 'failed', code: 'write-failed' }, readAt)
     }
 
     const { reviewed } = selection
@@ -391,7 +397,7 @@ export class TagWritebackService {
       )
       if (stale.length > 0) {
         console.info(`[writeback] track ${trackId} changed since its review: ${stale.join(', ')}`)
-        return { trackId, status: 'failed', code: 'changed' }
+        return done({ trackId, status: 'failed', code: 'changed' }, readAt)
       }
     }
 
@@ -403,31 +409,44 @@ export class TagWritebackService {
         artwork = this.resolveArtwork ? await this.resolveArtwork(trackId) : { kind: 'unchanged' }
       } catch (error) {
         console.warn(`[writeback] track ${trackId} could not resolve artwork for flush:`, error)
-        return { trackId, status: 'failed', code: 'write-failed' }
+        return done({ trackId, status: 'failed', code: 'write-failed' }, readAt)
       }
-      // Resolved a moment after the diff was: another cover may have been chosen.
-      const resolved = artwork.kind === 'set' ? artworkHash(artwork.bytes) : null
-      if (this.resolveArtwork !== undefined && resolved !== pending.artwork.proposed.hash) {
-        return { trackId, status: 'failed', code: 'changed' }
+      // Resolved a moment after the diff was: the artwork override may have been
+      // reverted (`unchanged`) or swapped to a different cover since `pendingWrite`.
+      if (this.resolveArtwork !== undefined) {
+        if (artwork.kind === 'unchanged') {
+          return done({ trackId, status: 'failed', code: 'changed' }, readAt)
+        }
+        const resolved = artwork.kind === 'set' ? artworkHash(artwork.bytes) : null
+        if (resolved !== pending.artwork.proposed.hash) {
+          return done({ trackId, status: 'failed', code: 'changed' }, readAt)
+        }
       }
     }
 
-    if (!selectionChangesFile(pending, selected) && artwork.kind === 'unchanged') {
-      return { trackId, status: 'skipped' }
+    const effectiveSelected =
+      artwork.kind === 'unchanged' && selected.has('artwork')
+        ? new Set([...selected].filter((field) => field !== 'artwork'))
+        : selected
+    if (!selectionChangesFile(pending, effectiveSelected) && artwork.kind === 'unchanged') {
+      return done({ trackId, status: 'skipped' }, readAt)
     }
 
     const outcome = await this.write(absPath, {
       ...writableTagsFromSelection(pending, selected),
       artwork
     })
-    if (outcome.ok) return { trackId, status: 'written' }
+    if (outcome.ok) return done({ trackId, status: 'written' }, readAt)
 
     console.warn(`[writeback] track ${trackId} failed (${outcome.code}): ${outcome.reason}`)
-    return {
-      trackId,
-      status: 'failed',
-      code: outcome.code,
-      ...(outcome.backup === undefined ? {} : { keptAs: basename(outcome.backup) })
-    }
+    return done(
+      {
+        trackId,
+        status: 'failed',
+        code: outcome.code,
+        ...(outcome.backup === undefined ? {} : { keptAs: basename(outcome.backup) })
+      },
+      readAt
+    )
   }
 }

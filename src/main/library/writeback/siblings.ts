@@ -22,13 +22,18 @@ import { basename, dirname, extname, join } from 'node:path'
  * `writtenExt` is the extension the file is known by when that is a link to a
  * target named otherwise, which only the staging copy needs.
  */
+const MAX_FILENAME_BYTES = 255
+
 export function hiddenSibling(absPath: string, role: 'tmp' | 'bak', writtenExt?: string): string {
   const ext = extname(absPath)
+  const targetExt = writtenExt ?? ext
+  const suffix = `.oscine-wb-${role}-${randomBytes(6).toString('hex')}${targetExt}`
   const base = basename(absPath, ext)
-  return join(
-    dirname(absPath),
-    `.${base}.oscine-wb-${role}-${randomBytes(6).toString('hex')}${writtenExt ?? ext}`
-  )
+  const full = `.${base}${suffix}`
+  // Keep under POSIX NAME_MAX (255 UTF-8 bytes) so long track filenames never
+  // fail with ENAMETOOLONG when creating the staging copy or backup sibling.
+  const name = Buffer.byteLength(full, 'utf8') <= MAX_FILENAME_BYTES ? full : suffix
+  return join(dirname(absPath), name)
 }
 
 /** A backup's name, as {@link hiddenSibling} writes it: the original's stem and extension. */

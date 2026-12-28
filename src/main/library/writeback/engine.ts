@@ -431,6 +431,13 @@ export async function writeTags(
   // nothing to put back.
   try {
     await keepOriginal(target, backup, original, makeLink)
+    // Re-check right before the swap: on filesystems without hard links,
+    // `keepOriginal` did a full copy + fsync during which another tool may have
+    // edited `target`.
+    const beforeSwap = await stat(target)
+    if (beforeSwap.mtimeMs !== original.mtimeMs || beforeSwap.size !== original.size) {
+      throw new Error('the file changed while its tags were being written')
+    }
     await move(temp, target)
   } catch (error) {
     await safeUnlink(temp)

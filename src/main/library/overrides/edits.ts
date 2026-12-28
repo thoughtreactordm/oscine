@@ -67,7 +67,9 @@ export class OverrideEdits {
     fields: readonly OverrideField[]
   }): void {
     this.deps.store.revertOverrides(request.files, request.fields, Date.now())
-    this.deps.changes.notify({ overrides: request.files.map((entry) => entry.trackId) })
+    if (request.fields.length > 0 && request.files.length > 0) {
+      this.deps.changes.notify({ overrides: request.files.map((entry) => entry.trackId) })
+    }
   }
 
   setTagOverrides(request: { trackIds: readonly number[]; patch: TagFieldPatch }): void {

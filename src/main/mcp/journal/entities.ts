@@ -222,8 +222,16 @@ export function createJournalEntities(deps: JournalEntityDeps): JournalEntities 
           // added are a separate change reverted before this one, so any left
           // are someone else's, and deleting would take them too.
           if (!playlistExists(id)) return
-          if (entryRows(id).length > 0) {
-            throw new JournalConflictError('The playlist has entries that are not the agent’s.')
+          const smart = statements.smartFields.get(id) as
+            { kind: string; brief: string | null; agentNotes: string | null } | undefined
+          if (
+            entryRows(id).length > 0 ||
+            exclusionIds(id).length > 0 ||
+            (smart !== undefined && smart.brief !== null)
+          ) {
+            throw new JournalConflictError(
+              'The playlist has entries or operator edits that are not the agent’s.'
+            )
           }
           deps.playlists.delete(id)
           return
@@ -234,6 +242,10 @@ export function createJournalEntities(deps: JournalEntityDeps): JournalEntities 
       }
       if (field === 'position') {
         if (typeof value !== 'number') throw new JournalConflictError('The playlist is gone.')
+        const tabs = statements.tabIds.all() as Array<{ id: number }>
+        if (value < 0 || value >= tabs.length) {
+          throw new JournalConflictError('The playlist list changed since this move.')
+        }
         deps.playlists.reorder(id, value)
         return
       }
@@ -270,6 +282,9 @@ export function createJournalEntities(deps: JournalEntityDeps): JournalEntities 
         const current = new Set(exclusionIds(id))
         const letIn = [...current].filter((trackId) => !target.has(trackId))
         const keepOut = [...target].filter((trackId) => !current.has(trackId))
+        if (keepOut.some((trackId) => !trackExists(trackId))) {
+          throw new JournalConflictError('A track in the recorded exclusions is no longer present.')
+        }
         if (letIn.length > 0) deps.playlists.clearExclusions({ playlistId: id, trackIds: letIn })
         if (keepOut.length > 0) deps.playlists.addExclusions(id, keepOut, 'agent')
         return
@@ -311,6 +326,11 @@ export function createJournalEntities(deps: JournalEntityDeps): JournalEntities 
         deps.playlists.removeEntries({ playlistId: id, entryIds: drop }, restore)
       }
       const add = target.slice(keep)
+      if (add.some((trackId) => !trackExists(trackId))) {
+        throw new JournalConflictError(
+          'A track in the recorded playlist entries is no longer present.'
+        )
+      }
       if (add.length > 0) {
         deps.playlists.addTracks(
           { playlistId: id, trackIds: add, insertion: { at: 'end' } },

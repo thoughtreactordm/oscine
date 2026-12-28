@@ -144,13 +144,24 @@ export interface PendingWriteInput {
   readonly fileFields?: TagFieldValues
 }
 
+/** Normalises an authored text override the way `readTrackTags` reads a file: trimmed, blank → null. */
+function normaliseText(value: string | null): string | null {
+  if (value === null) return null
+  const trimmed = value.trim()
+  return trimmed === '' ? null : trimmed
+}
+
 /** One scalar field: the override wins when set, otherwise the file's value stands. */
 function scalarDiff<T extends string | number>(
   current: T | null,
   override: T | null
 ): FieldDiff<T> {
   const proposed = override ?? current
-  return { current, proposed, changed: proposed !== current }
+  const changed =
+    typeof proposed === 'string' && (typeof current === 'string' || current === null)
+      ? normaliseText(proposed) !== normaliseText(current)
+      : proposed !== current
+  return { current, proposed, changed }
 }
 
 /**
@@ -368,14 +379,25 @@ export function redundantOverrideColumns(
   override: TrackOverrideRow
 ): ReconcilableOverrideColumn[] {
   const redundant: ReconcilableOverrideColumn[] = []
-  if (override.title !== null && override.title === file.title) redundant.push('title')
-  if (override.artist_name !== null && override.artist_name === file.artist) {
+  if (override.title !== null && normaliseText(override.title) === normaliseText(file.title)) {
+    redundant.push('title')
+  }
+  if (
+    override.artist_name !== null &&
+    normaliseText(override.artist_name) === normaliseText(file.artist)
+  ) {
     redundant.push('artist_name')
   }
-  if (override.album_artist_name !== null && override.album_artist_name === file.albumArtist) {
+  if (
+    override.album_artist_name !== null &&
+    normaliseText(override.album_artist_name) === normaliseText(file.albumArtist)
+  ) {
     redundant.push('album_artist_name')
   }
-  if (override.album_title !== null && override.album_title === file.album) {
+  if (
+    override.album_title !== null &&
+    normaliseText(override.album_title) === normaliseText(file.album)
+  ) {
     redundant.push('album_title')
   }
   if (override.track_no !== null && override.track_no === file.trackNo) redundant.push('track_no')
