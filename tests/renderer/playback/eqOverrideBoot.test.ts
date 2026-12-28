@@ -86,7 +86,6 @@ describe('EQ override boot regression', () => {
         1: { albumId: 10, artistId: null },
         2: { albumId: 20, artistId: null }
       }),
-      currentOverride: () => eqOverride.value,
       applyOverride: (spec) => {
         eqOverride.value = spec
       }
@@ -162,7 +161,6 @@ describe('EQ override boot regression', () => {
         1: { albumId: 10, artistId: null },
         2: { albumId: 20, artistId: null }
       }),
-      currentOverride: () => eqOverride.value,
       applyOverride: (spec) => {
         eqOverride.value = spec
       }

@@ -545,16 +545,28 @@ export function createTrackEditState(deps: TrackEditDeps) {
         return
       }
       const clearFields = OVERRIDE_FIELDS.filter((field) => reverting[field])
-      if (Object.keys(patch).length > 0) await overrides.set(ids, patch)
-      if (clearFields.length > 0) await overrides.clear(ids, clearFields)
-      // Registry keys by construction: the sections are the registry's own.
-      if (Object.keys(tagSave.patch).length > 0) {
-        await tagOverrides.set(ids, tagSave.patch as TagFieldPatch)
+      let mutated = false
+      try {
+        if (Object.keys(patch).length > 0) {
+          await overrides.set(ids, patch)
+          mutated = true
+        }
+        if (clearFields.length > 0) {
+          await overrides.clear(ids, clearFields)
+          mutated = true
+        }
+        // Registry keys by construction: the sections are the registry's own.
+        if (Object.keys(tagSave.patch).length > 0) {
+          await tagOverrides.set(ids, tagSave.patch as TagFieldPatch)
+          mutated = true
+        }
+        if (tagSave.revert.length > 0) {
+          await tagOverrides.revert(ids, tagSave.revert as TagFieldKey[])
+          mutated = true
+        }
+      } finally {
+        if (mutated) markChanged()
       }
-      if (tagSave.revert.length > 0) {
-        await tagOverrides.revert(ids, tagSave.revert as TagFieldKey[])
-      }
-      markChanged()
       // Main reads each file to put its value back, and leaves the correction on one
       // it cannot read. Closing here would say the revert had happened.
       if (clearFields.length > 0) {
@@ -585,9 +597,9 @@ export function createTrackEditState(deps: TrackEditDeps) {
    * saying what becomes of what was typed in it. With edits standing they ask
    * first. A save in flight has the edits already and closes the editor itself.
    */
-  function requestClose(): void {
+  function requestClose(hasPendingInput = false): void {
     if (saving.value) return
-    if (dirty.value) confirmingDiscard.value = true
+    if (dirty.value || hasPendingInput) confirmingDiscard.value = true
     else close()
   }
 

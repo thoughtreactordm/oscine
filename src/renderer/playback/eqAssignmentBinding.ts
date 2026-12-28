@@ -28,7 +28,6 @@ import { computed, ref, watch, type ComputedRef, type Ref } from 'vue'
 import {
   AUDIO_EQ_PRESETS,
   AUDIO_EQ_PRESET_ID,
-  sameSettingValue,
   type CascadeScopeRef,
   type SettingCascade,
   type SettingDescriptor,
@@ -97,11 +96,6 @@ export interface EqAssignmentBindingDeps {
    * the global — the one and only way an assignment reaches the audio.
    */
   applyOverride: (spec: EqualizerSpec | null) => void
-  /**
-   * The override as it stands, which the pane's in-situ editor (W19-11) may have
-   * changed since it was pushed. Read so that such an edit is not overwritten.
-   */
-  currentOverride?: () => EqualizerSpec | null
 }
 
 /** One assignment as the pane lists it: the entity, the preset, and its health. */
@@ -204,36 +198,13 @@ export function createEqAssignmentBinding(deps: EqAssignmentBindingDeps): EqAssi
     return JSON.stringify([target.presetId, target.spec])
   })
 
-  /**
-   * Overrides edited in the pane and not saved, by the preset they were made on.
-   *
-   * An override is edited by ear while its track plays, and the track ends when it
-   * ends. The preset is only written by Save, so the edit is neither thrown away
-   * nor written for the operator: it is kept here for the session, and comes back
-   * as the live override when that preset next plays.
-   */
-  const drafts = new Map<string, EqualizerSpec>()
-  let pushed: { presetId: string; spec: EqualizerSpec } | null = null
-
-  function pushOverride(): void {
-    const live = deps.currentOverride?.() ?? null
-    if (pushed !== null && live !== null) {
-      if (sameSettingValue(live, pushed.spec)) drafts.delete(pushed.presetId)
-      else drafts.set(pushed.presetId, live)
-    }
-
-    const { presetId, spec } = assignment.value
-    pushed = presetId !== null && spec !== null ? { presetId, spec } : null
-    let next = spec
-    if (pushed !== null) {
-      const draft = drafts.get(pushed.presetId)
-      // Saved, the usual way for the two to come to agree.
-      if (draft && sameSettingValue(draft, spec)) drafts.delete(pushed.presetId)
-      else next = draft ?? spec
-    }
-    if (!deps.currentOverride || !sameSettingValue(live, next)) applyOverride(next)
-  }
-  watch(overrideKey, pushOverride, { immediate: true })
+  watch(
+    overrideKey,
+    () => {
+      applyOverride(assignment.value.spec)
+    },
+    { immediate: true }
+  )
 
   const assignments = ref<AssignmentRow[]>([])
 

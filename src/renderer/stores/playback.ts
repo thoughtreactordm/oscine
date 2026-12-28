@@ -197,7 +197,6 @@ export const usePlaybackStore = defineStore('playback', () => {
       listPlaylists: () => playlists.list(),
       listAssignments: (key) => settingsIpc.listAssignments({ key })
     },
-    currentOverride: () => eqOverride.value,
     applyOverride: (spec) => {
       eqOverride.value = spec
     }

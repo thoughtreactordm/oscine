@@ -129,6 +129,7 @@ export function createArtistIdentityState(artists: ArtistIdentityBridge) {
     if (artistId === null) return
 
     pickerOpen.value = true
+    failed.value = false
     const request = issue()
     searching.value = true
     try {
@@ -157,6 +158,7 @@ export function createArtistIdentityState(artists: ArtistIdentityBridge) {
     const artistId = subject()
     if (artistId === null) return
 
+    failed.value = false
     const request = issue()
     try {
       const next = await artists.setMbid(artistId, mbid)
@@ -173,6 +175,7 @@ export function createArtistIdentityState(artists: ArtistIdentityBridge) {
     const artistId = subject()
     if (artistId === null) return
 
+    failed.value = false
     const request = issue()
     searching.value = true
     try {

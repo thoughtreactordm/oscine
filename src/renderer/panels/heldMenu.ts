@@ -42,10 +42,11 @@ export function createHeldMenu<T>(
       return held
     }),
     open(target) {
-      held = []
+      held = build(target)
       opened.value = { target, over: arrangement() }
     },
     close() {
+      held = []
       opened.value = null
     }
   }

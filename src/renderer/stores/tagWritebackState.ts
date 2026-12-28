@@ -108,7 +108,10 @@ export function createTagWritebackState(deps: TagWritebackDeps) {
   const hasChanges = computed(() => pendingWrites.value.length > 0)
   /** Albums the current selection would split (W25-6, R21). */
   const splitWarnings = computed(() => splitAlbums(pendingWrites.value, selection.value))
-  const canApply = computed(() => status.value !== 'applying' && summary.value.tracks > 0)
+  const canApply = computed(
+    () => status.value !== 'applying' && !discarding.value && summary.value.tracks > 0
+  )
+  const discarding = ref(false)
   const outcomeByTrack = computed(() => {
     const map = new Map<number, WritebackOutcome>()
     for (const outcome of report.value?.outcomes ?? []) map.set(outcome.trackId, outcome)
@@ -213,6 +216,7 @@ export function createTagWritebackState(deps: TagWritebackDeps) {
     if (!canApply.value) return
     const selections = buildSelections(pendingWrites.value, selection.value)
     if (selections.length === 0) return
+    const seq = ++reviewSeq
     // R21: the partial-album summary is judged against the batch as sent, so
     // hold it before the reload below replaces the rows and the selection.
     const sentWrites = pendingWrites.value
@@ -229,12 +233,14 @@ export function createTagWritebackState(deps: TagWritebackDeps) {
       report.value = await bridge.apply(selections)
       outcomes = report.value.outcomes
     } catch (error) {
+      if (seq !== reviewSeq) return
       // It may have stopped part way, so say so over the rows as they are now.
       notice.value = `The write-back stopped: ${reason(error)}`
       status.value = 'reviewing'
       await reviewPending()
       return
     }
+    if (seq !== reviewSeq) return
     partialAlbums.value = partialAlbumsAfterApply(sentWrites, sentSelection, outcomes)
     status.value = 'done'
     // Written and skipped tracks have had their overrides retired in main, so
@@ -244,8 +250,11 @@ export function createTagWritebackState(deps: TagWritebackDeps) {
     markChanged()
     rememberChoices(choices, pendingWrites.value, selection.value)
     try {
-      showRows(await bridge.pending())
+      const next = await bridge.pending()
+      if (seq !== reviewSeq) return
+      showRows(next)
     } catch (error) {
+      if (seq !== reviewSeq) return
       // The write is done, so this must not read as if it had failed. The
       // rows that landed are taken off by hand; the rest are as they were.
       const landed = new Set(
@@ -262,7 +271,8 @@ export function createTagWritebackState(deps: TagWritebackDeps) {
    * is not what was wanted.
    */
   async function discardAll(): Promise<void> {
-    if (status.value === 'applying') return
+    if (status.value === 'applying' || discarding.value) return
+    discarding.value = true
     notice.value = null
     try {
       const trackIds = pendingWrites.value.map((pending) => pending.trackId)
@@ -272,6 +282,8 @@ export function createTagWritebackState(deps: TagWritebackDeps) {
     } catch (error) {
       // Part of it may have gone through, so the rows are read again either way.
       notice.value = `Your edits could not all be discarded: ${reason(error)}`
+    } finally {
+      discarding.value = false
     }
     markChanged()
     await reviewPending()
@@ -283,6 +295,7 @@ export function createTagWritebackState(deps: TagWritebackDeps) {
   }
 
   function reset(): void {
+    reviewSeq += 1
     status.value = 'idle'
     errorMessage.value = null
     notice.value = null

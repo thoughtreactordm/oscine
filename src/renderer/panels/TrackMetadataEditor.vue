@@ -126,14 +126,21 @@ function onBool(key: string, value: boolean | 'indeterminate'): void {
 
 const tooManyText = `Too many tracks to read at once — select at most ${MAX_TAG_FIELD_PREFILL_TRACKS.toLocaleString()} to edit these fields.`
 
-/**
- * Escape, the ✕ or a click outside. Escape leaves the field focused, and a list
- * field only turns what was typed into a value when it is left, so the field is
- * left first. Otherwise a typed composer would go unasked about.
- */
+/** List inputs that currently hold uncommitted text, so Escape asks without mutating them into chips. */
+const pendingListDrafts = new Set<string>()
+function onListDraftChange(key: string, hasDraft: boolean): void {
+  if (hasDraft) pendingListDrafts.add(key)
+  else pendingListDrafts.delete(key)
+}
+
+/** Escape, Cancel, the ✕ or a click outside. */
 function onDismiss(): void {
-  if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
-  store.requestClose()
+  store.requestClose(pendingListDrafts.size > 0)
+}
+
+function confirmDiscard(): void {
+  pendingListDrafts.clear()
+  store.close()
 }
 </script>
 
@@ -404,6 +411,7 @@ function onDismiss(): void {
                           "
                           :disabled="store.tagReverting[field.key]"
                           @update:model-value="(value) => store.setTagValue(field.key, value)"
+                          @draft-change="(has) => onListDraftChange(field.key, has)"
                         />
                         <UCheckbox
                           v-else-if="field.kind === 'bool'"
@@ -454,7 +462,13 @@ function onDismiss(): void {
 
     <template #footer>
       <div class="flex w-full items-center justify-end gap-2">
-        <UButton color="neutral" variant="ghost" label="Cancel" @click="store.close()" />
+        <UButton
+          color="neutral"
+          variant="ghost"
+          label="Cancel"
+          :disabled="store.saving"
+          @click="onDismiss()"
+        />
         <UButton
           color="primary"
           label="Save"
@@ -478,7 +492,7 @@ function onDismiss(): void {
       <UButton color="neutral" variant="ghost" @click="store.confirmingDiscard = false">
         Keep editing
       </UButton>
-      <UButton color="error" icon="i-tabler-trash" @click="store.close()">Discard</UButton>
+      <UButton color="error" icon="i-tabler-trash" @click="confirmDiscard()">Discard</UButton>
     </template>
   </UModal>
 </template>

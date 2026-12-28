@@ -1000,6 +1000,7 @@ onMounted(() => props.source.ensureRange(0, 30))
       :disabled="menu === undefined"
       :ui="{ content: 'w-56' }"
       class="h-full min-h-0"
+      @update:open="(open: boolean) => !open && rowMenu.close()"
     >
       <UTable
         ref="table"

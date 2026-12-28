@@ -578,6 +578,8 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
 
   /** Guards the one place a shuffle toggle awaits before it mutates state. */
   let shuffleToken = 0
+  /** Guards overlapping async session fills so an older fill cannot overwrite a newer one. */
+  let fillToken = 0
 
   /**
    * Bumped by every play request. A request that finds the token changed while
@@ -935,6 +937,7 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
     const captured = order
     const scope = sessionScope
     if (!captured || !scope) return
+    const mine = ++fillToken
 
     const shuffled = shuffledOrder
     try {
@@ -946,9 +949,8 @@ export function createPlaybackController(deps: PlaybackControllerDeps) {
         from: anchor + 1,
         limit: Math.max(0, deps.sessionQueueCap ?? SESSION_QUEUE_CAP)
       })
-      // A newer order was started while this was in flight; its session is not
-      // this one's.
-      if (order !== captured) return
+      // A newer order or newer fill started while this was in flight; drop this stale answer.
+      if (mine !== fillToken || order !== captured) return
       // Next and Previous both work while this is in flight, so the rows are
       // measured against where the transport is now. Installed as asked for,
       // they would queue what has just been played.

@@ -46,7 +46,6 @@ function makeBinding(settings: Settings, library: AssignmentLibrary) {
     playingPlaylistId,
     settings,
     library,
-    currentOverride: () => live.spec,
     applyOverride: (spec) => {
       live.spec = spec
       overrides.push(spec)
@@ -144,7 +143,7 @@ describe('createEqAssignmentBinding — override layer', () => {
     expect(h.live.spec).toEqual(edited)
   })
 
-  it('keeps an unsaved edit for when its preset next plays, and never on another', async () => {
+  it('applies the saved preset curve when switching back from another preset', async () => {
     const soft: EqualizerPreset = { id: 'p2', name: 'Soft', spec: { ...loudSpec, preampDb: -12 } }
     const { settings } = settingsStoreFixture()
     await settings.set(AUDIO_EQ_PRESETS.key, [loud, soft])
@@ -163,26 +162,15 @@ describe('createEqAssignmentBinding — override layer', () => {
       await settle()
     }
     await play(1)
-    const edited = { ...loudSpec, preampDb: -6 }
-    h.live.spec = edited
+    h.live.spec = { ...loudSpec, preampDb: -6 }
 
     await play(2)
     expect(h.live.spec).toEqual(soft.spec)
     await play(3)
     expect(h.live.spec).toBeNull()
     await play(1)
-    expect(h.live.spec).toEqual(edited)
-    expect(h.binding.currentPresetId.value).toBe('p1')
-    // The preset itself was not saved, so it has not changed.
-    expect(settings.get<EqualizerPreset[]>(AUDIO_EQ_PRESETS.key)[0]).toEqual(loud)
-
-    // Once it is saved there is nothing left to keep.
-    await settings.set(AUDIO_EQ_PRESETS.key, [{ ...loud, spec: edited }, soft])
-    await settle()
-    await play(2)
-    await settings.set(AUDIO_EQ_PRESETS.key, [loud, soft])
-    await play(1)
     expect(h.live.spec).toEqual(loudSpec)
+    expect(h.binding.currentPresetId.value).toBe('p1')
   })
 
   it('asks the library nothing about a podcast episode', async () => {

@@ -1,3 +1,4 @@
+import { computed, ref, type ComputedRef } from 'vue'
 import type { TagCoverage, TrackTagView } from '@shared/tags'
 
 /**
@@ -39,5 +40,34 @@ export function removalPrompt(
   return {
     title: `Remove “${tag.label}”?`,
     message: `This takes the tag off ${tracks} by ${artistName ?? 'this artist'}. It can’t be undone.`
+  }
+}
+
+/**
+ * Serialises tag writes so a second gesture while one is in flight queues behind
+ * it instead of being dropped or racing.
+ */
+export function createTagWriteQueue(): {
+  readonly busy: ComputedRef<boolean>
+  run(work: () => Promise<unknown>): Promise<void>
+} {
+  const pending = ref(0)
+  let queue: Promise<unknown> = Promise.resolve()
+
+  function run(work: () => Promise<unknown>): Promise<void> {
+    pending.value += 1
+    const done = queue.then(work).then(
+      () => {},
+      () => {}
+    )
+    queue = done.then(() => {
+      pending.value -= 1
+    })
+    return done
+  }
+
+  return {
+    busy: computed(() => pending.value > 0),
+    run
   }
 }
