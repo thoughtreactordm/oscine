@@ -261,7 +261,7 @@ const tooManyText = `Too many tracks to read at once — select at most ${MAX_TA
               </div>
               <UInput
                 :id="`edit-${field.key}`"
-                v-model="store.values[field.key]"
+                v-model="String(store.values[field.key])"
                 :placeholder="placeholder(field)"
                 :disabled="store.reverting[field.key]"
                 :inputmode="field.numeric ? 'numeric' : undefined"
