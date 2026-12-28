@@ -1,5 +1,6 @@
 import { app } from 'electron'
 import { existsSync, readdirSync, readlinkSync, renameSync, rmdirSync } from 'node:fs'
+import { hostname } from 'node:os'
 import { basename, join } from 'node:path'
 import { USER_DATA_ARTIFACTS } from './db/artifacts'
 
@@ -69,16 +70,17 @@ export function planUserDataMigration(
   currentUserData: string,
   probe: UserDataMigrationProbe
 ): UserDataMigration | null {
-  const currentName = basename(currentUserData)
+  const trimmed = currentUserData.replace(/[\\/]+$/, '')
+  const currentName = basename(trimmed)
   const legacyName = LEGACY_FOLDER_FOR[currentName]
   if (legacyName === undefined) return null
 
-  const to = currentUserData
+  const to = trimmed
   // Swap the final segment in place rather than rejoining with `path.join`, whose
   // separator is the *host* platform's: reconstructing a Linux userData path on a
   // Windows runner would splice in a backslash and never match the real directory.
   // Slicing off the basename keeps whatever separator the input already used.
-  const from = currentUserData.slice(0, currentUserData.length - currentName.length) + legacyName
+  const from = trimmed.slice(0, trimmed.length - currentName.length) + legacyName
   if (from === to) return null
   if (probe.list(from) === null) return null
   if (probe.list(to)?.some((name) => ARTIFACT_NAMES.has(name))) return null
@@ -115,12 +117,19 @@ const nodeProbe: UserDataMigrationProbe = {
  */
 export function moveUserData({ from, to }: UserDataMigration): UserDataMigrationOutcome {
   try {
+    if (!existsSync(from)) throw new Error('The old directory is no longer present.')
     if (inUse(from)) throw new Error('The old directory is in use by a running Fermata.')
     const setAside = clearTheWay(to)
     try {
       renameSync(from, to)
     } catch (error) {
-      if (setAside !== null) renameSync(setAside, to)
+      if (setAside !== null) {
+        try {
+          renameSync(setAside, to)
+        } catch {
+          // Another instance may already have populated `to`; leave `setAside` intact.
+        }
+      }
       throw error
     }
     return { status: 'moved', from, to, setAside }
@@ -132,6 +141,11 @@ export function moveUserData({ from, to }: UserDataMigration): UserDataMigration
 /** Frees the name `path`, and says where what was there has gone. */
 function clearTheWay(path: string): string | null {
   if (!existsSync(path)) return null
+  // Re-check right before moving anything aside: a concurrent Oscine launch may
+  // have already migrated or created our files here.
+  if (readdirSync(path).some((name) => ARTIFACT_NAMES.has(name))) {
+    throw new Error('The new directory already holds Oscine data.')
+  }
   try {
     // Refuses a directory with anything in it, which is the check as well as
     // the act.
@@ -147,10 +161,10 @@ function clearTheWay(path: string): string | null {
 }
 
 /**
- * Whether a live process holds the directory's single-instance lock.
+ * Whether a live process on this host holds the directory's single-instance lock.
  *
- * Only Linux needs asking: Chromium's lock there is a symlink to `host-pid`, and
- * a directory can be renamed from under the process using it. Windows refuses
+ * Only Linux needs asking: Chromium's lock there is a symlink to `<host>-<pid>`,
+ * and a directory can be renamed from under the process using it. Windows refuses
  * that rename by itself.
  */
 function inUse(directory: string): boolean {
@@ -160,14 +174,18 @@ function inUse(directory: string): boolean {
   } catch {
     return false
   }
-  const pid = Number(holder.slice(holder.lastIndexOf('-') + 1))
+  const dash = holder.lastIndexOf('-')
+  if (dash <= 0) return false
+  const lockHost = holder.slice(0, dash)
+  if (lockHost !== hostname()) return false
+  const pid = Number(holder.slice(dash + 1))
   if (!Number.isInteger(pid) || pid <= 0) return false
   try {
     process.kill(pid, 0)
     return true
-  } catch (error) {
-    // Alive, and someone else's.
-    return (error as NodeJS.ErrnoException).code === 'EPERM'
+  } catch {
+    // ESRCH (gone) or EPERM (owned by another user/root daemon after PID reuse).
+    return false
   }
 }
 

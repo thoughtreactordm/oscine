@@ -1,4 +1,4 @@
-import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { access, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { artworkHash } from './derivedArtwork'
 
@@ -76,11 +76,24 @@ export function createArtworkOriginalsStore({
     const hash = artworkHash(bytes)
     await mkdir(dir, { recursive: true })
     const final = pathFor(hash)
+    // Content-addressed: if the hash is already on disk, avoid rewriting or
+    // renaming over a file a concurrent read may have open (especially on Windows).
+    try {
+      await access(final)
+      return hash
+    } catch (error) {
+      if (!hasErrorCode(error, 'ENOENT')) throw error
+    }
     // Write to a per-hash temp name then rename, so a crash mid-write never
     // leaves a truncated file under a hash that claims to be complete.
     const temp = `${final}.tmp`
-    await writeFile(temp, bytes, { flush: true })
-    await rename(temp, final)
+    try {
+      await writeFile(temp, bytes, { flush: true })
+      await rename(temp, final)
+    } catch (error) {
+      await rm(temp, { force: true }).catch(() => {})
+      throw error
+    }
     return hash
   }
 
@@ -123,7 +136,14 @@ export function createArtworkOriginalsStore({
     },
 
     async has(hash): Promise<boolean> {
-      return (await this.read(hash)) !== null
+      if (!ORIGINAL_FILE.test(hash)) return false
+      try {
+        await access(pathFor(hash))
+        return true
+      } catch (error) {
+        if (hasErrorCode(error, 'ENOENT')) return false
+        throw error
+      }
     },
 
     gc: (referenced) => exclusive(() => gc(referenced()))

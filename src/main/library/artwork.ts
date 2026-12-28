@@ -110,67 +110,70 @@ export class ArtworkCacheService {
     this.externalReferences = deps.externalReferences ?? (() => [])
   }
 
-  async reconcile(albumIds?: readonly number[], force = false): Promise<ArtworkCacheMetrics> {
-    const started = this.now()
-    const albums = this.store.listArtworkAlbums(albumIds)
-    let sourceFilesRead = 0
-    let thumbnailsGenerated = 0
-    const hashes = new Set<string>()
-    const generatedHashes = new Set<string>()
+  reconcile(albumIds?: readonly number[], force = false): Promise<ArtworkCacheMetrics> {
+    return this.exclusive(async () => {
+      const started = this.now()
+      const albums = this.store.listArtworkAlbums(albumIds)
+      let sourceFilesRead = 0
+      let thumbnailsGenerated = 0
+      const hashes = new Set<string>()
+      const generatedHashes = new Set<string>()
 
-    await mapPool(albums, RECONCILE_CONCURRENCY, async (album) => {
-      if (
-        !force &&
-        album.artworkHash &&
-        (await this.processor.validate(this.cacheDir, album.artworkHash))
-      ) {
-        hashes.add(album.artworkHash)
-        return
-      }
+      await mapPool(albums, RECONCILE_CONCURRENCY, async (album) => {
+        if (
+          !force &&
+          album.artworkHash &&
+          (await this.processor.validate(this.cacheDir, album.artworkHash))
+        ) {
+          hashes.add(album.artworkHash)
+          return
+        }
 
-      const selected = await this.selectArtwork(album, () => {
-        sourceFilesRead++
+        const selected = await this.selectArtwork(album, () => {
+          sourceFilesRead++
+        })
+        if (!selected) {
+          this.store.setAlbumArtwork(album.albumId, null)
+          return
+        }
+
+        hashes.add(selected.hash)
+        if (selected.generated && !generatedHashes.has(selected.hash)) {
+          generatedHashes.add(selected.hash)
+          thumbnailsGenerated++
+        }
+        this.store.setAlbumArtwork(album.albumId, selected.hash)
       })
-      if (!selected) {
-        this.store.setAlbumArtwork(album.albumId, null)
-        return
-      }
 
-      hashes.add(selected.hash)
-      if (selected.generated && !generatedHashes.has(selected.hash)) {
-        generatedHashes.add(selected.hash)
-        thumbnailsGenerated++
+      // W16-9: settle artwork overrides against the files as they are now, before
+      // pruning. A file that has caught up to its chosen cover (a flush, or another
+      // tool writing the same image) retires the override; a released hash then
+      // drops from the originals store on the GC below.
+      const { retired: artworkOverridesRetired, pruned: originalsPruned } =
+        await this.reconcileArtworkOverrides()
+
+      const prunedFiles = await this.pruneUnreferenced()
+      const { files: cacheFiles, bytes: cacheBytes } = await cacheTotals(this.cacheDir)
+      const metrics: ArtworkCacheMetrics = {
+        albumsChecked: albums.length,
+        sourceFilesRead,
+        uniqueHashes: hashes.size,
+        thumbnailsGenerated,
+        cacheFiles,
+        cacheBytes,
+        prunedFiles,
+        artworkOverridesRetired,
+        originalsPruned,
+        elapsedMs: this.now() - started,
+        concurrency: RECONCILE_CONCURRENCY
       }
-      this.store.setAlbumArtwork(album.albumId, selected.hash)
+      console.info(`[artwork] ${JSON.stringify(metrics)}`)
+      return metrics
     })
-
-    // W16-9: settle artwork overrides against the files as they are now, before
-    // pruning. A file that has caught up to its chosen cover (a flush, or another
-    // tool writing the same image) retires the override; a released hash then
-    // drops from the originals store on the GC below.
-    const { retired: artworkOverridesRetired, pruned: originalsPruned } =
-      await this.reconcileArtworkOverrides()
-
-    const prunedFiles = await this.prune()
-    const { files: cacheFiles, bytes: cacheBytes } = await cacheTotals(this.cacheDir)
-    const metrics: ArtworkCacheMetrics = {
-      albumsChecked: albums.length,
-      sourceFilesRead,
-      uniqueHashes: hashes.size,
-      thumbnailsGenerated,
-      cacheFiles,
-      cacheBytes,
-      prunedFiles,
-      artworkOverridesRetired,
-      originalsPruned,
-      elapsedMs: this.now() - started,
-      concurrency: RECONCILE_CONCURRENCY
-    }
-    console.info(`[artwork] ${JSON.stringify(metrics)}`)
-    return metrics
   }
 
   async close(): Promise<void> {
+    await this.turn
     await this.processor.close()
   }
 
@@ -511,8 +514,12 @@ async function cacheTotals(cacheDir: string): Promise<{ files: number; bytes: nu
   let bytes = 0
   for (const entry of entries) {
     if (!entry.isFile() || !CACHE_FILE.test(entry.name)) continue
-    files++
-    bytes += (await stat(join(cacheDir, entry.name))).size
+    try {
+      bytes += (await stat(join(cacheDir, entry.name))).size
+      files++
+    } catch (error) {
+      if (!hasErrorCode(error, 'ENOENT')) throw error
+    }
   }
   return { files, bytes }
 }

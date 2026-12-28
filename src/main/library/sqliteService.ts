@@ -239,7 +239,9 @@ export class SqliteLibraryService implements LibraryService {
   private readonly changes: LibraryChangeNotifier
   private readonly watchModes = new Map<number, LibraryWatchMode>()
   private readonly degradedRoots = new Set<number>()
+  private readonly removingRoots = new Set<number>()
   private readonly watchQueues = new Map<number, Promise<void>>()
+  private readonly scanAbort = new AbortController()
   private artworkQueue: Promise<void> = Promise.resolve()
   private initialized = false
   private closing = false
@@ -827,29 +829,35 @@ export class SqliteLibraryService implements LibraryService {
    * the one before it was.
    */
   async removeRoot(rootId: number): Promise<LibraryRoot[]> {
-    this.watcher.stopRoot(rootId)
+    this.removingRoots.add(rootId)
+    try {
+      this.watcher.stopRoot(rootId)
 
-    const running = this.inFlight.get(rootId)
-    if (running) await running.catch(() => {})
-    const queued = this.watchQueues.get(rootId)
-    if (queued) await queued.catch(() => {})
+      const running = this.inFlight.get(rootId)
+      if (running) await running.catch(() => {})
+      const queued = this.watchQueues.get(rootId)
+      if (queued) await queued.catch(() => {})
 
-    const removed = this.store.removeRoot(rootId)
+      const removed = this.store.removeRoot(rootId)
 
-    this.watchModes.delete(rootId)
-    this.degradedRoots.delete(rootId)
-    this.watchQueues.delete(rootId)
-    this.inFlight.delete(rootId)
+      this.watchModes.delete(rootId)
+      this.degradedRoots.delete(rootId)
+      this.watchQueues.delete(rootId)
+      this.inFlight.delete(rootId)
 
-    // Only when something actually went: a no-op removal has created no
-    // unreferenced files, and sweeping the cache is a directory walk.
-    if (removed) await this.artwork?.sweep()
+      // Only when something actually went: a no-op removal has created no
+      // unreferenced files, and sweeping the cache is a directory walk.
+      if (removed) await this.artwork?.sweep()
 
-    return this.listRoots()
+      return this.listRoots()
+    } finally {
+      this.removingRoots.delete(rootId)
+    }
   }
 
   async close(): Promise<void> {
     this.closing = true
+    this.scanAbort.abort()
     this.watcher.close()
     const scans = async (): Promise<void> => {
       await Promise.allSettled([...this.inFlight.values(), ...this.watchQueues.values()])
@@ -889,21 +897,29 @@ export class SqliteLibraryService implements LibraryService {
         else this.deps.onProgress(progress)
       },
       incremental,
+      signal: this.scanAbort.signal,
       onAlbumsChanged: (albumIds) => {
         for (const albumId of albumIds) changedAlbums.add(albumId)
       }
     })
       .then(async (summary) => {
-        const artworkAlbums = incremental
-          ? this.store.listAlbumIdsUnderDirectories(root.id, [''])
-          : changedAlbums
-        await this.queueArtwork([...artworkAlbums], !incremental)
-        if (completedProgress) this.deps.onProgress(completedProgress)
+        if (!this.closing) {
+          const artworkAlbums = incremental
+            ? this.store.listAlbumIdsUnderDirectories(root.id, [''])
+            : changedAlbums
+          await this.queueArtwork([...artworkAlbums], !incremental)
+        }
         return summary
       })
       .finally(async () => {
+        if (completedProgress) this.deps.onProgress(completedProgress)
         this.inFlight.delete(rootId)
-        if (this.initialized && !this.closing) {
+        if (
+          this.initialized &&
+          !this.closing &&
+          !this.removingRoots.has(rootId) &&
+          this.store.getRoot(rootId) !== undefined
+        ) {
           if (this.degradedRoots.has(root.id)) {
             this.watchModes.set(root.id, 'startup-scan-only')
           } else {
@@ -933,6 +949,7 @@ export class SqliteLibraryService implements LibraryService {
           .filter((path): path is string => path !== null)
         await reconcilePaths(this.store, root, paths, {
           readMetadata: this.readMetadata,
+          signal: this.scanAbort.signal,
           onProgress: (progress) => {
             if (progress.done) completedProgress = progress
             else this.deps.onProgress(progress)
@@ -941,10 +958,15 @@ export class SqliteLibraryService implements LibraryService {
             for (const albumId of albumIds) changedAlbums.add(albumId)
           }
         })
-        for (const albumId of this.store.listAlbumIdsUnderDirectories(rootId, sidecarDirectories)) {
-          changedAlbums.add(albumId)
+        if (!this.closing) {
+          for (const albumId of this.store.listAlbumIdsUnderDirectories(
+            rootId,
+            sidecarDirectories
+          )) {
+            changedAlbums.add(albumId)
+          }
+          await this.queueArtwork([...changedAlbums], true)
         }
-        await this.queueArtwork([...changedAlbums], true)
         if (completedProgress) this.deps.onProgress(completedProgress)
       })
       .finally(() => {
@@ -992,7 +1014,11 @@ export class SqliteLibraryService implements LibraryService {
 }
 
 function toRelativeDirectory(rootPath: string, directory: string): string | null {
-  if (resolve(rootPath) === resolve(directory)) return ''
+  const left = resolve(rootPath)
+  const right = resolve(directory)
+  if (process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right) {
+    return ''
+  }
   const relative = toRelPath(rootPath, directory)
   return relative
 }
