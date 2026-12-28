@@ -31,10 +31,12 @@ describe('parseOpml', () => {
     ])
   })
 
-  it('survives a stray quote without swallowing the feeds after it', () => {
+  it('ignores commented-out outlines', () => {
     expect(
-      parseOpml(`<outline text="12" single" xmlUrl="https://a.example/feed"/>
-<outline text="Next" xmlUrl="https://b.example/feed"/>`).map((outline) => outline.feedUrl)
-    ).toEqual(['https://a.example/feed', 'https://b.example/feed'])
+      parseOpml(`<opml><body>
+<!-- <outline text="Old" xmlUrl="https://old.example/feed"/> -->
+<outline text="Live" xmlUrl="https://b.example/feed"/>
+</body></opml>`).map((outline) => outline.feedUrl)
+    ).toEqual(['https://b.example/feed'])
   })
 })

@@ -1,197 +1,137 @@
-/* eslint-disable oscine/no-windows-path-literals -- regex metacharacter escapes, not filesystem paths */
+import { XMLParser } from 'fast-xml-parser'
 
 /**
- * The slice of XML that feeds and OPML files need, shared by both parsers.
- *
- * Quote-aware on purpose. An apostrophe is legal inside a double-quoted
- * attribute, and so is `>`; a pattern that stops at either one yields a
- * truncated enclosure URL or loses the element, and neither failure is visible.
+ * Shared XML parsing & entity decoding for RSS 2.0 feeds and OPML files,
+ * backed by `fast-xml-parser` with DTD/entity expansion disabled (XXE-safe).
  */
 
-export interface XmlElement {
-  /** Attribute names lowercased, values decoded. */
-  attrs: ReadonlyMap<string, string>
-  /** Markup between the tags; null for a self-closing or unclosed element. */
-  inner: string | null
-  start: number
-  end: number
+export const xmlParser = new XMLParser({
+  ignoreAttributes: false,
+  attributeNamePrefix: '@_',
+  textNodeName: '#text',
+  cdataPropName: '__cdata',
+  parseTagValue: false,
+  parseAttributeValue: false,
+  trimValues: false,
+  // Disabled so we run our own single-pass safe decoder (handles XML + common
+  // HTML entities, rejects invalid code points like &#0; and lone surrogates,
+  // and never expands DTD entities).
+  processEntities: false,
+  allowBooleanAttributes: true,
+  commentPropName: false,
+  ignorePiTags: true
+})
+
+/**
+ * Plain-text extraction from a parsed XML node value (string, CDATA object, or
+ * element with text/CDATA children). Entities are decoded once.
+ */
+export function nodePlainText(node: unknown): string | null {
+  if (node === undefined || node === null) return null
+  if (typeof node === 'string') return decodeEntities(node).trim()
+  if (typeof node === 'number' || typeof node === 'boolean') return String(node)
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const value = nodePlainText(item)
+      if (value !== null) return value
+    }
+    return null
+  }
+  if (typeof node === 'object') {
+    const record = node as Record<string, unknown>
+    if (record.__cdata !== undefined) {
+      const cdata = Array.isArray(record.__cdata)
+        ? record.__cdata.map((part) => String(part)).join('')
+        : String(record.__cdata)
+      // Feeds frequently wrap already-escaped text inside CDATA; decode once
+      // without stripping literal `<...>` inside CDATA plain text.
+      return decodeEntities(cdata).trim()
+    }
+    if (record['#text'] !== undefined) {
+      return decodeEntities(String(record['#text'])).trim()
+    }
+  }
+  return null
 }
 
-const CDATA_OPEN = '<![CDATA['
-const CDATA_CLOSE = ']]>'
-
-interface OpenTag {
-  attrs: ReadonlyMap<string, string>
-  selfClosing: boolean
-  start: number
-  end: number
+/**
+ * HTML-text extraction for podcast descriptions. Descriptions arrive either as
+ * CDATA containing HTML or as entity-escaped HTML; both are normalized to plain
+ * text.
+ */
+export function nodeHtmlText(node: unknown): string | null {
+  if (node === undefined || node === null) return null
+  if (typeof node === 'string') {
+    // Entity-escaped HTML: decode once to reveal tags, strip tags quote-aware,
+    // then decode any remaining entities inside the text (e.g. `&amp;amp;` → `&`).
+    return decodeEntities(stripHtmlTags(decodeEntities(node)))
+      .replace(/\u00a0/g, ' ')
+      .trim()
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      const value = nodeHtmlText(item)
+      if (value !== null) return value
+    }
+    return null
+  }
+  if (typeof node === 'object') {
+    const record = node as Record<string, unknown>
+    if (record.__cdata !== undefined) {
+      const cdata = Array.isArray(record.__cdata)
+        ? record.__cdata.map((part) => String(part)).join('')
+        : String(record.__cdata)
+      return decodeEntities(stripHtmlTags(cdata))
+        .replace(/\u00a0/g, ' ')
+        .trim()
+    }
+    if (record['#text'] !== undefined) {
+      return nodeHtmlText(String(record['#text']))
+    }
+  }
+  return null
 }
 
-/** The next `name` start tag at or after `from`. Tags quoted inside CDATA are text. */
-function nextOpenTag(xml: string, open: RegExp, from: number): OpenTag | null {
-  open.lastIndex = from
-  let match: RegExpExecArray | null
-  while ((match = open.exec(xml)) !== null) {
-    if (match[0] === CDATA_OPEN) {
-      const past = pastCdata(xml, match.index)
-      if (past === null) return null
-      open.lastIndex = past
+/** Quote-aware HTML tag & comment stripping so `<a title="a > b">` and `I <3 it` both survive. */
+function stripHtmlTags(value: string): string {
+  let out = ''
+  let i = 0
+  while (i < value.length) {
+    if (value.startsWith('<!--', i)) {
+      const close = value.indexOf('-->', i + 4)
+      if (close < 0) {
+        out += value.slice(i)
+        break
+      }
+      i = close + 3
       continue
     }
-    const attrsAt = match.index + match[0].length
-    const tagEnd = findTagEnd(xml, attrsAt)
-    if (tagEnd === null) return null
-    const selfClosing = xml[tagEnd - 1] === '/'
-    return {
-      attrs: parseAttributes(xml.slice(attrsAt, selfClosing ? tagEnd - 1 : tagEnd)),
-      selfClosing,
-      start: match.index,
-      end: tagEnd + 1
+    if (value[i] === '<' && /^<[/!?]?[a-z]/i.test(value.slice(i, i + 3))) {
+      let end = -1
+      let quote: string | null = null
+      for (let j = i + 1; j < value.length; j++) {
+        const ch = value[j]!
+        if (quote !== null) {
+          if (ch === quote) quote = null
+        } else if (ch === '"' || ch === "'") {
+          quote = ch
+        } else if (ch === '>') {
+          end = j
+          break
+        }
+      }
+      if (end >= 0) {
+        i = end + 1
+        continue
+      }
     }
-  }
-  return null
-}
-
-function openPattern(name: string): RegExp {
-  return new RegExp(`<!\\[CDATA\\[|<${escapeName(name)}(?=[\\s/>])`, 'gi')
-}
-
-/** Attributes of every `name` start tag, nested ones included. */
-export function* openTags(xml: string, name: string): Generator<ReadonlyMap<string, string>> {
-  const open = openPattern(name)
-  let tag = nextOpenTag(xml, open, 0)
-  while (tag !== null) {
-    yield tag.attrs
-    tag = nextOpenTag(xml, open, tag.end)
-  }
-}
-
-/** Every `name` element in `xml`, in order, not descending into one it yielded. */
-export function* elements(xml: string, name: string): Generator<XmlElement> {
-  const open = openPattern(name)
-  const close = new RegExp(`<!\\[CDATA\\[|</${escapeName(name)}\\s*>`, 'gi')
-  let tag = nextOpenTag(xml, open, 0)
-  while (tag !== null) {
-    const closing = tag.selfClosing ? null : findClose(xml, close, tag.end)
-    const end: number = closing?.end ?? tag.end
-    yield {
-      attrs: tag.attrs,
-      inner: closing === null ? null : xml.slice(tag.end, closing.start),
-      start: tag.start,
-      end
-    }
-    tag = nextOpenTag(xml, open, end)
-  }
-}
-
-export function firstElement(xml: string, name: string): XmlElement | null {
-  for (const element of elements(xml, name)) return element
-  return null
-}
-
-/** `xml` with every `name` element cut out. */
-export function withoutElements(xml: string, name: string): string {
-  let out = ''
-  let from = 0
-  for (const element of elements(xml, name)) {
-    out += xml.slice(from, element.start)
-    from = element.end
-  }
-  return out + xml.slice(from)
-}
-
-/**
- * Character data of an element whose value is plain text: a title, a guid, a
- * URL. Entities are resolved inside CDATA too, because feeds commonly wrap an
- * already-escaped string rather than choosing one or the other.
- */
-export function plainText(inner: string): string {
-  return decodeEntities(stripTags(unwrapCdata(inner, (text) => text))).trim()
-}
-
-/**
- * Character data of an element whose value is HTML: a description. It arrives
- * either in CDATA or entity-escaped, so the escaped form is resolved to markup
- * first and both are then reduced the same way.
- */
-export function htmlText(inner: string): string {
-  return decodeEntities(stripTags(unwrapCdata(inner, (text) => decodeEntities(stripTags(text)))))
-    .replace(/\u00a0/g, ' ')
-    .trim()
-}
-
-/** Replaces each CDATA section with its contents, mapping the text around them. */
-function unwrapCdata(value: string, outside: (text: string) => string): string {
-  let out = ''
-  let from = 0
-  for (;;) {
-    const at = value.indexOf(CDATA_OPEN, from)
-    const close = at < 0 ? -1 : value.indexOf(CDATA_CLOSE, at)
-    if (close < 0) return out + outside(value.slice(from))
-    out += outside(value.slice(from, at)) + value.slice(at + CDATA_OPEN.length, close)
-    from = close + CDATA_CLOSE.length
-  }
-}
-
-/** Only what can open a tag counts as one, so `I <3 you` survives. */
-function stripTags(value: string): string {
-  return value.replace(/<!--[\s\S]*?-->|<[/!?]?[a-z][^>]*>/gi, '')
-}
-
-function pastCdata(xml: string, from: number): number | null {
-  const close = xml.indexOf(CDATA_CLOSE, from)
-  return close < 0 ? null : close + CDATA_CLOSE.length
-}
-
-function findClose(
-  xml: string,
-  pattern: RegExp,
-  from: number
-): { start: number; end: number } | null {
-  pattern.lastIndex = from
-  let match: RegExpExecArray | null
-  while ((match = pattern.exec(xml)) !== null) {
-    if (match[0] !== CDATA_OPEN) return { start: match.index, end: pattern.lastIndex }
-    const past = pastCdata(xml, match.index)
-    if (past === null) return null
-    pattern.lastIndex = past
-  }
-  return null
-}
-
-/**
- * Index of the `>` that ends a tag. A quote only opens a value directly after
- * `=`, so a stray one in a malformed tag cannot swallow the rest of the file.
- */
-function findTagEnd(xml: string, from: number): number | null {
-  let afterEquals = false
-  for (let i = from; i < xml.length; i++) {
-    const char = xml[i]!
-    if (char === '>') return i
-    if (afterEquals && (char === '"' || char === "'")) {
-      const close = xml.indexOf(char, i + 1)
-      if (close >= 0) i = close
-      afterEquals = false
-    } else if (char === '=') {
-      afterEquals = true
-    } else if (!/\s/.test(char)) {
-      afterEquals = false
-    }
-  }
-  return null
-}
-
-function parseAttributes(source: string): Map<string, string> {
-  const out = new Map<string, string>()
-  for (const match of source.matchAll(/([^\s=/>"']+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) {
-    const name = match[1]!.toLowerCase()
-    const value = decodeEntities(match[2] ?? match[3] ?? '')
-    if (value !== '' && !out.has(name)) out.set(name, value)
+    out += value[i]!
+    i++
   }
   return out
 }
 
-/** XML's five, and the HTML names that turn up in feeds regardless. */
+/** XML's five plus common HTML named character references. */
 const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   amp: '&',
   lt: '<',
@@ -211,35 +151,95 @@ const NAMED_ENTITIES: Readonly<Record<string, string>> = {
   copy: '\u00a9',
   reg: '\u00ae',
   trade: '\u2122',
+  euro: '\u20ac',
+  pound: '\u00a3',
+  times: '\u00d7',
+  deg: '\u00b0',
+  laquo: '\u00ab',
+  raquo: '\u00bb',
   eacute: '\u00e9',
+  Eacute: '\u00c9',
   egrave: '\u00e8',
+  Egrave: '\u00c8',
+  ecirc: '\u00ea',
   agrave: '\u00e0',
+  Agrave: '\u00c0',
   aacute: '\u00e1',
+  Aacute: '\u00c1',
   oacute: '\u00f3',
+  Oacute: '\u00d3',
   iacute: '\u00ed',
+  Iacute: '\u00cd',
   uacute: '\u00fa',
+  Uacute: '\u00da',
   ntilde: '\u00f1',
+  Ntilde: '\u00d1',
   ccedil: '\u00e7',
+  Ccedil: '\u00c7',
   auml: '\u00e4',
+  Auml: '\u00c4',
   ouml: '\u00f6',
+  Ouml: '\u00d6',
   uuml: '\u00fc',
+  Uuml: '\u00dc',
   szlig: '\u00df'
 }
 
 /**
- * One pass, so an escaped ampersand cannot combine with what follows it into a
- * second entity. Anything unrecognised is left as written.
+ * Single-pass character reference decoder so an escaped ampersand cannot combine
+ * with what follows it into a second entity. Unrecognised references stay as-is.
  */
 export function decodeEntities(value: string): string {
   return value.replace(/&(?:#x([0-9a-f]+)|#(\d+)|([a-z]+));/gi, (whole, hex, dec, name) => {
-    if (name !== undefined) return NAMED_ENTITIES[name as string] ?? whole
+    if (name !== undefined) {
+      const exact = NAMED_ENTITIES[name as string]
+      if (exact !== undefined) return exact
+      // XML's five are sometimes written uppercase in messy feeds (&AMP;).
+      const lower = (name as string).toLowerCase()
+      if (
+        lower === 'amp' ||
+        lower === 'lt' ||
+        lower === 'gt' ||
+        lower === 'quot' ||
+        lower === 'apos'
+      ) {
+        return NAMED_ENTITIES[lower]!
+      }
+      return whole
+    }
     const code = hex !== undefined ? parseInt(hex as string, 16) : parseInt(dec as string, 10)
-    // Zero and lone surrogates are not characters, and past 0x10ffff throws.
+    // Zero and lone surrogates are not valid Unicode scalar values, and > 0x10ffff throws.
     if (code === 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) return whole
     return String.fromCodePoint(code)
   })
 }
 
-function escapeName(name: string): string {
-  return name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/** Reads an attribute case-insensitively from a parsed `fast-xml-parser` element object. */
+export function getAttr(node: unknown, name: string): string | null {
+  if (!node || typeof node !== 'object') return null
+  const record = node as Record<string, unknown>
+  const target = `@_${name.toLowerCase()}`
+  for (const [key, value] of Object.entries(record)) {
+    if (key.toLowerCase() === target && typeof value === 'string') {
+      const decoded = decodeEntities(value)
+      return decoded === '' ? null : decoded
+    }
+  }
+  return null
+}
+
+/** Normalises a `fast-xml-parser` child value (single item, array, or undefined) to an array. */
+export function asArray<T>(value: T | T[] | undefined | null): T[] {
+  if (value === undefined || value === null) return []
+  return Array.isArray(value) ? value : [value]
+}
+
+/** Reads a child element case-insensitively from a parsed `fast-xml-parser` object. */
+export function getChild(node: Record<string, unknown>, name: string): unknown {
+  if (name in node) return node[name]
+  const lower = name.toLowerCase()
+  for (const [key, value] of Object.entries(node)) {
+    if (key.toLowerCase() === lower) return value
+  }
+  return undefined
 }

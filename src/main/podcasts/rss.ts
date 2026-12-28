@@ -1,14 +1,9 @@
-import { elements, firstElement, htmlText, plainText, withoutElements } from './xml'
+import { asArray, getAttr, getChild, nodeHtmlText, nodePlainText, xmlParser } from './xml'
 
 /**
- * Minimal podcast RSS parser.
+ * Podcast RSS 2.0 + iTunes parser backed by `fast-xml-parser`.
  *
- * Enough of RSS 2.0 + the itunes namespace for subscribe/refresh. Tags we do
- * not understand are ignored — that is how Podcasting 2.0 stays backward
- * compatible, and how this file stays small.
- *
- * No XML dependency: feeds in the wild are messy, and a purpose-built extractor
- * with tests beats pulling a general parser for five tags.
+ * Unknown extension tags (Podcasting 2.0, etc.) are naturally ignored.
  */
 
 export interface ParsedFeedEpisode {
@@ -39,61 +34,70 @@ export class RssParseError extends Error {
 }
 
 export function parsePodcastRss(xml: string): ParsedFeed {
-  const channel = firstElement(xml, 'channel')?.inner ?? null
-  if (channel === null) {
+  let parsed: Record<string, unknown>
+  try {
+    parsed = xmlParser.parse(xml) as Record<string, unknown>
+  } catch {
+    throw new RssParseError('This does not look like a podcast feed (malformed XML).')
+  }
+
+  const channel = findChannel(parsed)
+  if (!channel) {
     throw new RssParseError('This does not look like a podcast feed (no channel).')
   }
 
-  // Everything about the show is read from the channel with its items cut out.
-  // Otherwise a field the channel omits is silently answered by an episode.
-  const show = withoutElements(channel, 'item')
-  // `<image>` and `<textInput>` carry a title, link and description of their own.
-  const own = withoutElements(withoutElements(show, 'image'), 'textInput')
-
-  const title = textContent(own, 'title')
+  const title = nodePlainText(getChild(channel, 'title'))
   if (!title) {
     throw new RssParseError('This feed has no title.')
   }
 
   const author =
-    textContent(own, 'itunes:author') ??
-    textContent(own, 'author') ??
-    textContent(own, 'managingEditor')
+    nodePlainText(getChild(channel, 'itunes:author')) ??
+    nodePlainText(getChild(channel, 'author')) ??
+    nodePlainText(getChild(channel, 'managingEditor'))
 
-  const description = htmlContent(own, 'description') ?? htmlContent(own, 'itunes:summary')
+  const description =
+    nodeHtmlText(getChild(channel, 'description')) ??
+    nodeHtmlText(getChild(channel, 'itunes:summary'))
 
-  const siteUrl = firstHttpHref(own) ?? textContent(own, 'link')
+  const siteUrl = firstHttpHref(getChild(channel, 'link'))
 
-  const imageBlock = firstElement(show, 'image')?.inner ?? null
-  const artworkUrl =
-    firstElement(show, 'itunes:image')?.attrs.get('href') ??
-    (imageBlock ? textContent(imageBlock, 'url') : null)
+  const itunesImage = asArray(getChild(channel, 'itunes:image'))[0]
+  const imageBlock = asArray(getChild(channel, 'image'))[0]
+  const imageBlockUrl =
+    imageBlock && typeof imageBlock === 'object'
+      ? nodePlainText(getChild(imageBlock as Record<string, unknown>, 'url'))
+      : null
+  const artworkUrl = getAttr(itunesImage, 'href') ?? imageBlockUrl
 
   const episodes: ParsedFeedEpisode[] = []
-  for (const { inner: item } of elements(channel, 'item')) {
-    if (item === null) continue
-    const enclosure = firstElement(item, 'enclosure')?.attrs
-    const enclosureUrl = enclosure?.get('url')?.trim()
+  for (const rawItem of asArray(getChild(channel, 'item'))) {
+    if (!rawItem || typeof rawItem !== 'object') continue
+    const item = rawItem as Record<string, unknown>
+    const enclosure = asArray(getChild(item, 'enclosure'))[0]
+    const enclosureUrl = getAttr(enclosure, 'url')?.trim()
     if (!enclosureUrl || !/^https?:\/\//i.test(enclosureUrl)) continue
 
-    const itemTitle = textContent(item, 'title') || 'Untitled episode'
-    const guid = textContent(item, 'guid') || enclosureUrl
+    const itemTitle = nodePlainText(getChild(item, 'title')) || 'Untitled episode'
+    const guid = nodePlainText(getChild(item, 'guid')) || enclosureUrl
 
-    const lengthRaw = enclosure?.get('length')
+    const lengthRaw = getAttr(enclosure, 'length')
     const enclosureSize = lengthRaw && /^\d+$/.test(lengthRaw) ? Number(lengthRaw) : null
 
-    const pubDateRaw = textContent(item, 'pubDate')
+    const pubDateRaw = nodePlainText(getChild(item, 'pubDate'))
     const pubParsed = pubDateRaw ? Date.parse(pubDateRaw) : Number.NaN
     const pubDateMs = Number.isFinite(pubParsed) ? pubParsed : null
 
     episodes.push({
       guid,
       title: itemTitle,
-      description: htmlContent(item, 'description') ?? htmlContent(item, 'itunes:summary'),
+      description:
+        nodeHtmlText(getChild(item, 'description')) ??
+        nodeHtmlText(getChild(item, 'itunes:summary')),
       pubDateMs,
-      durationMs: parseItunesDuration(textContent(item, 'itunes:duration')),
+      durationMs: parseItunesDuration(nodePlainText(getChild(item, 'itunes:duration'))),
       enclosureUrl,
-      enclosureType: enclosure?.get('type') ?? null,
+      enclosureType: getAttr(enclosure, 'type') ?? null,
       enclosureSize
     })
   }
@@ -110,6 +114,22 @@ export function parsePodcastRss(xml: string): ParsedFeed {
     artworkUrl: artworkUrl?.trim() || null,
     episodes
   }
+}
+
+function findChannel(root: Record<string, unknown>): Record<string, unknown> | null {
+  const direct = asArray(getChild(root, 'channel'))[0]
+  if (direct && typeof direct === 'object') return direct as Record<string, unknown>
+  const rss = asArray(getChild(root, 'rss'))[0]
+  if (rss && typeof rss === 'object') {
+    const channel = asArray(getChild(rss as Record<string, unknown>, 'channel'))[0]
+    if (channel && typeof channel === 'object') return channel as Record<string, unknown>
+  }
+  const rdf = asArray(getChild(root, 'rdf:RDF'))[0]
+  if (rdf && typeof rdf === 'object') {
+    const channel = asArray(getChild(rdf as Record<string, unknown>, 'channel'))[0]
+    if (channel && typeof channel === 'object') return channel as Record<string, unknown>
+  }
+  return null
 }
 
 /** itunes:duration is seconds, or H:MM:SS / M:SS. */
@@ -133,24 +153,13 @@ export function parseItunesDuration(raw: string | null | undefined): number | nu
   return null
 }
 
-function textContent(scope: string, name: string): string | null {
-  const inner = firstElement(scope, name)?.inner ?? null
-  return inner === null ? null : plainText(inner)
-}
-
-function htmlContent(scope: string, name: string): string | null {
-  const inner = firstElement(scope, name)?.inner ?? null
-  return inner === null ? null : htmlText(inner)
-}
-
-/** Prefer the channel's HTML link over atom self-links. */
-function firstHttpHref(channel: string): string | null {
+/** Prefer the channel's HTML http(s) link over atom self-links; reject non-http schemes. */
+function firstHttpHref(links: unknown): string | null {
   let href: string | null = null
-  for (const link of elements(channel, 'link')) {
-    const text = link.inner === null ? '' : plainText(link.inner)
+  for (const link of asArray(links)) {
+    const text = nodePlainText(link) ?? ''
     if (/^https?:\/\//i.test(text)) return text
-    // Self-closing / attribute form: <link href="…"/>
-    const attr = link.attrs.get('href')
+    const attr = getAttr(link, 'href')
     if (href === null && attr && /^https?:\/\//i.test(attr)) href = attr
   }
   return href

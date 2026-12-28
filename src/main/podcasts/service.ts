@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { createWriteStream } from 'node:fs'
-import { mkdir, rm, stat, unlink } from 'node:fs/promises'
+import { mkdir, readdir, rm, stat, unlink } from 'node:fs/promises'
 import { dirname, join, posix } from 'node:path'
 import { pipeline } from 'node:stream/promises'
 import { Readable } from 'node:stream'
@@ -236,34 +236,36 @@ export class SqlitePodcastService implements PodcastService {
 
   /** Stop a show's fill and downloads, and wait until none can write again. */
   private async settleDownloads(podcastId: number): Promise<void> {
-    const fills = [...(this.fills.get(podcastId) ?? [])]
-    for (const fill of fills) fill.stopped = true
-    // A stopped fill starts nothing more, but a click may have in the meantime.
     for (;;) {
+      const fills = [...(this.fills.get(podcastId) ?? [])]
+      for (const fill of fills) fill.stopped = true
       const running = [...this.downloadJobs.keys()].filter(
         (episodeId) => this.store.getEnclosureUrl(episodeId)?.podcastId === podcastId
       )
-      if (running.length === 0) break
-      await Promise.all(running.map((episodeId) => this.abortDownload(episodeId)))
+      if (running.length === 0 && fills.length === 0) break
+      await Promise.all([
+        ...running.map((episodeId) => this.abortDownload(episodeId)),
+        ...fills.map((fill) => fill.done)
+      ])
     }
-    await Promise.all(fills.map((fill) => fill.done))
   }
 
   /**
-   * Delete a show's audio: every recorded file, then the folders they were in.
-   *
-   * The recorded paths are what decide. A folder is named from the title the
-   * show had when it was made, so after a rename downloads sit in more than one
-   * and the current title names only the newest. That one is removed whether or
-   * not a row still points into it, so a partial file is not left behind. A
-   * folder counts as the show's only when it carries the show's id.
+   * Delete a show's audio: every recorded file, then any folders under
+   * `podcastsRoot` belonging to this show id (including folders from before a
+   * title rename, even if they hold only partial/orphaned files).
    */
   private async removeShowFiles(podcast: Podcast, relPaths: readonly string[]): Promise<void> {
+    const prefix = `${podcast.id}-`
     const showDirs = new Set([podcastDirName(podcast.id, podcast.title)])
     for (const relPath of relPaths) {
       await unlink(resolveEpisodeAbsPath(this.podcastsRoot, relPath)).catch(() => undefined)
       const dir = posix.dirname(relPath)
-      if (dir.startsWith(`${podcast.id}-`) && !dir.includes('/')) showDirs.add(dir)
+      if (dir.startsWith(prefix) && !dir.includes('/')) showDirs.add(dir)
+    }
+    const entries = await readdir(this.podcastsRoot, { withFileTypes: true }).catch(() => [])
+    for (const entry of entries) {
+      if (entry.isDirectory() && entry.name.startsWith(prefix)) showDirs.add(entry.name)
     }
     for (const dir of showDirs) {
       await rm(join(this.podcastsRoot, dir), { recursive: true, force: true }).catch(
@@ -429,6 +431,7 @@ export class SqlitePodcastService implements PodcastService {
     if (!podcast) throw new OscineError('not-found', SHOW_GONE)
 
     await this.settleDownloads(podcastId)
+    if (!this.isSameShow(podcast)) throw new OscineError('not-found', SHOW_GONE)
     await this.removeShowFiles(podcast, this.store.listEpisodeRelPaths(podcastId))
     this.store.clearDownloadsForPodcast(podcastId)
 

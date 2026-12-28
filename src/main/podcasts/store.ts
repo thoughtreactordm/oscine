@@ -135,8 +135,7 @@ function matchEpisodes(
   )
   pass(
     (row) => (row.pub_date === null ? null : `${row.pub_date}:${decodeEntities(row.title)}`),
-    (episode) =>
-      episode.pubDateMs === null ? null : `${episode.pubDateMs}:${decodeEntities(episode.title)}`
+    (episode) => (episode.pubDateMs === null ? null : `${episode.pubDateMs}:${episode.title}`)
   )
   pass(
     (row) => decodeEntities(row.guid),
@@ -147,7 +146,7 @@ function matchEpisodes(
         : episode.enclosureUrl.slice(0, quote)
     },
     (row, episode) =>
-      decodeEntities(row.title) === decodeEntities(episode.title) ||
+      decodeEntities(row.title) === episode.title ||
       (row.pub_date !== null && row.pub_date === episode.pubDateMs)
   )
   return out
