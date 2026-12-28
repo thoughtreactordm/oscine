@@ -1,10 +1,10 @@
-import { basename, posix } from 'node:path'
+import { basename, resolve } from 'node:path'
 import { lstat, readdir, stat } from 'node:fs/promises'
 import { setImmediate as yieldToEventLoop } from 'node:timers/promises'
 import type { ScanProgress, ScanSummary } from '@shared/library'
-import { toAbsPath, toRelPath } from '../db/paths'
+import { toRelPath } from '../db/paths'
 import type { MetadataReader, TrackTags } from './metadata'
-import type { LibraryStore, RootMounts, RootRow, ScannedTrack } from './store'
+import type { LibraryStore, RootRow, ScannedTrack } from './store'
 import {
   hasSupportedExtension,
   leadsBackInside,
@@ -61,11 +61,9 @@ export interface ScanDeps {
   incremental?: boolean
   /** Injectable so tests can drive the progress throttle deterministically. */
   now?: () => number
-  /** Which device holds a folder, or `null`. Injectable so tests need no real mount. */
-  deviceOf?: DeviceReader
+  /** Aborts the scan cleanly on shutdown so DB writes stop before `db.close()`. */
+  signal?: AbortSignal
 }
-
-type DeviceReader = (absPath: string) => Promise<number | null>
 
 /**
  * Whether a parse result describes an actual audio stream.
@@ -190,6 +188,7 @@ export async function scanRoot(
     })
 
     const indexed = parsed.filter((entry): entry is ScannedTrack => entry !== null)
+    if (deps.signal?.aborted) return
     // D25: one arrival stamp for the whole scan — every track this run first
     // indexes shares the moment the scan began. The upsert ignores it on rescan.
     const changedAlbums = store.writeTracks(root.id, indexed, startedAtMs)
@@ -210,6 +209,7 @@ export async function scanRoot(
     report(false, true)
 
     for await (const file of walkAudioFiles(root.path, noteWalkError)) {
+      if (deps.signal?.aborted) break
       filesSeen++
       seen.add(file.relPath)
       const previous = stored.get(file.relPath)
@@ -224,30 +224,33 @@ export async function scanRoot(
       batch.push(file)
       if (batch.length >= BATCH_SIZE) await flush()
     }
-    await flush()
+    if (!deps.signal?.aborted) await flush()
 
-    const unseen = [...stored.keys()].filter((relPath) => !seen.has(relPath))
-    const missing = unseen.filter((relPath) => !inAnyScope(relPath, protectedPrefixes))
-    // Judged by what this walk saw rather than by a second look: a drive that
-    // comes back between the two would vouch for files the walk never reached.
-    const mounts = store.listMounts(root.id)
-    const away = await findAwayPaths(root.path, missing, mounts, (scope) => anyInScope(seen, scope))
-    for (const path of away) noteWalkError(path, new Error(AWAY_REASON))
-    const vanished = missing.filter((relPath) => !inAnyScope(relPath, protectedPrefixes))
-
-    // Written down before anything is deleted. A mount point already known is
-    // kept while its drive is away, and forgotten once no track is left under it
-    // or its files are there with no drive mounted: an ordinary folder now.
-    const relPaths = new Set(await findMounts(root.path, seen, deps.deviceOf))
-    for (const mount of mounts.relPaths) {
-      const present = anyInScope(seen, mount) && (await holdsAnyAudio(root.path, mount))
-      if (!present && (anyInScope(seen, mount) || anyInScope(unseen, mount))) relPaths.add(mount)
+    if (deps.signal?.aborted) {
+      const finishedAtMs = now()
+      return {
+        rootId: root.id,
+        filesSeen,
+        tracksIndexed,
+        filesSkipped,
+        startedAt: new Date(startedAtMs).toISOString(),
+        finishedAt: new Date(finishedAtMs).toISOString()
+      }
     }
-    store.setMounts(root.id, {
-      relPaths,
-      known: mounts.known || unseen.length === vanished.length
-    })
-    const changedAlbums = store.deleteTracks(root.id, vanished, startedAtMs)
+
+    if (
+      seen.size === 0 &&
+      stored.size > 0 &&
+      !protectedPrefixes.has('') &&
+      (await isRootAway(root.path))
+    ) {
+      noteWalkError(root.path, new Error(AWAY_REASON))
+    }
+
+    const vanished = [...stored.keys()].filter(
+      (relPath) => !seen.has(relPath) && !inAnyScope(relPath, protectedPrefixes)
+    )
+    const changedAlbums = store.deleteTracks(root.id, vanished)
     deps.onAlbumsChanged?.(changedAlbums)
 
     const finishedAtMs = now()
@@ -290,7 +293,7 @@ export async function reconcilePaths(
     absPaths
       .map((absPath) => ({
         absPath,
-        relPath: absPath === root.path ? '' : toRelPath(root.path, absPath)
+        relPath: isSamePath(absPath, root.path) ? '' : toRelPath(root.path, absPath)
       }))
       .filter((scope): scope is { absPath: string; relPath: string } => scope.relPath !== null)
   )
@@ -304,24 +307,18 @@ export async function reconcilePaths(
 
   const noteError = (context: string, error: unknown): void => {
     filesSkipped++
-    const relPath = context === root.path ? '' : toRelPath(root.path, context)
+    const relPath = isSamePath(context, root.path) ? '' : toRelPath(root.path, context)
     if (relPath !== null) protectedPrefixes.add(relPath)
     console.warn(`[watch] skipped ${context}: ${describe(error)}`)
   }
 
-  // Asked on both sides of the look at the paths, and before the parsing that
-  // follows it, so a drive that comes back part way through cannot vouch for
-  // files that only read as deleted because it was gone.
-  const mounts = store.listMounts(root.id)
-  const holdsAudio = (scope: string) => holdsAnyAudio(root.path, scope)
-  const awayBefore = await findAwayPaths(
-    root.path,
-    scopes.map((scope) => scope.relPath),
-    mounts,
-    holdsAudio
-  )
+  // Checked on both sides of inspecting the paths so a drive that drops out
+  // and returns mid-burst cannot delete tracks that only read as missing while
+  // the mount was away.
+  const awayBefore = stored.length > 0 && (await isRootAway(root.path))
 
   for (const scope of scopes) {
+    if (deps.signal?.aborted) break
     try {
       const info = await stat(scope.absPath)
       if (info.isDirectory()) {
@@ -329,6 +326,7 @@ export async function reconcilePaths(
           continue
         }
         for await (const file of walkAudioFilesFrom(root.path, scope.absPath, noteError)) {
+          if (deps.signal?.aborted) break
           found.set(file.relPath, file)
         }
       } else if (
@@ -354,16 +352,10 @@ export async function reconcilePaths(
   const missing = affected
     .map((file) => file.relPath)
     .filter((relPath) => !found.has(relPath) && !inAnyScope(relPath, protectedPrefixes))
-  if (missing.length > 0) {
-    const awayAfter = await findAwayPaths(root.path, missing, mounts, holdsAudio)
-    for (const path of new Set([...awayBefore, ...awayAfter])) {
-      noteError(path, new Error(AWAY_REASON))
-    }
+  if (missing.length > 0 && (awayBefore || (await isRootAway(root.path)))) {
+    noteError(root.path, new Error(AWAY_REASON))
   }
   const vanished = missing.filter((relPath) => !inAnyScope(relPath, protectedPrefixes))
-
-  // A drive mounted since the last scan gets its first tracks this way.
-  store.addMounts(root.id, await findMounts(root.path, found.keys(), deps.deviceOf))
 
   const filesSeen = found.size
   const previous = new Map(stored.map((file) => [file.relPath, file]))
@@ -375,6 +367,7 @@ export async function reconcilePaths(
   })
 
   for (let offset = 0; offset < changed.length; offset += BATCH_SIZE) {
+    if (deps.signal?.aborted) break
     const pending = changed.slice(offset, offset + BATCH_SIZE)
     const parsed = await mapPool(pending, PARSE_CONCURRENCY, async (file) => {
       try {
@@ -391,6 +384,7 @@ export async function reconcilePaths(
         return null
       }
     })
+    if (deps.signal?.aborted) break
     const indexed = parsed.filter((entry): entry is ScannedTrack => entry !== null)
     // D25: newly-reconciled files arrive as of this reconcile pass; a rescan of
     // an existing row keeps its original stamp because the upsert omits it.
@@ -400,8 +394,10 @@ export async function reconcilePaths(
     await yieldToEventLoop()
   }
 
-  const changedAlbums = store.deleteTracks(root.id, vanished, startedAtMs)
-  deps.onAlbumsChanged?.(changedAlbums)
+  if (!deps.signal?.aborted) {
+    const changedAlbums = store.deleteTracks(root.id, vanished)
+    deps.onAlbumsChanged?.(changedAlbums)
+  }
 
   const finishedAtMs = now()
   const progress: ScanProgress = {
@@ -442,125 +438,25 @@ function inAnyScope(relPath: string, scopes: Iterable<string>): boolean {
   return false
 }
 
-function anyInScope(relPaths: Iterable<string>, scope: string): boolean {
-  for (const relPath of relPaths) if (inScope(relPath, scope)) return true
-  return false
-}
-
-const AWAY_REASON = 'no audio files found there, so its tracks were kept'
+const AWAY_REASON = 'folder is empty or unreachable, so its tracks were kept'
 
 /**
- * The folders holding `relPaths` whose storage looks away rather than emptied.
- *
- * Deleting a track takes its favorite, playlist entries and play history with
- * it, and a rescan brings back only the row — so a missing file has to be
- * evidence that the file was deleted, not that its drive is gone. An unmounted
- * drive leaves no error to catch: its mount point is still there, an ordinary
- * empty folder. What gives it away is that nothing is left. So each place a
- * different drive can be attached counts as away while no audio file can be found
- * in it, and its tracks stand until it holds one again. Those places are the
- * root, a linked folder inside it, and a folder an earlier scan found another
- * drive mounted on ({@link findMounts}) — that last one even when the folder has
- * gone, because desktops remove `/run/media/…` folders along with the drive.
- *
- * Until a scan has written the mount points down (`mounts.known`), a folder that
- * is completely empty might be one, and counts as away too.
- *
- * The cost is deliberate: such a place whose last track really was deleted keeps
- * listing it until something else is added, or until the operator removes the
- * library folder, which is the explicit way to forget one. An ordinary folder
- * inside the root is not such a place, and emptying it deletes its tracks.
- *
- * `holdsAudio` answers for a scope in {@link inScope}'s terms, where `''` is the
- * whole root. Returns absolute paths, as the walk's own error handler gets.
+ * Whether a library root looks disconnected rather than edited: missing,
+ * unreadable, not a directory, or a completely empty directory (such as an
+ * unmounted mount point on Linux).
  */
-async function findAwayPaths(
-  rootPath: string,
-  relPaths: readonly string[],
-  mounts: RootMounts,
-  holdsAudio: (scope: string) => boolean | Promise<boolean>
-): Promise<string[]> {
-  if (relPaths.length === 0) return []
-  if (!(await holdsAudio(''))) return [rootPath]
-
-  const away: string[] = []
-  const checked = new Set<string>(['', '.'])
-  for (const relPath of relPaths) {
-    for (let scope = relPath; !checked.has(scope); scope = posix.dirname(scope)) {
-      checked.add(scope)
-      const absPath = toAbsPath(rootPath, scope)
-      if (absPath === null) continue
-      const detachable =
-        mounts.relPaths.has(scope) ||
-        ((await isLink(absPath)) && !(await leadsBackInside(rootPath, absPath))) ||
-        (!mounts.known && (await isEmptyDirectory(absPath)))
-      if (detachable && !(await holdsAudio(scope))) away.push(absPath)
-    }
-  }
-  return away
-}
-
-/**
- * The folders above `relPaths` where another filesystem is mounted, relative to
- * the root: the ones whose device differs from their parent's. A link is left
- * out, since it says on its own that its contents live elsewhere.
- */
-async function findMounts(
-  rootPath: string,
-  relPaths: Iterable<string>,
-  deviceOf: DeviceReader = readDevice
-): Promise<string[]> {
-  const folders = new Set<string>()
-  for (const relPath of relPaths) {
-    for (
-      let folder = posix.dirname(relPath);
-      folder !== '.' && !folders.has(folder);
-      folder = posix.dirname(folder)
-    ) {
-      folders.add(folder)
-    }
-  }
-  if (folders.size === 0) return []
-
-  const devices = new Map<string, number | null>([['.', await deviceOf(rootPath)]])
-  await mapPool([...folders], PARSE_CONCURRENCY, async (folder) => {
-    const absPath = toAbsPath(rootPath, folder)
-    devices.set(folder, absPath === null ? null : await deviceOf(absPath))
-  })
-
-  const mounts: string[] = []
-  for (const folder of folders) {
-    const device = devices.get(folder)
-    const parent = devices.get(posix.dirname(folder))
-    if (device == null || parent == null || device === parent) continue
-    const absPath = toAbsPath(rootPath, folder)
-    if (absPath !== null && !(await isLink(absPath))) mounts.push(folder)
-  }
-  return mounts
-}
-
-async function readDevice(absPath: string): Promise<number | null> {
+async function isRootAway(rootPath: string): Promise<boolean> {
   try {
-    return (await stat(absPath)).dev
+    return (await readdir(rootPath)).length === 0
   } catch {
-    return null
+    return true
   }
 }
 
-async function isEmptyDirectory(absPath: string): Promise<boolean> {
-  try {
-    return (await readdir(absPath)).length === 0
-  } catch {
-    return false
-  }
-}
-
-/** Whether one supported audio file can be reached below `scope`. Stops at the first. */
-async function holdsAnyAudio(rootPath: string, scope: string): Promise<boolean> {
-  const startPath = scope === '' ? rootPath : toAbsPath(rootPath, scope)
-  if (startPath === null) return false
-  const first = await walkAudioFilesFrom(rootPath, startPath).next()
-  return first.done !== true
+function isSamePath(a: string, b: string): boolean {
+  const left = resolve(a)
+  const right = resolve(b)
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
 }
 
 /** Whether `absPath` is itself a link — true of a dangling one, false of a missing path. */

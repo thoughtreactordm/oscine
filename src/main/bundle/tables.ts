@@ -324,20 +324,6 @@ export const BUNDLE_TABLES: readonly BundleTable[] = [
     merge:
       'Whatever the parent playlist’s merge choice was. Merged playlists take the union of both ' +
       'sides’ exclusions — a track kept out on either machine stays out.'
-  },
-  {
-    name: 'root_mounts',
-    side: 'excluded',
-    why:
-      'Where other drives are mounted inside this machine’s roots, which are themselves excluded. ' +
-      'The next scan writes it again.'
-  },
-  {
-    name: 'lost_tracks',
-    side: 'excluded',
-    why:
-      'What was attached to tracks whose files this machine cannot find, waiting for them to turn ' +
-      'up here. It names them by this machine’s ids, and another copy of the library has its own files.'
   }
 ]
 

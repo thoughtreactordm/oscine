@@ -21,7 +21,7 @@ import type { Migration } from '../migrate'
  * been handed out again cannot be told from one the operator set, and stays.
  */
 export const entitySettingsCleanup: Migration = {
-  version: 34,
+  version: 33,
   name: 'entity-settings-cleanup',
   sql: `
 DELETE FROM settings

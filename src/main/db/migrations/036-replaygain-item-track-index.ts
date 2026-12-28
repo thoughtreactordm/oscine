@@ -7,7 +7,7 @@ import type { Migration } from '../migrate'
  * minutes, spent on the main process, whenever a measuring run stops early.
  */
 export const replayGainItemTrackIndex: Migration = {
-  version: 38,
+  version: 36,
   name: 'replaygain-item-track-index',
   sql: `
 CREATE INDEX idx_replaygain_job_items_track ON replaygain_job_items(track_id, job_id);

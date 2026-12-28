@@ -85,11 +85,9 @@ describe('openDatabase', () => {
         'agent-journal',
         'smart-playlists',
         'replaygain-forced-jobs',
-        'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
         'scrobble-accounts',
-        'lost-tracks',
         'replaygain-item-track-index'
       ])
       expect(db.pragma('user_version', { simple: true })).toBe(HEAD)
@@ -154,11 +152,9 @@ describe('openDatabase', () => {
         'agent-journal',
         'smart-playlists',
         'replaygain-forced-jobs',
-        'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
         'scrobble-accounts',
-        'lost-tracks',
         'replaygain-item-track-index'
       ])
       expect(db.prepare('SELECT id FROM tracks').get()).toEqual({ id: seeded.trackId })
@@ -212,11 +208,9 @@ describe('openDatabase', () => {
         'agent-journal',
         'smart-playlists',
         'replaygain-forced-jobs',
-        'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
         'scrobble-accounts',
-        'lost-tracks',
         'replaygain-item-track-index'
       ])
       expect(
@@ -835,11 +829,9 @@ describe('migration 023 rip sessions', () => {
         'agent-journal',
         'smart-playlists',
         'replaygain-forced-jobs',
-        'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
         'scrobble-accounts',
-        'lost-tracks',
         'replaygain-item-track-index'
       ])
       expect(db.prepare('SELECT id FROM tracks').get()).toEqual({ id: seeded.trackId })
@@ -872,11 +864,9 @@ describe('migration 025 track_overrides.album_artist_name (W16-14)', () => {
         'agent-journal',
         'smart-playlists',
         'replaygain-forced-jobs',
-        'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
         'scrobble-accounts',
-        'lost-tracks',
         'replaygain-item-track-index'
       ])
       expect(
@@ -912,11 +902,9 @@ describe('migration 026 track_tag_overrides (W16-15)', () => {
         'agent-journal',
         'smart-playlists',
         'replaygain-forced-jobs',
-        'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
         'scrobble-accounts',
-        'lost-tracks',
         'replaygain-item-track-index'
       ])
       expect(db.prepare('SELECT count(*) AS n FROM track_tag_overrides').get()).toEqual({ n: 0 })
@@ -962,11 +950,9 @@ describe('migration 027 album year order', () => {
         'agent-journal',
         'smart-playlists',
         'replaygain-forced-jobs',
-        'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
         'scrobble-accounts',
-        'lost-tracks',
         'replaygain-item-track-index'
       ])
       expect(db.prepare('SELECT title, year FROM albums').all()).toEqual([
@@ -1011,11 +997,9 @@ describe('migration 028 track scan facts', () => {
         'agent-journal',
         'smart-playlists',
         'replaygain-forced-jobs',
-        'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
         'scrobble-accounts',
-        'lost-tracks',
         'replaygain-item-track-index'
       ])
       expect(db.prepare('SELECT tag_album_artist, tag_year FROM tracks').all()).toEqual([
@@ -1071,11 +1055,9 @@ describe('migration 031 smart playlists (W24-9)', () => {
       expect(migration.applied.map((step) => step.name)).toEqual([
         'smart-playlists',
         'replaygain-forced-jobs',
-        'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
         'scrobble-accounts',
-        'lost-tracks',
         'replaygain-item-track-index'
       ])
       expect(
@@ -1140,11 +1122,9 @@ describe('migration 032 forced ReplayGain jobs (W25-7)', () => {
     try {
       expect(migration.applied.map((step) => step.name)).toEqual([
         'replaygain-forced-jobs',
-        'root-mounts',
         'entity-settings-cleanup',
         'mcp-views-live-rows',
         'scrobble-accounts',
-        'lost-tracks',
         'replaygain-item-track-index'
       ])
       expect(db.prepare('SELECT state, forced FROM replaygain_jobs').get()).toEqual({
@@ -1158,36 +1138,7 @@ describe('migration 032 forced ReplayGain jobs (W25-7)', () => {
   })
 })
 
-describe('migration 033 root mounts', () => {
-  it('marks every existing root as not looked at yet, and cascades from it', () => {
-    const old = new Database(file)
-    migrate(old, MIGRATIONS.slice(0, 32))
-    const seeded = seedRootAndTrack(old)
-    old.close()
-
-    const { db, migration } = openDatabase(file)
-    try {
-      expect(migration.applied.map((step) => step.name)).toEqual([
-        'root-mounts',
-        'entity-settings-cleanup',
-        'mcp-views-live-rows',
-        'scrobble-accounts',
-        'lost-tracks',
-        'replaygain-item-track-index'
-      ])
-      expect(db.prepare('SELECT id FROM tracks').get()).toEqual({ id: seeded.trackId })
-      expect(db.prepare('SELECT mounts_known AS known FROM roots').get()).toEqual({ known: 0 })
-
-      db.prepare("INSERT INTO root_mounts (root_id, rel_path) SELECT id, 'usb' FROM roots").run()
-      db.prepare('DELETE FROM roots').run()
-      expect(db.prepare('SELECT count(*) AS n FROM root_mounts').get()).toEqual({ n: 0 })
-    } finally {
-      db.close()
-    }
-  })
-})
-
-describe('migration 034 entity settings cleanup', () => {
+describe('migration 033 entity settings cleanup', () => {
   /** One of everything a setting can be attached to, and its table. */
   const ENTITIES = {
     playlist:
@@ -1213,7 +1164,7 @@ describe('migration 034 entity settings cleanup', () => {
 
   it('drops what earlier deletions left behind and nothing else', () => {
     const old = new Database(file)
-    migrate(old, MIGRATIONS.slice(0, 33))
+    migrate(old, MIGRATIONS.slice(0, 32))
     const { trackId } = seedRootAndTrack(old)
     const kept: Array<{ kind: string; id: number | null }> = [{ kind: 'global', id: null }]
     assign(old, 'global', null)
@@ -1228,8 +1179,14 @@ describe('migration 034 entity settings cleanup', () => {
     assign(old, 'track', trackId + 100)
     old.close()
 
-    const { db } = openDatabase(file)
+    const { db, migration } = openDatabase(file)
     try {
+      expect(migration.applied.map((step) => step.name)).toEqual([
+        'entity-settings-cleanup',
+        'mcp-views-live-rows',
+        'scrobble-accounts',
+        'replaygain-item-track-index'
+      ])
       expect(scopes(db)).toEqual(kept.sort((a, b) => a.kind.localeCompare(b.kind)))
     } finally {
       db.close()
@@ -1280,10 +1237,10 @@ describe('migration 034 entity settings cleanup', () => {
   })
 })
 
-describe('migration 036 scrobble accounts', () => {
+describe('migration 035 scrobble accounts', () => {
   it('leaves rows queued before it without a name, and otherwise as they were', () => {
     const old = new Database(file)
-    migrate(old, MIGRATIONS.slice(0, 35))
+    migrate(old, MIGRATIONS.slice(0, 34))
     old
       .prepare(
         `INSERT INTO scrobble_queue (target, kind, artist_name, title, timestamp, attempts)

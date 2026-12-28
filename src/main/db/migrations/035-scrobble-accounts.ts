@@ -14,9 +14,11 @@ import type { Migration } from '../migrate'
  * account it was queued for, unless that account had already been disconnected.
  */
 export const scrobbleAccounts: Migration = {
-  version: 36,
+  version: 35,
   name: 'scrobble-accounts',
   sql: `
 ALTER TABLE scrobble_queue ADD COLUMN account TEXT;
+CREATE INDEX idx_scrobble_queue_account_ready
+  ON scrobble_queue(target, account, next_attempt_at);
 `
 }

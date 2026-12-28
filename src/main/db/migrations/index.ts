@@ -31,12 +31,10 @@ import { mcpViews } from './029-mcp-views'
 import { agentJournal } from './030-agent-journal'
 import { smartPlaylists } from './031-smart-playlists'
 import { replayGainForcedJobs } from './032-replaygain-forced-jobs'
-import { rootMounts } from './033-root-mounts'
-import { entitySettingsCleanup } from './034-entity-settings-cleanup'
-import { mcpViewsLiveRows } from './035-mcp-views-live-rows'
-import { scrobbleAccounts } from './036-scrobble-accounts'
-import { lostTracks } from './037-lost-tracks'
-import { replayGainItemTrackIndex } from './038-replaygain-item-track-index'
+import { entitySettingsCleanup } from './033-entity-settings-cleanup'
+import { mcpViewsLiveRows } from './034-mcp-views-live-rows'
+import { scrobbleAccounts } from './035-scrobble-accounts'
+import { replayGainItemTrackIndex } from './036-replaygain-item-track-index'
 
 /**
  * Every migration, in order.
@@ -80,10 +78,8 @@ export const MIGRATIONS: readonly Migration[] = [
   agentJournal,
   smartPlaylists,
   replayGainForcedJobs,
-  rootMounts,
   entitySettingsCleanup,
   mcpViewsLiveRows,
   scrobbleAccounts,
-  lostTracks,
   replayGainItemTrackIndex
 ]

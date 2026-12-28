@@ -13,7 +13,7 @@ import type { Migration } from '../migrate'
  * Otherwise as `029-mcp-views` made them, columns and their order included.
  */
 export const mcpViewsLiveRows: Migration = {
-  version: 35,
+  version: 34,
   name: 'mcp-views-live-rows',
   sql: `
 DROP VIEW mcp_albums;

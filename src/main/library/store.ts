@@ -124,7 +124,6 @@ function survivingOverridePatch(
 }
 import type { RelatedQueries, RelatedSeed } from './related'
 import { fileStem, type AudioFile } from './walk'
-import { LostTracks } from './lostTracks'
 
 /**
  * Every SQL statement the library layer issues. `./playlists` owns the
@@ -147,14 +146,6 @@ export interface RootRow {
   addedAt: number
   lastScanAt: number | null
   trackCount: number
-}
-
-/** The other drives mounted inside a root, as the last scans found them. */
-export interface RootMounts {
-  /** Mount points, relative to the root. */
-  readonly relPaths: ReadonlySet<string>
-  /** Whether a scan has seen every place the root's tracks live. */
-  readonly known: boolean
 }
 
 /** A file the walk found and the parser understood. */
@@ -635,16 +626,12 @@ function prepareStatements(db: Database.Database) {
       'INSERT INTO roots (label, path, added_at) VALUES (?, ?, ?) RETURNING id'
     ),
     markScanned: db.prepare('UPDATE roots SET last_scan_at = ? WHERE id = ?'),
-    listMounts: db.prepare('SELECT rel_path AS relPath FROM root_mounts WHERE root_id = ?'),
-    mountsKnown: db.prepare('SELECT mounts_known AS known FROM roots WHERE id = ?'),
-    clearMounts: db.prepare('DELETE FROM root_mounts WHERE root_id = ?'),
-    addMount: db.prepare('INSERT OR IGNORE INTO root_mounts (root_id, rel_path) VALUES (?, ?)'),
-    setMountsKnown: db.prepare('UPDATE roots SET mounts_known = ? WHERE id = ?'),
     listTrackFiles: db.prepare(`
       SELECT id, rel_path AS relPath, mtime, size
       FROM tracks
       WHERE root_id = ?
     `),
+    deleteTrack: db.prepare('DELETE FROM tracks WHERE root_id = ? AND rel_path = ?'),
     // Removing a root removes its tracks by cascade, and their history and
     // playlist entries by cascade from those. What no cascade reaches is the
     // two shared dimension tables: `albums` and `artists` are keyed by name
@@ -778,10 +765,6 @@ function prepareStatements(db: Database.Database) {
       SELECT DISTINCT awo.image_hash AS artworkHash
       FROM artwork_overrides awo
       WHERE awo.image_hash IS NOT NULL
-      UNION
-      SELECT DISTINCT lt.image_hash AS artworkHash
-      FROM lost_tracks lt
-      WHERE lt.image_hash IS NOT NULL
     `),
     listAlbumsUnderDirectory: db.prepare(`
       SELECT DISTINCT t.album_id AS albumId
@@ -895,9 +878,7 @@ function prepareStatements(db: Database.Database) {
     // The refcount source for the originals-store GC: the hashes a live override
     // still names. A clear row (NULL hash) references nothing.
     listReferencedOverrideImageHashes: db.prepare(
-      `SELECT image_hash AS imageHash FROM artwork_overrides WHERE image_hash IS NOT NULL
-       UNION
-       SELECT image_hash FROM lost_tracks WHERE image_hash IS NOT NULL`
+      'SELECT image_hash AS imageHash FROM artwork_overrides WHERE image_hash IS NOT NULL'
     ),
 
     resolveTrack: db.prepare(`
@@ -1227,7 +1208,6 @@ function idsOf(rows: unknown[]): number[] {
 
 export class LibraryStore {
   private readonly statements: ReturnType<typeof prepareStatements>
-  private readonly lost: LostTracks
 
   /**
    * Memoised id lookups, valid for the life of the process.
@@ -1241,7 +1221,6 @@ export class LibraryStore {
 
   constructor(private readonly db: Database.Database) {
     this.statements = prepareStatements(db)
-    this.lost = new LostTracks(db)
   }
 
   listRoots(): RootRow[] {
@@ -1387,66 +1366,29 @@ export class LibraryStore {
     this.statements.markScanned.run(at, rootId)
   }
 
-  listMounts(rootId: number): RootMounts {
-    const rows = this.statements.listMounts.all(rootId) as { relPath: string }[]
-    const row = this.statements.mountsKnown.get(rootId) as { known: number } | undefined
-    return { relPaths: new Set(rows.map(({ relPath }) => relPath)), known: row?.known === 1 }
-  }
-
-  /** Replaces what is written down, as only a whole scan is entitled to. */
-  setMounts(rootId: number, mounts: RootMounts): void {
-    this.db.transaction(() => {
-      this.statements.clearMounts.run(rootId)
-      for (const relPath of mounts.relPaths) this.statements.addMount.run(rootId, relPath)
-      this.statements.setMountsKnown.run(mounts.known ? 1 : 0, rootId)
-    })()
-  }
-
-  addMounts(rootId: number, relPaths: Iterable<string>): void {
-    this.db.transaction(() => {
-      for (const relPath of relPaths) this.statements.addMount.run(rootId, relPath)
-    })()
-  }
-
   listTrackFiles(rootId: number): StoredTrackFile[] {
     return this.statements.listTrackFiles.all(rootId) as StoredTrackFile[]
   }
 
   /**
-   * Deletes a set of vanished logical files atomically, which ends a scan.
+   * Deletes a set of vanished logical files atomically.
    *
    * The schema's track-delete triggers remove the corresponding FTS rows in
    * this same transaction, so a watcher deletion cannot leave stale search
    * results behind.
-   *
-   * What the operator attached to them is set aside, and whatever belongs to a
-   * file that has turned up is handed to it, so this is called when nothing
-   * vanished too. See {@link LostTracks}. `since` is when the scan began.
    */
-  deleteTracks(
-    rootId: number,
-    relPaths: readonly string[],
-    since: number = Date.now()
-  ): Set<number> {
+  deleteTracks(rootId: number, relPaths: readonly string[]): Set<number> {
     const albumIds = new Set<number>()
-    const noteAlbum = (albumId: number | null): void => {
-      if (albumId !== null) albumIds.add(albumId)
-    }
-    this.writeWithIds(() => {
-      const gone: number[] = []
+    if (relPaths.length === 0) return albumIds
+    this.db.transaction(() => {
       for (const relPath of relPaths) {
         const track = this.statements.findTrackAlbum.get(rootId, relPath) as
           { id: number; albumId: number | null } | undefined
         if (track === undefined) continue
-        gone.push(track.id)
-        noteAlbum(track.albumId)
+        if (track.albumId !== null) albumIds.add(track.albumId)
+        this.statements.deleteTrack.run(rootId, relPath)
       }
-      for (const trackId of this.lost.settle(gone, since)) {
-        noteAlbum(this.trackAlbumId(trackId))
-        this.materialiseOverride(trackId)
-        noteAlbum(this.trackAlbumId(trackId))
-      }
-    })
+    })()
     return albumIds
   }
 

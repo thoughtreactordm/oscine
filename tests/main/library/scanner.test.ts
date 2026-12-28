@@ -5,11 +5,10 @@ import {
   renameSync,
   rmdirSync,
   rmSync,
-  symlinkSync,
   writeFileSync
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join, sep } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import type { ScanProgress } from '../../../src/shared/library'
 import { openDatabase } from '../../../src/main/db'
@@ -649,15 +648,6 @@ describe('a library folder whose drive is away', () => {
     expectNothingLost()
   })
 
-  it('is not taken in by folders or other files left in the mount point', async () => {
-    unmount()
-    touch('Artist/cover.jpg')
-
-    await scan(readerFor({}))
-
-    expectNothingLost()
-  })
-
   it('keeps everything when the watcher names files on it', async () => {
     unmount()
 
@@ -691,197 +681,10 @@ describe('a library folder whose drive is away', () => {
     expect(paths()).toEqual(['d.flac'])
   })
 
-  describe('through a linked folder', () => {
-    const linkedPath = 'Linked/e.flac'
-    let drive: string
-
-    beforeEach(async () => {
-      drive = join(workDir, 'Drive')
-      mkdirSync(drive)
-      writeFileSync(join(drive, 'e.flac'), 'x')
-      // A junction needs no privilege on Windows and is ignored elsewhere.
-      symlinkSync(drive, join(musicDir, 'Linked'), 'junction')
-      await scan(readerFor({}))
-      expect(paths()).toContain(linkedPath)
-    })
-
-    it('keeps its tracks while the drive behind the link is away', async () => {
-      unmount(drive)
-
-      await scan(readerFor({}))
-      expect(paths()).toContain(linkedPath)
-
-      await reconcile([join(musicDir, 'Linked', 'e.flac')])
-      expect(paths()).toContain(linkedPath)
-    })
-
-    it('keeps its tracks when the drive returns while a burst is being parsed', async () => {
-      const elsewhere = unmount(drive)
-      touch('new.flac')
-
-      await reconcile(
-        [join(musicDir, 'Linked', 'e.flac'), join(musicDir, 'new.flac')],
-        async () => {
-          mount(elsewhere, drive)
-          return tags()
-        }
-      )
-
-      expect(paths()).toEqual(expect.arrayContaining([linkedPath, 'new.flac']))
-    })
-
-    it('deletes its tracks once the link itself is removed', async () => {
-      rmSync(join(musicDir, 'Linked'))
-
-      await scan(readerFor({}))
-
-      expect(paths()).toEqual(relPaths)
-    })
-  })
-
-  describe('mounted inside the root', () => {
-    const inner = ['usb/Artist/f.flac', 'usb/g.flac']
-    const everything = [...relPaths, ...inner]
-    const root = () => ({ id: rootId, path: musicDir })
-    const usb = () => join(musicDir, 'usb')
-    let mounted: boolean
-
-    /** The one thing a real mount changes that a test cannot: whose device it is. */
-    const deviceOf = async (absPath: string): Promise<number> =>
-      mounted && (absPath === usb() || absPath.startsWith(join(usb(), sep))) ? 2 : 1
-
-    function rescan(reader = readerFor({})) {
-      return scanRoot(store, root(), { readMetadata: reader, deviceOf })
-    }
-
-    function watch(...absPaths: string[]) {
-      return reconcilePaths(store, root(), absPaths, { readMetadata: readerFor({}), deviceOf })
-    }
-
-    function unplug(): string {
-      mounted = false
-      return unmount(usb())
-    }
-
-    function plug(elsewhere: string): void {
-      mount(elsewhere, usb())
-      mounted = true
-    }
-
-    function mounts(): string[] {
-      return [...store.listMounts(rootId).relPaths]
-    }
-
-    beforeEach(async () => {
-      mounted = true
-      for (const relPath of inner) touch(relPath)
-      await rescan()
-      expect(paths()).toEqual(everything)
-      expect(mounts()).toEqual(['usb'])
-    })
-
-    it('keeps its tracks over any number of scans while it is away', async () => {
-      const elsewhere = unplug()
-
-      expect(await rescan()).toMatchObject({ filesSkipped: 1 })
-      await rescan()
-      expect(paths()).toEqual(everything)
-
-      plug(elsewhere)
-      await rescan()
-      expect(paths()).toEqual(everything)
-      expect(mounts()).toEqual(['usb'])
-    })
-
-    it('keeps its tracks when the mount folder goes along with the drive', async () => {
-      unplug()
-      rmdirSync(usb())
-
-      await rescan()
-      await watch(usb())
-
-      expect(paths()).toEqual(everything)
-    })
-
-    it('keeps its tracks when the watcher names files on it, or the folder above', async () => {
-      unplug()
-
-      await watch(...inner.map((relPath) => join(musicDir, relPath)))
-      await watch(musicDir)
-
-      expect(paths()).toEqual(everything)
-    })
-
-    it('remembers a drive that drops out while it is being scanned', async () => {
-      let elsewhere: string | null = null
-      await rescan(async () => {
-        elsewhere ??= unplug()
-        return tags()
-      })
-      expect(mounts()).toEqual(['usb'])
-
-      await rescan()
-      expect(paths()).toEqual(everything)
-    })
-
-    it('learns of a drive whose first tracks came through the watcher', async () => {
-      store.setMounts(rootId, { relPaths: new Set(), known: true })
-      touch('usb/new.flac')
-      await watch(join(usb(), 'new.flac'))
-      expect(mounts()).toEqual(['usb'])
-    })
-
-    it('still deletes what really went, on the drive and around it', async () => {
-      rmSync(join(usb(), 'g.flac'))
-      rmSync(join(musicDir, 'c.flac'))
-      await rescan()
-      expect(paths()).toEqual(['Artist/a.flac', 'Artist/b.flac', 'usb/Artist/f.flac'])
-
-      // An ordinary folder left empty is a deletion, drive away or not.
-      unplug()
-      rmSync(join(musicDir, 'Artist', 'a.flac'))
-      rmSync(join(musicDir, 'Artist', 'b.flac'))
-      touch('d.flac')
-      await rescan()
-      expect(paths()).toEqual(['d.flac', 'usb/Artist/f.flac'])
-    })
-
-    it('goes back to an ordinary folder once its files are there with no drive', async () => {
-      mounted = false
-      await rescan()
-      expect(mounts()).toEqual([])
-
-      rmSync(join(usb(), 'g.flac'))
-      rmSync(join(usb(), 'Artist'), { recursive: true })
-      await rescan()
-      expect(paths()).toEqual(relPaths)
-    })
-
-    describe('in a library no scan has looked for mounts in yet', () => {
-      beforeEach(() => store.setMounts(rootId, { relPaths: new Set(), known: false }))
-
-      it('keeps the tracks under an empty folder until the drive has been seen', async () => {
-        const elsewhere = unplug()
-        await rescan()
-        await rescan()
-        expect(paths()).toEqual(everything)
-        expect(store.listMounts(rootId).known).toBe(false)
-
-        plug(elsewhere)
-        await rescan()
-        expect(store.listMounts(rootId)).toEqual({ relPaths: new Set(['usb']), known: true })
-      })
-
-      it('still deletes tracks whose folder is gone, or holds something else', async () => {
-        rmSync(join(musicDir, 'Artist'), { recursive: true })
-        rmSync(join(usb(), 'Artist', 'f.flac'))
-        touch('usb/Artist/cover.jpg')
-
-        await rescan()
-
-        expect(paths()).toEqual(['c.flac', 'usb/g.flac'])
-        expect(store.listMounts(rootId).known).toBe(true)
-      })
-    })
+  it('deletes tracks when an ordinary subfolder is emptied while the root still has files', async () => {
+    rmSync(join(musicDir, 'Artist', 'a.flac'))
+    rmSync(join(musicDir, 'Artist', 'b.flac'))
+    await scan(readerFor({}))
+    expect(paths()).toEqual(['c.flac'])
   })
 })
