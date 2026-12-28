@@ -54,6 +54,7 @@ import type { NetFailure } from '@shared/net'
 import type { ScrobbleTarget, ScrobbleTargetId } from '@shared/scrobble'
 import { backoffDelayMs } from './backoff'
 import type { ScrobbleOutbox, ScrobbleQueueKind, ScrobbleQueueRow } from './outbox'
+import { readPartialFailure } from './splitBatch'
 
 /** Why a target's pass ended. */
 export type ScrobbleDrainStop =
@@ -149,6 +150,8 @@ export interface ScrobbleDrainWorker {
    * a pass in flight — the scope does that.
    */
   stop(): void
+  /** Stop the timer, refuse new wakes, and wait for any pass in flight to finish. */
+  close(): Promise<void>
 }
 
 /**
@@ -278,6 +281,10 @@ export function createScrobbleDrainWorker(
     const batchLimit = Math.max(1, Math.trunc(target.capabilities.batchLimit))
 
     for (;;) {
+      if (stopped) {
+        pass.stop = 'cancelled'
+        return
+      }
       // Asked before every batch and not once per pass: the operator can switch
       // accounts while a batch is out, and the next one must be the new account's.
       const account = connectedAccount(target)
@@ -323,11 +330,15 @@ export function createScrobbleDrainWorker(
 
       outbox.delete(finished)
 
-      // A result short of one answer per submission is out of contract, and the
-      // only safe reading is that we do not know what happened to those rows.
-      // Backing them off retries them; assuming success would lose them.
+      // A result short of one answer per submission is out of contract, unless a
+      // bisected batch carried a partial failure for the remainder.
       const unanswered = rows.filter((row) => !answered.has(row.id))
       if (unanswered.length > 0) {
+        const partial = readPartialFailure(result.value)
+        if (partial !== null) {
+          applyFailure(target, unanswered, partial, pass)
+          return
+        }
         reschedule(
           unanswered,
           {
@@ -362,6 +373,10 @@ export function createScrobbleDrainWorker(
     }
 
     for (const row of rows) {
+      if (stopped) {
+        pass.stop = 'cancelled'
+        return
+      }
       if (connectedAccount(target) !== account) {
         pass.stop = 'disconnected'
         return
@@ -444,6 +459,7 @@ export function createScrobbleDrainWorker(
     // transaction — and because they are independent, a slow one delaying a fast
     // one costs nothing an operator can perceive.
     for (const target of options.targets()) {
+      if (stopped) break
       targets.push(await drainTarget(target))
     }
 
@@ -477,7 +493,7 @@ export function createScrobbleDrainWorker(
     running = (async (): Promise<ScrobbleDrainReport> => {
       try {
         let report = await drainOnce()
-        while (pending) {
+        while (pending && !stopped) {
           pending = false
           report = await drainOnce()
         }
@@ -504,9 +520,19 @@ export function createScrobbleDrainWorker(
     },
     stop(): void {
       stopped = true
+      pending = false
       if (timer === null) return
       clearInterval(timer)
       timer = null
+    },
+    async close(): Promise<void> {
+      stopped = true
+      pending = false
+      if (timer !== null) {
+        clearInterval(timer)
+        timer = null
+      }
+      await running
     }
   }
 }

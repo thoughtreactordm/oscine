@@ -1252,16 +1252,17 @@ if (!app.requestSingleInstanceLock()) {
       // drain costs a retry, never a scrobble.
       {
         name: 'scrobble queue',
-        run: () => {
+        run: async () => {
           scrobbleDrain.stop()
           net.cancelScope('scrobble')
+          await scrobbleDrain.close()
         }
       },
       {
         name: 'CD rip',
-        run: () => {
-          rip.suspend()
+        run: async () => {
           net.cancelScope('cdrip')
+          await rip.suspend()
         }
       },
       // Take presence down and disconnect the Discord socket before the window

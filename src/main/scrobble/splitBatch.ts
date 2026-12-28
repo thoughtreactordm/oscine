@@ -29,12 +29,29 @@ export type BatchReply =
  */
 export const MAX_REFUSALS_BEFORE_ACCEPT = 10
 
+/** Minimum all-refused batch size treated as a systemic refusal rather than bad tracks. */
+const MIN_ALL_REFUSED_BREAKER = 3
+
+const PARTIAL_FAILURE = Symbol('scrobble.partialFailure')
+
+type PartialResultArray = ScrobbleSubmissionResult[] & {
+  [PARTIAL_FAILURE]?: NetFailure
+}
+
+/** Reads a mid-bisection failure attached by {@link submitSplitting}, if any. */
+export function readPartialFailure(
+  results: readonly ScrobbleSubmissionResult[]
+): NetFailure | null {
+  return (results as PartialResultArray)[PARTIAL_FAILURE] ?? null
+}
+
 export async function submitSplitting(
   batch: readonly ScrobbleSubmission[],
   send: (part: readonly ScrobbleSubmission[]) => Promise<BatchReply>
 ): Promise<NetResult<ScrobbleSubmissionResult[]>> {
   const results: ScrobbleSubmissionResult[] = []
   const refused: ScrobbleSubmissionResult[] = []
+  let lastRefusal: NetFailure | null = null
 
   /** Sends one part, and returns the failure that ended the call, if one did. */
   async function sendPart(part: readonly ScrobbleSubmission[]): Promise<NetFailure | null> {
@@ -45,6 +62,7 @@ export async function submitSplitting(
     }
     if (!reply.unreadable) return reply.failure
     if (part.length === 1) {
+      lastRefusal = reply.failure
       refused.push({ id: part[0]!.id, accepted: false, reason: reply.failure.message })
       const nothingGotThrough = results.length === 0 && refused.length >= MAX_REFUSALS_BEFORE_ACCEPT
       return nothingGotThrough ? reply.failure : null
@@ -55,7 +73,24 @@ export async function submitSplitting(
 
   const failure = await sendPart(batch)
   if (results.length === 0 && failure !== null) return netFailed(failure)
-  // A failure partway leaves some rows unanswered, and the caller keeps those.
-  // Reporting it instead would send the accepted ones a second time.
-  return netOk([...results, ...refused])
+  // For smaller batches (3–9 items), if every single listen was refused with
+  // zero accepted, treat it as a systemic service refusal rather than deleting
+  // the whole batch.
+  if (
+    results.length === 0 &&
+    refused.length === batch.length &&
+    batch.length >= MIN_ALL_REFUSED_BREAKER &&
+    lastRefusal !== null
+  ) {
+    return netFailed(lastRefusal)
+  }
+  // A failure partway leaves some rows unanswered. Return the already-accepted
+  // rows so they are deleted (never double-scrobbled) and attach the failure so
+  // the drain worker applies the real failure kind to the remaining rows instead
+  // of marking them malformed.
+  const combined: PartialResultArray = [...results, ...refused]
+  if (failure !== null) {
+    Object.defineProperty(combined, PARTIAL_FAILURE, { value: failure, enumerable: false })
+  }
+  return netOk(combined)
 }

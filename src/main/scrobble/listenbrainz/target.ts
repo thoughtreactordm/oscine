@@ -102,9 +102,10 @@ export function createListenbrainzTarget({
   const current = (): ScrobbleCredential | null => {
     if (cached === undefined) {
       const credential = credentials.read('listenbrainz')
-      // Not remembered while a sign-in is stored that cannot be read. The
-      // keyring may only be locked, and it can be unlocked a minute after launch.
-      if (credential === null && credentials.owner('listenbrainz') !== null) return null
+      // Not remembered while the keyring itself is locked (`username === null`),
+      // because unlocking it later makes the stored sign-in readable again. A
+      // refused credential has a known username and is safe to cache as null.
+      if (credential === null && credentials.owner('listenbrainz')?.username === null) return null
       cached = credential
     }
     return cached

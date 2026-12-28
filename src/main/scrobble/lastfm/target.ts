@@ -204,9 +204,10 @@ export function createLastfmTarget({
   const current = (): ScrobbleCredential | null => {
     if (cached === undefined) {
       const credential = credentials.read('lastfm')
-      // Not remembered while a sign-in is stored that cannot be read. The
-      // keyring may only be locked, and it can be unlocked a minute after launch.
-      if (credential === null && credentials.owner('lastfm') !== null) return null
+      // Not remembered while the keyring itself is locked (`username === null`),
+      // because unlocking it later makes the stored sign-in readable again. A
+      // refused credential has a known username and is safe to cache as null.
+      if (credential === null && credentials.owner('lastfm')?.username === null) return null
       cached = credential
     }
     return cached
@@ -363,7 +364,12 @@ export function createLastfmTarget({
           if (session.ok) {
             const name = session.value.session?.name
             const key = session.value.session?.key
-            if (typeof name !== 'string' || typeof key !== 'string' || key === '') {
+            if (
+              typeof name !== 'string' ||
+              name.trim() === '' ||
+              typeof key !== 'string' ||
+              key === ''
+            ) {
               return netFailed({
                 kind: 'malformed',
                 message: 'Last.fm sent an unreadable sign-in reply.'

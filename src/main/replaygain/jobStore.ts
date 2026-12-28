@@ -55,9 +55,10 @@ const RG_KEYS_SQL = REPLAYGAIN_TAG_KEYS.map((key) => `'${key}'`).join(', ')
  */
 export const STANDING_FAILURE_SQL = `
   i.status = 'failed' AND NOT EXISTS (
-    SELECT 1 FROM replaygain_jobs later
-    CROSS JOIN replaygain_job_items again ON again.job_id = later.id AND again.track_id = i.track_id
-    WHERE later.id > i.job_id
+    SELECT 1 FROM replaygain_job_items again
+    JOIN replaygain_jobs later ON later.id = again.job_id
+    WHERE again.track_id = i.track_id
+      AND again.job_id > i.job_id
       AND (again.status <> 'pending' OR later.state NOT IN ('cancelled', 'completed')))
 `
 
@@ -407,16 +408,24 @@ export class ReplayGainJobStore {
       return []
     }
 
-    const histograms: LoudnessHistogram[] = rows.map((row) => {
-      if (row.histogram) return JSON.parse(row.histogram) as LoudnessHistogram
+    const histograms: LoudnessHistogram[] = []
+    for (const row of rows) {
+      if (row.source === 'computed' && row.histogram) {
+        try {
+          histograms.push(JSON.parse(row.histogram) as LoudnessHistogram)
+          continue
+        } catch {
+          return []
+        }
+      }
       // Tagged tracks were intentionally not decoded. Their gain still gives
       // their integrated loudness, represented as one weighted histogram bin.
       const durationBlocks =
         row.durationMs === null
           ? 1
           : Math.max(1, Math.floor((Math.max(400, row.durationMs) - 400) / 100) + 1)
-      return [[Math.round((-18 - row.trackGain!) * 10), durationBlocks]]
-    })
+      histograms.push([[Math.round((-18 - row.trackGain!) * 10), durationBlocks]])
+    }
     const albumGain = gainFromHistogram(mergeHistograms(histograms))
     if (albumGain === null) return []
     const albumPeak = Math.max(...rows.map((row) => row.trackPeak ?? 0))
